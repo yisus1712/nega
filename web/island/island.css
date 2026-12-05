@@ -378,8 +378,8 @@ input.vol { background: linear-gradient(#fff, #fff) 0 / var(--p, 50%) 100% no-re
 #island.toast .c-text span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 12.8px; line-height: 1.34; color: rgba(235, 238, 242, .84); white-space: normal; word-break: break-word; } .open-toast .ot-ic { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; background: rgba(255,255,255,.08) center/cover no-repeat; flex: none; } .open-toast .ot-ic svg { width: 15px; height: 15px; display: block; } .open-toast .ot-app { font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: rgba(255,255,255,.08); color: rgba(235,238,242,.75); flex: none; }
 #island.toast .eq { display: none; }
 #island.toast .c-art { display: none; }
-.nitem .ty { background-size: cover; background-position: center; display: grid; place-items: center; }
-.nitem .ty svg { width: 18px; height: 18px; display: block; }
+.nitem .ty { width: 32px; height: 32px; border-radius: 9px; background-size: cover; background-position: center; display: grid; place-items: center; }
+.nitem .ty svg { width: 20px; height: 20px; display: block; }
 .nitem .tx b { display: block; font-weight: 700; }
 .nitem .tx span { color: var(--muted); }
 
@@ -464,7 +464,7 @@ body.hi-contrast #island { --muted: rgba(255, 255, 255, .82); --edge: rgba(255, 
 #island.idle .c-text { font-size: 12px; font-weight: 600; }
 #island.idle .c-badge { display: none; }
 .c-art { width: 18px; height: 18px; border-radius: 5px; }
-#island.toast .c-nicon.on { width: 38px; height: 38px; border-radius: 11px; }
+#island.toast .c-nicon.on { width: 46px; height: 46px; border-radius: 13px; }
 #island.toast .c-text b { font-size: 14.5px; }
 #island.toast .c-text { font-size: 13px; }
 #island.live .c-nicon.on { width: 16px; height: 16px; border-radius: 4px; }
@@ -933,7 +933,7 @@ body.pos-borde_izq.dragging #island:not(.open), body.pos-borde_der.dragging #isl
   font-size: 12px; cursor: pointer; animation: openToastIn .28s var(--spring); flex: none;
 }
 .open-toast.on { display: flex; }
-.open-toast .ot-ic { width: 18px; height: 18px; border-radius: 5px; background: var(--accent) center/cover no-repeat; flex: none; }
+.open-toast .ot-ic { width: 22px; height: 22px; border-radius: 6px; background: var(--accent) center/cover no-repeat; flex: none; }
 .open-toast .ot-tx { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .open-toast b { font-weight: 700; margin-right: 6px; }
 @keyframes openToastIn { from { opacity: 0; transform: translateY(-6px) scale(.96); } to { opacity: 1; transform: none; } }
@@ -946,8 +946,8 @@ body.pos-borde_izq.dragging #island:not(.open), body.pos-borde_der.dragging #isl
 
 /* v6 — avisos: degradado de la app de origen, icono sin recuadro, texto blanco legible */
 #island.toast .c-nicon.on, #island.toast .c-nicon.on.img-only { background-color: transparent !important; box-shadow: none !important; border-radius: 10px; }
-#island.toast .c-nicon.on.img-only { width: 36px; height: 36px; background-size: contain; filter: drop-shadow(0 3px 10px rgba(0,0,0,.45)); }
-#island.toast .c-nicon.on svg { width: 28px; height: 28px; filter: drop-shadow(0 2px 8px rgba(0,0,0,.5)); }
+#island.toast .c-nicon.on.img-only { width: 46px; height: 46px; background-size: contain; filter: drop-shadow(0 3px 10px rgba(0,0,0,.45)); }
+#island.toast .c-nicon.on svg { width: 34px; height: 34px; filter: drop-shadow(0 2px 8px rgba(0,0,0,.5)); }
 #island.toast .c-text b { color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.55); }
 #island.toast .c-text span { color: rgba(255,255,255,.9); text-shadow: 0 1px 2px rgba(0,0,0,.5); }
 .open-toast .ot-ic, .open-toast .ot-ic.img { background-color: transparent !important; box-shadow: none; border-radius: 6px; background-size: contain; }
