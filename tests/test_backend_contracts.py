@@ -194,8 +194,11 @@ class ServerContractsTests(AioHTTPTestCase):
         self.assertTrue(d.get("ok"))
         self.assertEqual(self.srv.store.config["theme"], store.DEFAULTS["theme"])
         self.assertEqual(self.srv.store.config["dock_autohide_mode"], "max")
-        self.assertEqual(self.srv.store.config["island_scale"], 100)
-        self.assertEqual(self.srv.store.config["custom_agents"], ["Orca"])
+        # se compara con los valores de fábrica, no con números fijos: los defaults
+        # son los de la instalación del autor y cambian con ella.
+        self.assertEqual(self.srv.store.config["island_scale"], store.DEFAULTS["island_scale"])
+        self.assertNotEqual(self.srv.store.config["island_scale"], 75)
+        self.assertEqual(self.srv.store.config["custom_agents"], store.DEFAULTS["custom_agents"])
 
     async def test_focuswin_passes_minimize_flag(self):
         with patch.object(server.taskbar, "focus") as m_focus:
