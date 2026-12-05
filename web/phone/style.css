@@ -425,6 +425,7 @@ header { padding-left: calc(14px + env(safe-area-inset-left, 0px)); padding-righ
 .cam-ico.light { background: #f4f5f6; color: #000; }
 .cam-ico.rec { background: #e33b47; color: #fff; border-color: transparent; }
 .cam-ico.hidden { display: none; }
+.cam-ico.on { background: #3ddc97; color: #06281a; border-color: transparent; }
 .cam-sel { height: 48px; flex: 1; border-radius: 999px; padding: 0 14px; font-size: 14px; font-weight: 600;
   color: #fff; background: rgba(20, 20, 24, .66); border: 1px solid rgba(255, 255, 255, .16);
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }

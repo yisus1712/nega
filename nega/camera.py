@@ -22,7 +22,9 @@ try:
 except Exception:  # pragma: no cover
     pyvirtualcam = None
 
-MAX_W, MAX_H = 1920, 1080
+# el móvil puede mandar el vídeo en vertical (720x1280, 1080x1920): el alto no
+# puede quedarse en 1080 o la cámara recortaría el encuadre.
+MAX_W, MAX_H = 1920, 1920
 MAX_FPS = 60
 IDLE_KEEP = 40.0          # s repitiendo el último fotograma antes de soltar la cámara
 BACKENDS = (None, "obs", "unitycapture")   # None = el que pyvirtualcam encuentre solo

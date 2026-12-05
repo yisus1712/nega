@@ -934,7 +934,7 @@ const ct = (k, v) => {
 };
 const cam = {
   stream: null, track: null, ws: null, live: false, facing: "environment",
-  w: 0, h: 0, fps: 30, quality: 0.72, encodeMs: 0,
+  w: 0, h: 0, bw: 0, bh: 0, rot: Number(LS.get("camRot", 0)) ? 90 : 0, fps: 30, quality: 0.72, encodeMs: 0,
   sent: 0, bytes: 0, skipped: 0, t0: 0, busy: false,
   canvas: null, ctx: null, status: null, wake: null, toldDevice: false,
   rvfc: 0, lastGrab: 0, loopTimer: null, tickTimer: null,
@@ -1012,9 +1012,10 @@ async function camStartReal() {
   const vw = v.videoWidth || tw, vh = v.videoHeight || th;
   let w = Math.min(tw, vw); w -= w % 2;
   let h = Math.round((w * vh) / vw); h -= h % 2;
-  cam.w = w; cam.h = h; cam.fps = tfps;
+  cam.bw = w; cam.bh = h;
+  cam.fps = tfps;
   cam.canvas = document.createElement("canvas");
-  cam.canvas.width = w; cam.canvas.height = h;
+  camApplySize();
   cam.ctx = cam.canvas.getContext("2d", { alpha: false, desynchronized: true });
   cam.track = stream.getVideoTracks()[0] || null;
   $("#cam").classList.toggle("mirror", cam.facing === "user");
@@ -1025,7 +1026,7 @@ async function camStartReal() {
   cam.t0 = performance.now(); cam.lastGrab = 0;
   camLoop(); camTick();
   camWake();
-  $("#cam-badge").textContent = `${h}p · ${tfps} fps`;
+  $("#cam-badge").textContent = `${cam.w}×${cam.h} · ${tfps} fps`;
   $("#cam-note").classList.add("hidden");
   $("#cam-live").classList.add("rec");
   $("#cam-live").setAttribute("aria-label", ct("live"));
@@ -1088,7 +1089,7 @@ function camShowStatus(st, fps, kbps) {
   const k = kbps != null ? kbps : (st.kbps || 0);
   const head = st.stale ? ct("waiting") : ct("sending");
   camStats(`${head} · ${cam.w}x${cam.h} · ${Math.round(f)} fps · ${(k / 1000).toFixed(1)} Mbps · ${Math.round(st.decodeMs || 0)} ms`);
-  $("#cam-badge").textContent = `${st.stale ? "⏸" : "●"} ${cam.h}p · ${cam.fps} fps`;
+  $("#cam-badge").textContent = `${st.stale ? "⏸" : "●"} ${cam.w}×${cam.h} · ${cam.fps} fps`;
   $("#cam-badge").classList.toggle("rec", !st.stale);
   if (st.device && !cam.toldDevice) { cam.toldDevice = true; toast(ct("ready", st.device)); }
 }
@@ -1106,6 +1107,20 @@ function camLoop() {
   };
   cam.rvfc = v.requestVideoFrameCallback(step);
 }
+/* Vertical u horizontal: el marco que se manda al PC (y el canvas) cambia de forma */
+function camApplySize() {
+  cam.w = cam.rot ? cam.bh : cam.bw;
+  cam.h = cam.rot ? cam.bw : cam.bh;
+  if (cam.canvas) { cam.canvas.width = cam.w; cam.canvas.height = cam.h; }
+  const b = $("#cam-rot");
+  if (b) { b.classList.toggle("on", !!cam.rot); b.setAttribute("aria-pressed", cam.rot ? "true" : "false"); }
+}
+/* manda la forma nueva al PC para que la cámara virtual cambie de tamaño en caliente */
+function camSendFormat() {
+  if (cam.ws && cam.ws.readyState === 1) {
+    cam.ws.send(JSON.stringify({ t: "start", w: cam.w, h: cam.h, fps: cam.fps, name: guessName() }));
+  }
+}
 async function camGrab() {
   const s = cam.ws;
   if (!cam.live || !s || s.readyState !== 1) return;
@@ -1113,7 +1128,17 @@ async function camGrab() {
   cam.busy = true;
   const t0 = performance.now();
   try {
-    cam.ctx.drawImage($("#cam-video"), 0, 0, cam.w, cam.h);
+    const v = $("#cam-video");
+    const c = cam.ctx;
+    if (cam.rot) {
+      c.save();
+      c.translate(cam.w, 0);
+      c.rotate(Math.PI / 2);
+      c.drawImage(v, 0, 0, cam.bw, cam.bh);
+      c.restore();
+    } else {
+      c.drawImage(v, 0, 0, cam.bw, cam.bh);
+    }
     const blob = await new Promise((r) => cam.canvas.toBlob(r, "image/jpeg", cam.quality));
     if (blob && cam.live && s.readyState === 1) {
       s.send(blob);
@@ -1190,6 +1215,13 @@ $("#cam-flip").onclick = () => {
   cam.facing = cam.facing === "user" ? "environment" : "user";
   if (cam.live) camStart();
   else $("#cam").classList.toggle("mirror", cam.facing === "user");
+};
+$("#cam-rot").onclick = () => {
+  cam.rot = cam.rot ? 0 : 90;
+  LS.set("camRot", cam.rot ? 1 : 0);
+  camApplySize();
+  camSendFormat();
+  if (cam.live) camShowStatus(cam.status || {}, null, null);
 };
 $("#cam-q").onchange = () => { if (cam.live) camStart(); };
 $("#cam-torch").onclick = async () => {
