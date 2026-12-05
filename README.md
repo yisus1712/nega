@@ -4,6 +4,12 @@ Controla tu PC desde el móvil por tu Wi-Fi, sin nube ni cuentas: ratón y tecla
 
 Todo va directo de tu teléfono a tu ordenador, en tu red local.
 
+## Descargar (beta)
+
+**[Nega-Portable-1.2.0.zip](https://github.com/yisus1712/nega/releases/latest)** — descomprime, abre `iniciar.bat` y listo: lleva Python, la isla y todo lo necesario dentro. No hay que instalar nada más.
+
+La primera vez Windows pregunta por el firewall: marca **Redes privadas** y *Permitir*.
+
 ## Qué hace
 
 - **Móvil como mando**: trackpad, clic izquierdo/derecho, teclado, gestos y scroll con inercia.
@@ -18,7 +24,7 @@ Todo va directo de tu teléfono a tu ordenador, en tu red local.
 ## Requisitos
 
 - Windows 10/11 (x64).
-- Python 3.12 o superior (probado con 3.14).
+- Python 3.12 o superior (probado con 3.14). La versión ZIP ya lo trae: solo hace falta si ejecutas el código fuente.
 - Opcional: Node.js (para la isla completa con Electron) y [OBS Studio](https://obsproject.com) (para usar el móvil como webcam; si falta, Ajustes → *Cámara del móvil* lo instala con `winget`).
 
 ## Instalación

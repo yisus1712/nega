@@ -246,7 +246,7 @@ class ServerContractsTests(AioHTTPTestCase):
                 res_clk = await r_clk.json()
             self.assertTrue(res_clk["ok"])
             self.assertTrue(res_clk["nativeMenu"])
-            m_int.assert_called_once_with("uia_disc", "Discord", "right", 900, 800)
+            m_int.assert_called_once_with("uia_disc", "Discord", "right", 900, 800, "", None)
         finally:
             tray_native._ICON_PNG_CACHE.pop("uia_disc", None)
 

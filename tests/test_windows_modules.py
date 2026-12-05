@@ -188,12 +188,16 @@ class WindowsModulesTests(unittest.TestCase):
             {"id": "uia_1", "name": "Discord", "exe": r"C:\Users\u\Discord.exe", "bn": "discord.exe", "native": True, "hasLiveIcon": True},
             {"id": "uia_2", "name": "Bluetooth", "exe": "", "bn": "uia:bluetooth", "native": True, "hasLiveIcon": True},
         ]
+        # _read_promoted lee la bandeja REAL de la máquina: sin aislarlo, el test
+        # depende de las apps instaladas (en CI aparecía "Azure Arc").
         with patch.object(tray_native, "read_notify_icon_settings", return_value=reg_items), \
+             patch.object(tray_native, "_read_promoted", return_value=[]), \
              patch.object(tray_native, "_read_win11_overflow_uia", return_value=uia_items):
             got = tray_native.list_tray_items(show_all=False)
         self.assertEqual([x["name"] for x in got], ["Discord", "Bluetooth"])
         tray_native._SNAPSHOT_CACHE.clear()
         with patch.object(tray_native, "read_notify_icon_settings", return_value=reg_items), \
+             patch.object(tray_native, "_read_promoted", return_value=[]), \
              patch.object(tray_native, "_read_win11_overflow_uia", return_value=[]):
             got_fb = tray_native.list_tray_items(show_all=False, hidden=["securityhealthsystray.exe"])
         self.assertEqual([x["bn"] for x in got_fb], ["radeonsoftware.exe"])
