@@ -277,6 +277,7 @@ function updateShape() {
 }
 new ResizeObserver(updateShape).observe($("#stage"));
 $("#stage").addEventListener("animationend", updateShape);
+}
 
 function syncProvUI() {
   document.querySelectorAll("#prov-seg button").forEach((b) => b.classList.toggle("on", b.dataset.p === curProv));

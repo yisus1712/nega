@@ -14,7 +14,9 @@ app.commandLine.appendSwitch("js-flags", "--max-old-space-size=512");
 app.commandLine.appendSwitch("disable-features", "BackForwardCache,Translate,OptimizationHints,MediaRouter");
 // isla, barra y ajustes son del mismo origen: que compartan un solo proceso de render
 // (menos RAM: ~120 MB menos con tres ventanas abiertas)
-app.commandLine.appendSwitch("process-per-site");
+// OJO: no poner --process-per-site. Ahorra ~150 MB compartiendo un proceso de render entre
+// isla, barra y panel, pero en Windows la segunda ventana transparente (el panel del asistente)
+// se pinta opaca en blanco: sale un marco blanco alrededor. Comprobado con capturas.
 // Si ya hay otra isla abierta (p. ej. de una copia anterior que se quedó huérfana), salimos con código 3
 // para que Nega sepa que no es un cierre normal.
 if (!app.requestSingleInstanceLock()) app.exit(3);
