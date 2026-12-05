@@ -15,17 +15,19 @@ static class NegaLauncher
     [DllImport("version.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern uint GetFileVersionInfoSizeW(string lpFileName, IntPtr lpdwHandle);
 
-    // El Administrador de tareas enseña la descripción que el .exe lleva dentro («Python»),
-    // no el nombre del archivo. Se la quitamos una vez para que muestre Nega.exe.
+    // La barra y el Administrador de tareas enseñan la descripción y el icono que el .exe lleva
+    // dentro («Python»), no el nombre del archivo. Se cambian una vez: Nega y su icono.
     static void SinDescripcion(string exe, string root)
     {
         try
         {
-            if (GetFileVersionInfoSizeW(exe, IntPtr.Zero) == 0) return;
+            string marca = Path.Combine(Path.GetDirectoryName(exe), ".nega-recursos");
+            if (GetFileVersionInfoSizeW(exe, IntPtr.Zero) == 0 && File.Exists(marca)) return;
+            string ico = Path.Combine(root, "nega.ico");
             var psi = new ProcessStartInfo
             {
                 FileName = exe,
-                Arguments = "-m nega.winres \"" + exe + "\"",
+                Arguments = "-m nega.winres" + (File.Exists(ico) ? " --icon \"" + ico + "\"" : "") + " \"" + exe + "\"",
                 WorkingDirectory = root,
                 UseShellExecute = false,
                 CreateNoWindow = true,

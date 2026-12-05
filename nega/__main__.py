@@ -33,8 +33,9 @@ def _electron_bin(root):
             # tareas usa el nombre del archivo: Nega.exe
             try:
                 from . import winres
-                if winres.has_version(alias):
-                    winres.strip(alias)
+                ico = alias.parents[4] / "nega.ico"
+                if ico.is_file() and winres.necesita(alias, ico):
+                    winres.preparar(alias, ico)
             except Exception:
                 pass
             return alias

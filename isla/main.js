@@ -25,11 +25,16 @@ const PPID = Number(arg("ppid", "0"));
 if (PPID) setInterval(() => { try { process.kill(PPID, 0); } catch { app.exit(0); } }, 2000);
 
 const ICON = path.join(__dirname, "..", "web", "phone", "icon-192.png");
+// .ico con todas las medidas: Windows no usa bien un PNG para el icono de la ventana / barra
+const ICO = path.join(__dirname, "..", "nega.ico");
+const ICON_EXE = fs.existsSync(ICO) ? ICO : ICON;
+app.setName("Nega");
+app.setAppUserModelId("Nega");
 const W = 680, H = 400, DOCK_H = 260, DOCK_W_SIDE = 320;
 const bootDock = arg("dock", "");
 const bootDockPos = arg("dock-pos", "abajo");
 const bootSidePct = Number(arg("side-pct", "50"));
-let win = null, islandWins = [], docks = [], tray = null;
+let win = null, islandWins = [], docks = [], tray = null, quitting = false;
 let pos = arg("island-pos", "centro");
 let islandMonitor = arg("island-mon", "primary");
 let sideHeightPct = Number.isFinite(bootSidePct) ? Math.max(10, Math.min(90, bootSidePct)) : 50;
@@ -94,7 +99,7 @@ function makeIslandWindow(disp) {
   const w = new BrowserWindow({
     width: W, height: H, transparent: true, frame: false, resizable: false, movable: false,
     minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false,
-    alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega",
+    alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega", icon: ICON_EXE,
     webPreferences: { preload: path.join(__dirname, "preload.js"), backgroundThrottling: false, spellcheck: false },
   });
   w.setAlwaysOnTop(true, "screen-saver");
@@ -114,6 +119,16 @@ function makeIslandWindow(disp) {
     } catch {}
   }, 1500));
   w.on("closed", () => { islandWins = islandWins.filter((x) => x !== w); if (win === w) win = islandWins[0] || null; });
+  // Si alguien cierra la isla (Windows, Alt+F4, un cierre que venga de fuera) se cierra Nega
+  // entera; si el cierre normal no llega en 1,2 s, se destruye igual.
+  w.on("close", (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    act({ a: "quit" });
+    setTimeout(() => {
+      try { if (!w.isDestroyed()) { quitting = true; w.close(); } } catch {}
+    }, 1200);
+  });
   return w;
 }
 function syncIslands() {
@@ -182,7 +197,7 @@ function createDocks() {
       ...geom,
       transparent: true, frame: false, resizable: false, movable: false,
       minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false,
-      alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · barra",
+      alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · barra", icon: ICON_EXE,
       webPreferences: { preload: path.join(__dirname, "preload.js"), spellcheck: false },
     });
     d._monKey = `${scPt.x},${scPt.y}`;
@@ -301,7 +316,7 @@ function openSettings() {
   if (settings) { settings.show(); settings.focus(); return; }
   settings = new BrowserWindow({
     width: 980, height: 680, minWidth: 820, minHeight: 520, frame: false, backgroundColor: "#0a0a0b", title: "Nega · Ajustes",
-    icon: ICON, show: false, webPreferences: { preload: path.join(__dirname, "preload.js"), spellcheck: false },
+    icon: ICON_EXE, show: false, webPreferences: { preload: path.join(__dirname, "preload.js"), spellcheck: false },
   });
   settings.loadURL(`${BASE}/ajustes`);
   settings.once("ready-to-show", () => settings.show());
@@ -343,7 +358,7 @@ function toggleNotch(anchor) {
   notchWin = new BrowserWindow({
     width: 348, height: 440, transparent: true, frame: false, resizable: false, movable: false,
     skipTaskbar: true, alwaysOnTop: true, show: false, hasShadow: false, backgroundColor: "#00000000",
-    title: "Nega",
+    title: "Nega", icon: ICON_EXE,
     webPreferences: { preload: path.join(__dirname, "preload.js"), backgroundThrottling: false, spellcheck: false },
   });
   notchWin.setAlwaysOnTop(true, "screen-saver");
@@ -397,7 +412,7 @@ function scheduleStartCleanup() {
 function createStart() {
   start = new BrowserWindow({
     width: 660, height: 700, transparent: true, frame: false, resizable: true, maximizable: false, movable: false, skipTaskbar: true,
-    alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · Inicio", hasShadow: false,
+    alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · Inicio", hasShadow: false, icon: ICON_EXE,
     webPreferences: { preload: path.join(__dirname, "preload.js"), spellcheck: false },
   });
   start._ready = false;
