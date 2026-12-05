@@ -45,7 +45,7 @@ DEFAULTS = {
     "port": 8765,
     "auto_update": True,          # se actualiza sola desde GitHub
     "auto_update_delay": 60,      # segundos de aviso antes de aplicar
-    "update_repo": "",            # "usuario/repo"; vacío = se lee del remoto git
+    "update_repo": "yisus1712/nega",   # "usuario/repo"; vacío = se lee del remoto git
     "island": True,
     "island_pos": "centro",
     "lyrics": False,
