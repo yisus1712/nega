@@ -52,6 +52,8 @@ class CameraBridge:
         self._thread = None
         self._stop = threading.Event()
         self.w, self.h, self.fps = 1280, 720, 30
+        self.src_w, self.src_h = 1280, 720
+        self.mirror = False
         self.name = ""
         self.active = False
         self.backend = ""
@@ -76,6 +78,7 @@ class CameraBridge:
             "device": self.device,
             "backend": self.backend,
             "w": self.w, "h": self.h, "fps": self.fps,
+            "srcW": self.src_w, "srcH": self.src_h, "mirror": self.mirror,
             "frames": frames, "sent": sent, "dropped": dropped,
             "kbps": round(nbytes * 8 / 1000 / span) if span else 0,
             "fpsReal": round(sent / span, 1) if span else 0,
@@ -91,7 +94,7 @@ class CameraBridge:
             return self._preview
 
     # ---------- control ----------
-    def start(self, w=None, h=None, fps=None, name=""):
+    def start(self, w=None, h=None, fps=None, name="", mirror=False, out_h=0):
         if not available():
             raise RuntimeError(
                 "Falta la cámara virtual: instala pyvirtualcam y numpy (o OBS Studio)")
@@ -100,10 +103,23 @@ class CameraBridge:
         fps = max(5, min(MAX_FPS, int(fps or 30)))
         w -= w % 2
         h -= h % 2
-        if self.active and (w, h, fps) == (self.w, self.h, self.fps):
+        # tamaño de captura -> tamaño de salida (el que ve Zoom, Meet o Teams)
+        ow, oh = w, h
+        try:
+            out_h = int(out_h or 0)
+        except (TypeError, ValueError):
+            out_h = 0
+        if out_h and 120 <= out_h < h:
+            oh = out_h - (out_h % 2)
+            ow = round(w * oh / h)
+            ow -= ow % 2
+        ow, oh = max(160, min(MAX_W, ow)), max(120, min(MAX_H, oh))
+        mirror = bool(mirror)
+        if self.active and (ow, oh, fps, mirror) == (self.w, self.h, self.fps, self.mirror):
             return self.status()
         self.stop()
-        self.w, self.h, self.fps = w, h, fps
+        self.src_w, self.src_h = w, h
+        self.w, self.h, self.fps, self.mirror = ow, oh, fps, mirror
         self.name = str(name or "")[:40]
         self.error = self.backend = self.device = ""
         self.frames = self.sent = self.dropped = self.bytes_in = 0
@@ -213,7 +229,10 @@ class CameraBridge:
                 img = img.convert("RGB")
             if img.size != (self.w, self.h):
                 img = img.resize((self.w, self.h), Image.Resampling.BILINEAR)
-            cam.send(_rgb_array(img))
+            arr = _rgb_array(img)
+            if self.mirror:
+                arr = np.ascontiguousarray(arr[:, ::-1])
+            cam.send(arr)
             self.decode_ms = (time.perf_counter() - t0) * 1000
             cam.sleep_until_next_frame()
             if not repeat:

@@ -164,6 +164,11 @@ DEFAULTS = {
     "watch_urls": "",
     "ping_host": "1.1.1.1",
     "obs_on": True,
+    # cámara del móvil como webcam del PC
+    "cam_mirror": False,
+    "cam_fps": 30,
+    "cam_out": "auto",
+    "cam_autostart": True,
     "obs_url": "",
     "obs_pw": "",
     "hide_in_fullscreen": True,

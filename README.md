@@ -8,7 +8,7 @@ Todo va directo de tu teléfono a tu ordenador, en tu red local.
 
 - **Móvil como mando**: trackpad, clic izquierdo/derecho, teclado, gestos y scroll con inercia.
 - **Pantalla del PC en el móvil**: se ve en vivo, con pantalla completa, zoom con dos dedos y clic donde tocas.
-- **Cámara del móvil como webcam**: el PC la publica como cámara virtual (OBS Virtual Camera) para Zoom, Meet, Teams u OBS.
+- **Cámara del móvil como webcam**: el PC la publica como cámara virtual (OBS Virtual Camera) para Zoom, Meet, Teams u OBS. Nega deja la cámara virtual lista sola — OBS no hace falta abrirlo — y en *Ajustes → Cámara del móvil* puedes elegir resolución de salida, fps, espejo y si arranca al abrir la pestaña. Si al PC le falta el módulo, se registra o se instala OBS desde ahí con un botón (sin abrir OBS).
 - **Archivos**: enviar y recibir entre móvil y PC, más un estante para arrastrar cosas.
 - **Música y volumen**, reproducción, carátula y letras.
 - **Botones personalizados**: teclas, texto, abrir programas, encadenar acciones.
@@ -19,7 +19,7 @@ Todo va directo de tu teléfono a tu ordenador, en tu red local.
 
 - Windows 10/11 (x64).
 - Python 3.12 o superior (probado con 3.14).
-- Opcional: Node.js (para la isla completa con Electron) y [OBS Studio](https://obsproject.com) (para usar el móvil como webcam).
+- Opcional: Node.js (para la isla completa con Electron) y [OBS Studio](https://obsproject.com) (para usar el móvil como webcam; si falta, Ajustes → *Cámara del móvil* lo instala con `winget`).
 
 ## Instalación
 
@@ -64,7 +64,8 @@ Para publicar una versión con etiqueta, crea una release (`v1.1.0`, `v1.2.0`…
 ## Estructura
 
 ```
-nega/            servidor local (aiohttp), integración con Windows, cámara, actualizador
+nega/            servidor local (aiohttp), integración con Windows, actualizador
+  camsetup.py    deja lista la cámara virtual del PC (registra o instala OBS) automáticamente
 web/phone/       app del móvil (PWA, sin frameworks)
 web/island/      isla de escritorio (Electron)
 web/panel/       panel de control

@@ -13,7 +13,7 @@ import segno
 from aiohttp import WSMsgType, web
 
 from . import (
-    activity, audio, camera, clip, local_agent, localtls, lyrics, media, notif, obs, sensors,
+    activity, audio, camera, camsetup, clip, local_agent, localtls, lyrics, media, notif, obs, sensors,
     startmenu, system, taskbar, updater, widgets_data, winput, wol,
 )
 from .store import Store
@@ -837,6 +837,13 @@ class Server:
         resp = web.json_response({
             "version": VERSION, "device": dev["name"], "host": self.state["stats"]["host"],
             "camPort": self.cam_port, "cam": self.cam.status(),
+            "camSetup": camsetup.status(self.cam),
+            "camOpts": {
+                "out": str(self.store.config.get("cam_out", "auto") or "auto"),
+                "fps": int(self.store.config.get("cam_fps") or 30),
+                "mirror": bool(self.store.config.get("cam_mirror", False)),
+                "autostart": bool(self.store.config.get("cam_autostart", True)),
+            },
             "macros": self.store.config["macros"], "screen": winput.screen_size(),
             "hasScreen": system.HAVE_PIL, "hasMedia": media.HAVE_WINRT, "hasAudio": audio.HAVE_AUDIO,
             "lyrics": self.lyrics_on(), "wol": wol_info,
@@ -869,6 +876,16 @@ class Server:
         return ws
 
     # ---------- cámara virtual: el móvil como webcam ----------
+    async def api_cam_prepare(self, req):
+        """Deja lista la cámara virtual del PC (registra el filtro o instala OBS)."""
+        self.guard(req)
+        loop = asyncio.get_running_loop()
+        st = await loop.run_in_executor(None, camsetup.provision)
+        self.state["camSetup"] = st
+        self.notify("Cámara virtual lista" if st.get("ready")
+                    else "No pude preparar la cámara virtual del PC")
+        return web.json_response({"ok": bool(st.get("ready")), "setup": st})
+
     async def api_cam_status(self, req):
         self.guard(req)
         return web.json_response({"t": "cam", "camPort": self.cam_port, **self.cam.status()})
@@ -893,13 +910,25 @@ class Server:
                     continue
                 act = m.get("t")
                 if act == "start":
+                    cfg = self.store.config
+                    outp = str(cfg.get("cam_out", "auto") or "auto")
+                    try:
+                        out_h = int(outp)
+                    except ValueError:
+                        out_h = 0
+                    try:
+                        fps = int(cfg.get("cam_fps") or 0) or int(m.get("fps") or 30)
+                    except (TypeError, ValueError):
+                        fps = int(m.get("fps") or 30)
                     try:
                         await loop.run_in_executor(
-                            None, self.cam.start, m.get("w"), m.get("h"), m.get("fps"),
-                            str(m.get("name") or "Móvil"))
+                            None, self.cam.start, m.get("w"), m.get("h"), fps,
+                            str(m.get("name") or "Móvil"), bool(cfg.get("cam_mirror", False)), out_h)
                         self.notify(f"Webcam del móvil: {self.cam.device or 'cámara virtual'}")
                     except Exception as e:
-                        await ws.send_json({"t": "cam", "error": str(e)[:200], **self.cam.status()})
+                        setup = camsetup.status(self.cam)
+                        await ws.send_json({"t": "cam", "error": str(e)[:200],
+                                            "setup": setup, **self.cam.status()})
                         continue
                 elif act == "stop":
                     await loop.run_in_executor(None, self.cam.stop)
@@ -1339,6 +1368,11 @@ class Server:
             "ringing": self._ring_until > time.time(),
             "conflicts": self.state.get("conflicts", []),
             "update": self.state.get("update") or updater.cached_status(),
+            "cam": self.cam.status(), "camSetup": self.state.get("camSetup") or camsetup.status(self.cam),
+            "camOpts": {"out": str(cfg.get("cam_out", "auto") or "auto"),
+                        "fps": int(cfg.get("cam_fps") or 30),
+                        "mirror": bool(cfg.get("cam_mirror", False)),
+                        "autostart": bool(cfg.get("cam_autostart", True))},
             "hotkeys": self.store.config.get("hotkeys"), "line": self.state["line"],
             "island": self.island_on, "islandPos": self.store.config.get("island_pos", "centro"), "stats": self.state["stats"], "media": self.state["media"],
             "openTab": (self.state.get("openTab") if (self.state.get("openTab") or {}).get("seq", 0) > time.time() - 3 else None),
@@ -1419,10 +1453,16 @@ class Server:
                 "dock_pos": ("abajo", "izquierda", "derecha"),
                 "hud_font_size": ("pequena", "normal", "mediana"),
                 "hud_bg_style": ("ninguno", "oscuro", "cristal", "acento"),
+                "cam_out": ("auto", "1080", "720", "480"),
+                "cam_fps": ("15", "24", "30", "60"),
             }
             k, v = d.get("key"), d.get("value")
+            if k in ("cam_out", "cam_fps") and isinstance(v, (int, float)) and not isinstance(v, bool):
+                v = str(int(v))
             if k in allowed and v in allowed[k]:
                 self.store.config[k] = v
+                if k == "cam_fps":
+                    self.store.config[k] = int(v)
                 if k == "shape_max":
                     self.store.config["slim_when_max"] = (v == "slim")
                 elif k == "slim_when_max":
@@ -1447,6 +1487,7 @@ class Server:
                        "closed_title", "invert_scroll", "hud_battery", "battery_time", "hud_caps_num",
                        "hud_cpu", "hud_ram", "hud_net", "dock_tray_all", "notif_exact_time",
                        "call_timer", "mic_hud", "obs_on", "hide_in_fullscreen",
+                       "cam_mirror", "cam_autostart",
                        "hud_strip_on", "hud_gpu", "hud_up", "hud_clock", "hud_bars", "hud_bg",
                        "nightlight_warn", "shelf_media_info", "shelf_screenshots", "api_notify_on",
                        "anim_idle", "dock_below", "hud_brightness", "hud_bluetooth", "dock_wave_all",
@@ -2379,6 +2420,7 @@ class Server:
         r.add_get("/api/clip/{id}/{idx}", self.api_clip_file)
         r.add_get("/api/screen.jpg", self.api_screen)
         r.add_get("/api/cam/status", self.api_cam_status)
+        r.add_post("/api/cam/prepare", self.api_cam_prepare)
         r.add_get("/api/cam/ws", self.api_cam_ws)
         r.add_get("/api/cam.jpg", self.api_cam_preview)
         r.add_get("/api/art", self.api_art)

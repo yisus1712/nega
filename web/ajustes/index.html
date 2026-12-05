@@ -431,6 +431,12 @@
     <section data-s="phone">
       <div class="kicker">Configuración</div><h1>Móvil</h1>
       <div class="phone"><img class="qr" id="qr" alt="QR"><div><b>Escanea el código con la cámara del móvil</b><p style="color:var(--muted);max-width:340px;margin:6px 0 10px">Misma Wi-Fi. Trackpad, teclado, música, pantalla, archivos y modos desde el móvil.</p><div class="code" id="code"></div><div class="mono" id="url"></div><div style="display:flex;gap:8px;margin-top:10px"><button class="btn" id="newcode">Código nuevo</button><button class="btn light" id="openpanel">Abrir Panel completo</button></div></div></div>
+      <div class="kicker">Cámara del móvil (webcam para Zoom, Meet, Teams…)</div>
+      <div class="row"><div><b id="camst">Comprobando la cámara virtual…</b><p id="camstp">Nega usa la cámara virtual de OBS, sin que tengas que abrir OBS.</p></div><button class="btn light" id="camprep">Preparar</button></div>
+      <div class="row"><div><b>Resolución que reciben las apps</b><p>Automática usa la que envía el móvil. Bajar a 720p o 480p aligera la CPU.</p></div><div class="seg" data-k="cam_out"><button data-v="auto">Automática</button><button data-v="1080">1080p</button><button data-v="720">720p</button><button data-v="480">480p</button></div></div>
+      <div class="row"><div><b>Fotogramas por segundo</b><p>Menos fps = menos datos y menos batería en el móvil.</p></div><div class="seg" data-k="cam_fps"><button data-v="15">15</button><button data-v="24">24</button><button data-v="30">30</button><button data-v="60">60</button></div></div>
+      <div class="row"><div><b>Imagen en espejo</b><p>Voltea el vídeo como un espejo, útil para dibujar o enseñar algo.</p></div><button class="sw" data-k="cam_mirror"></button></div>
+      <div class="row"><div><b>Empezar sola al abrir la cámara</b><p>El móvil empieza a emitir sin pulsar nada; se apaga al salir de la pestaña.</p></div><button class="sw" data-k="cam_autostart"></button></div>
       <div class="kicker">Móviles vinculados</div>
       <div class="list" id="devs"></div>
       <div class="kicker">Wake-on-LAN y Alexa</div>
@@ -579,10 +585,13 @@ async function load() {
     hud_cpu: !!S.hudCpu, temp_unit: S.tempUnit || "C", timer_sound: S.timerSound || "una_vez", net_unit: S.netUnit || "MB/s",
     clip_layout: S.clipLayout || "tarjetas", clip_persist: !!S.clipPersist,
     obs_on: S.obsOn !== false, hide_in_fullscreen: S.hideInFullscreen !== false, hud_strip_on: !!S.hudStripOn,
+    cam_out: (S.camOpts && S.camOpts.out) || "auto", cam_fps: String((S.camOpts && S.camOpts.fps) || 30),
+    cam_mirror: !!(S.camOpts && S.camOpts.mirror), cam_autostart: !(S.camOpts && S.camOpts.autostart === false),
     agent_notify: S.agentNotify !== false, nightlight_warn: S.nightlightWarn !== false,
     shelf_media_info: S.shelfMediaInfo !== false, api_notify_on: S.apiNotifyOn !== false,
     liquid_glass: S.liquidGlass !== false, glass_mouse_glow: S.glassMouseGlow !== false,
   };
+  paintCam();
   const setRng = (id, v, unit) => { if (document.activeElement !== $(id)) { $(id).value = v; $(id + "v").textContent = v + unit; } };
   setRng("#gap", S.topGap ?? 6, " px");
   setRng("#slimw", S.slimWidth ?? 142, " px");
@@ -1169,6 +1178,36 @@ async function triggerUpdate() {
 }
 $("#applyupd").onclick = triggerUpdate;
 $("#applyupd2").onclick = triggerUpdate;
+function paintCam() {
+  const st = S.camSetup || {}, cam = S.cam || {}, el = $("#camst"), p = $("#camstp"), b = $("#camprep");
+  if (cam.active) {
+    el.textContent = `Emitiendo a «${cam.device || "la cámara virtual"}»`;
+    p.textContent = `${cam.w}×${cam.h} · ${cam.fps} fps · ${cam.name || "móvil"}${cam.mirror ? " · espejo" : ""}`;
+    b.style.display = "none";
+  } else if (st.ready) {
+    el.textContent = "Cámara virtual lista";
+    p.textContent = "Abre la cámara en el móvil y elige «OBS Virtual Camera» en Zoom, Meet o Teams. No hace falta abrir OBS.";
+    b.style.display = "none";
+  } else {
+    el.textContent = "Cámara virtual sin preparar";
+    p.textContent = (st.note || "Falta la cámara virtual del PC.") + " Pulsa Preparar y Nega lo arregla sola.";
+    b.style.display = "";
+  }
+}
+
+$("#camprep").onclick = async () => {
+  const b = $("#camprep");
+  b.disabled = true; b.textContent = "Preparando…";
+  try {
+    const r = await fetch("/api/cam/prepare", { method: "POST" }).then((x) => x.json());
+    if (!r.ok) $("#camstp").textContent = (r.setup && (r.setup.error || r.setup.note)) || "No se pudo preparar la cámara.";
+  } catch (e) {
+    $("#camstp").textContent = "No se pudo preparar la cámara.";
+  }
+  b.disabled = false; b.textContent = "Preparar";
+  load();
+};
+
 $("#updsb").onclick = () => { go("about"); $("#updbar").scrollIntoView({ behavior: "smooth", block: "nearest" }); };
 $("#chkupd").onclick = async () => {
   $("#chkupd").textContent = "Comprobando…";

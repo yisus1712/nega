@@ -842,7 +842,9 @@ const CAM_TXT = {
     denied: "No hay permiso para la cámara. Actívalo en Ajustes → Safari → Cámara y vuelve a intentarlo.",
     noCam: "No encuentro ninguna cámara en este móvil.",
     pcOff: "No hay conexión con el PC. Comprueba que Nega está abierto y en la misma Wi-Fi.",
-    camOff: "El PC no tiene cámara virtual. Instala OBS Studio en el PC y vuelve a intentarlo.",
+    camOff: "El PC no tiene cámara virtual lista.",
+    prepBtn: "Preparar la cámara del PC",
+    prepping: "Preparando el PC…",
     starting: "Encendiendo la cámara…",
     sending: "PC recibiendo ✓",
     waiting: "Esperando al PC…",
@@ -858,7 +860,9 @@ const CAM_TXT = {
     denied: "No camera permission. Allow it in Settings → Safari → Camera and try again.",
     noCam: "No camera found on this phone.",
     pcOff: "Not connected to the PC. Check that Nega is open and on the same Wi-Fi.",
-    camOff: "The PC has no virtual camera. Install OBS Studio on the PC and try again.",
+    camOff: "The PC has no virtual camera ready.",
+    prepBtn: "Set up the PC camera",
+    prepping: "Setting up the PC…",
     starting: "Starting the camera…",
     sending: "PC receiving ✓",
     waiting: "Waiting for the PC…",
@@ -885,10 +889,18 @@ function camNote(text) {
   n.innerHTML = `<b>${esc(text)}</b>`;
   n.classList.remove("hidden");
 }
-async function openCam() {
+async function openCam(force) {
   $("#cam").classList.remove("hidden");
   $("#cam-note").classList.add("hidden");
   camStats("");
+  /* el PC puede pedir que no arranque sola (Ajustes → Cámara del móvil) */
+  if (!force && !cam.live && window.info && window.info.camOpts && window.info.camOpts.autostart === false) {
+    const n = $("#cam-note");
+    n.innerHTML = `<button id="cam-go">${esc(ct("camOpen"))}</button>`;
+    n.classList.remove("hidden");
+    $("#cam-go").onclick = () => openCam(true);
+    return;
+  }
   if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     const port = window.info.camPort || (+(location.port || 80) + 1);
     const url = `https://${location.hostname}:${port}/#t=${encodeURIComponent(token || "")}&cam=1`;
@@ -910,7 +922,10 @@ async function camStart() {
 }
 async function camStartReal() {
   camStop(true);
-  const [tw, th, tfps] = $("#cam-q").value.split("x").map(Number);
+  const [tw, th, qfps] = $("#cam-q").value.split("x").map(Number);
+  /* los fps los manda el PC (Ajustes → Cámara), así el móvil no envía de más */
+  const pfps = window.info && window.info.camOpts && window.info.camOpts.fps;
+  const tfps = (pfps && pfps > 0) ? pfps : qfps;
   camNote(ct("starting"));
   let stream;
   try {
@@ -980,7 +995,8 @@ function camOpenWs() {
       cam.status = m;
       /* solo es fatal si la cámara no llegó a abrirse; un fotograma suelto no */
       if (m.error && !m.active) {
-        camNote(/virtual|cámara virtual|camera/i.test(m.error) ? ct("camOff") : m.error);
+        if (/virtual|cámara virtual|camera|pyvirtualcam/i.test(m.error)) camNoVirtual(m);
+        else camNote(m.error);
         camStop(true);
         return;
       }
@@ -993,6 +1009,24 @@ function camOpenWs() {
     };
   });
 }
+/* el PC no tiene cámara virtual: se arregla desde aquí, sin tocar OBS */
+function camNoVirtual(st) {
+  const n = $("#cam-note");
+  const why = (st && st.setup && (st.setup.error || st.setup.note)) || "";
+  n.innerHTML = `<b>${esc(ct("camOff"))}</b>${why ? `<span class="muted">${esc(why)}</span>` : ""}<button id="cam-prep">${esc(ct("prepBtn"))}</button>`;
+  n.classList.remove("hidden");
+  $("#cam-prep").onclick = async () => {
+    const b = $("#cam-prep");
+    b.disabled = true; b.textContent = ct("prepping");
+    try {
+      const r = await fetch("/api/cam/prepare", { method: "POST", headers: { "X-Token": token || "" } }).then((x) => x.json());
+      if (r && r.ok) { n.classList.add("hidden"); await camStart(); }
+      else camNoVirtual(r);
+    } catch { camNote(ct("pcOff")); }
+    if (b) { b.disabled = false; b.textContent = ct("prepBtn"); }
+  };
+}
+
 function camShowStatus(st, fps, kbps) {
   const f = fps != null ? fps : (st.fpsReal || 0);
   const k = kbps != null ? kbps : (st.kbps || 0);
@@ -1093,7 +1127,7 @@ document.addEventListener("visibilitychange", () => {
   if (!cam.track || cam.track.readyState === "ended") { camStart(); return; }
   if (!cam.wake) camWake();
 });
-if ($("#cam-open")) $("#cam-open").onclick = () => openCam();
+if ($("#cam-open")) $("#cam-open").onclick = () => openCam(true);
 $("#cam-close").onclick = () => camStop();
 $("#cam-live").onclick = () => (cam.live ? camStop() : camStart());
 $("#cam-flip").onclick = () => {
