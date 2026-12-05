@@ -1,0 +1,26 @@
+# entorno y dependencias
+.venv/
+isla/node_modules/
+__pycache__/
+*.py[cod]
+*.pyo
+build/
+dist/
+*.spec
+
+# datos personales: ajustes, móviles vinculados, archivos recibidos, certificado TLS
+datos/
+
+# ruido del sistema
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# adjuntos y utilidades del asistente
+.cloud-attachments/
+.freebuff/
+orca-paste-*.txt
+
+# notas internas de auditoría y experimentos (no forman parte del producto)
+AUDITORIA_INTEGRAL/
+replica/

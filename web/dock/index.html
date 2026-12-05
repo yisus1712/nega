@@ -1,0 +1,1435 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Nega · barra</title>
+<style>
+  :root { --accent: #eef3f8; --lg-rgb: 255,255,255; --lg-glow: .36; --text: #f5f6f7; --muted: rgba(235,238,242,.58); }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { background: transparent; height: 100%; overflow: hidden; user-select: none;
+    font: 12px/1.25 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--text); }
+  svg:where(:not(#dock-svg)) { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  svg .fill { fill: currentColor; stroke: none; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: default; }
+
+  #dock { --dscale: 1; --accent: #eef3f8;
+    position: absolute; left: 50%; bottom: 0; transform: translateX(-50%) scale(var(--dscale)); transform-origin: 50% 100%;
+    height: 52px; display: flex; align-items: center; gap: 2px; padding: 0 12px; background: transparent;
+    transition: transform .26s cubic-bezier(.22, 1, .36, 1), opacity .20s ease; will-change: transform, opacity; }
+  #dock.estilo-isla { bottom: 6px; }
+  #dock.integrada { left: 0; right: 0; bottom: 0; width: 100%; transform: none; padding: 0 14px; justify-content: flex-start; }
+  #dock.integrada .sep { margin-left: auto; }
+  #dock.autohide { transform: translateX(-50%) translateY(calc(100% + 14px)) scale(var(--dscale)); opacity: 0; pointer-events: none; }
+  #dock.integrada.autohide { transform: translateY(calc(100% + 14px)); opacity: 0; pointer-events: none; }
+  .dock-edge { position: fixed; left: 0; right: 0; bottom: 0; height: 8px; background: rgba(0, 0, 0, .01); z-index: 25; pointer-events: auto; }
+  #dock:not(.autohide) ~ #dock-edge { pointer-events: none; }
+  #dock-svg { position: absolute; left: -16px; bottom: 0; pointer-events: none; z-index: 0; overflow: visible; }
+  #dock > *:not(#dock-svg) { position: relative; z-index: 2; }
+
+  .apps { display: flex; align-items: center; gap: 2px; }
+  .app, .sys { position: relative; height: 42px; min-width: 40px; border-radius: 11px; display: grid; place-items: center; transition: background .15s; }
+  .sys:hover { background: rgba(255,255,255,.09); }
+  .app:active { transform: scale(.94); }
+  /* Sin transition de CSS en transform/margin para que la física a 60fps nunca tiemble contra la reflow */
+  .app img, .app .ph { width: 26px; height: 26px; object-fit: contain; pointer-events: none; filter: drop-shadow(0 2px 4px rgba(0,0,0,.55));
+    transform: scale(var(--s, 1)) translateY(var(--y, 0px)); transform-origin: 50% 100%; will-change: transform; }
+  .app .ph { border-radius: 8px; background: #2a2d33; display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+  .app::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 0; height: 3px; border-radius: 2px; background: rgba(255,255,255,.55); transform: translateX(-50%); transition: width .18s, background .18s; }
+  .app.run::after { width: 6px; }
+  .app.active::after { width: 16px; background: #fff; }
+  .app.active { background: rgba(255,255,255,.08); }
+  .nbadge { position: absolute; right: 3px; bottom: 7px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: #e5484d; color: #fff;
+    font-size: 9.5px; font-weight: 700; display: grid; place-items: center; box-shadow: 0 0 0 2px #0d0d0e; pointer-events: none; }
+  .desk { width: 8px; height: 30px; margin-left: 4px; border-left: 1px solid rgba(255,255,255,.18); }
+  .desk:hover { background: rgba(255,255,255,.08); }
+  .start .sq { fill: #fff; stroke: none; }
+  .start svg { width: 20px; height: 20px; }
+  .sep { width: 1px; height: 26px; background: rgba(255,255,255,.12); margin: 0 6px; }
+  .sys { min-width: 34px; color: rgba(245,246,247,.88); }
+  .clock { padding: 0 8px; text-align: center; line-height: 1.25; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .clock b { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .clock span { font-size: 11px; color: var(--muted); }
+  .badge { position: absolute; top: 3px; right: 3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #e5484d; color: #fff; font-size: 10px; font-weight: 700; display: none; place-items: center; }
+  .badge.on { display: grid; }
+
+  /* píldora viva adaptativa: SOLO visible si hay música / temporizador / agente / micro */
+  .dmed { display: none; align-items: center; gap: 4px; padding: 3px 6px 3px 4px; margin-right: 4px; border-radius: 999px; background: rgba(255,255,255,.08); max-width: 190px; }
+  .dmed.on { display: flex; }
+  .dmed .art { position: relative; width: 24px; height: 24px; border-radius: 50%; background: rgba(255,255,255,.1) var(--art, none) center/cover no-repeat; display: grid; place-items: center; font-size: 11px; flex: none; }
+  /* estilo vinilo: disco negro con surcos y la portada como etiqueta central, gira al reproducir */
+  .dmed.st-vinilo .art { width: 26px; height: 26px; background: repeating-radial-gradient(circle at 50% 50%, #0d0d0f 0 .8px, #1d1d21 .8px 1.7px);
+    box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 1px 4px rgba(0,0,0,.5); color: rgba(255,255,255,.6); }
+  .dmed.st-vinilo .art.has::after { content: ""; position: absolute; inset: 27%; border-radius: 50%; background: var(--art) center/cover no-repeat;
+    box-shadow: 0 0 0 1.5px rgba(0,0,0,.55); }
+  .dmed.st-vinilo .art::before { content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none; z-index: 1;
+    background: conic-gradient(from 30deg, transparent 0 12%, rgba(255,255,255,.16) 16%, transparent 22% 62%, rgba(255,255,255,.10) 66%, transparent 72%); }
+  .dmed.st-vinilo .art.has { font-size: 0; }
+  .dmed.st-vinilo.playing .art { animation: spin 4.5s linear infinite; }
+  /* estilo portada: carátula cuadrada, sin girar */
+  .dmed.st-portada .art, .dmed.st-onda .art { border-radius: 6px; width: 26px; height: 26px; }
+  .dmed.st-portada { border-radius: 10px; }
+  /* estilo onda: portada + ecualizador que se mueve al sonar */
+  .dmed .meq { display: none; align-items: flex-end; gap: 2px; height: 14px; margin: 0 3px; flex: none; }
+  .dmed.st-onda .meq { display: flex; }
+  .dmed .meq i { width: 2.5px; height: 30%; border-radius: 2px; background: var(--accent, #eef3f8); opacity: .9; }
+  .dmed.st-onda.playing .meq i { animation: meq 1s ease-in-out infinite; }
+  .dmed.st-onda.playing .meq i:nth-child(2) { animation-delay: -.35s; animation-duration: .8s; }
+  .dmed.st-onda.playing .meq i:nth-child(3) { animation-delay: -.6s; animation-duration: 1.15s; }
+  .dmed.st-onda.playing .meq i:nth-child(4) { animation-delay: -.15s; animation-duration: .9s; }
+  @keyframes meq { 0%, 100% { height: 25%; } 50% { height: 100%; } }
+  .dmed.notitle .mtxt { display: none; }
+  .dmed.notitle { padding-right: 4px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .dmed .mtxt { font-size: 11.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 96px; padding: 0 2px; cursor: default; }
+  .dmed .mplay { width: 24px; height: 24px; padding: 0; line-height: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none; }
+  .dmed .mplay:hover { background: rgba(255,255,255,.15); }
+  .dmed .mplay svg { width: 13px; height: 13px; display: block; margin: 0; }
+  .dpill { display: none; align-items: center; gap: 5px; height: 28px; padding: 0 9px; margin-right: 4px; border-radius: 999px;
+    background: rgba(255,255,255,.08); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dpill.on { display: flex; }
+  .dpill:hover { background: rgba(255,255,255,.15); }
+  .dpill.amber { color: #ffc857; background: rgba(255,200,87,.14); }
+  .dpill.green { color: #3ddc97; background: rgba(61,220,151,.14); }
+  .dpill svg { width: 13px; height: 13px; }
+  .dpill .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: dpulse 1.4s infinite; }
+  @keyframes dpulse { 50% { opacity: .4; } }
+
+  /* tooltip píldora */
+  .tip { position: fixed; bottom: 64px; left: 0; padding: 6px 13px; border-radius: 999px; background: rgba(16,16,18,.97); box-shadow: 0 3px 8px rgba(0,0,0,.36), inset 0 0 0 1px rgba(255,255,255,.12);
+    white-space: nowrap; pointer-events: none; opacity: 0; transform: translateY(4px); transition: opacity .16s ease, transform .18s cubic-bezier(.22, 1, .36, 1); max-width: 340px; overflow: hidden; text-overflow: ellipsis; font-weight: 500; z-index: 12; }
+
+  /* vistas previas de ventanas */
+  .previews { position: fixed; bottom: 64px; left: 0; display: none; gap: 8px; padding: 4px; z-index: 8; }
+  .previews.on { display: flex; animation: popin .18s cubic-bezier(.22, 1, .36, 1); }
+  .pcard { width: 214px; border-radius: 14px; background: rgba(14,14,16,.97); box-shadow: 0 2px 6px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.12); padding: 8px; display: flex; flex-direction: column; gap: 7px; transition: background .15s; }
+  .pcard:hover { background: rgba(26,26,30,.98); }
+  .phead { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .phead img { width: 15px; height: 15px; object-fit: contain; flex: none; }
+  .phead span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; font-weight: 600; }
+  .phead button { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; color: var(--muted); flex: none; }
+  .phead button:hover { background: rgba(255,95,95,.25); color: #ff8080; }
+  .phead button svg { width: 12px; height: 12px; }
+  .pimg { width: 100%; height: 112px; border-radius: 9px; background: #18181b center/contain no-repeat; overflow: hidden; display: grid; place-items: center; }
+  .pimg img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .pimg .pph { width: 40px; height: 40px; opacity: .85; object-fit: contain; }
+
+  #dock[data-theme="blanco"] { --text: #14161a; --muted: rgba(20,22,26,.62); color: #14161a; }
+  #dock[data-theme="blanco"] .sys { color: rgba(20,22,26,.88); }
+  #dock[data-theme="blanco"] .sys:hover, #dock[data-theme="blanco"] .app.active { background: rgba(0,0,0,.07); }
+  #dock[data-theme="blanco"] .start .sq { fill: #14161a; }
+  #dock[data-theme="blanco"] .sep { background: rgba(0,0,0,.14); }
+  #dock[data-theme="blanco"] .desk { border-left-color: rgba(0,0,0,.18); }
+  #dock[data-theme="blanco"] .app::after { background: rgba(0,0,0,.45); }
+  #dock[data-theme="blanco"] .app.active::after { background: #111317; }
+  #dock[data-theme="blanco"] .nbadge { box-shadow: 0 0 0 2px #eef0f4; }
+  #dock[data-theme="blanco"] .dmed, #dock[data-theme="blanco"] .dpill { background: rgba(0,0,0,.06); color: #14161a; }
+  #dock.autohide .art, #dock.autohide .meq i, #dock.autohide .dot { animation-play-state: paused !important; }
+  #dock.vertical { left: 6px; bottom: auto; top: 50%; transform: translateY(-50%) scale(var(--dscale)); transform-origin: 0% 50%; flex-direction: column; width: 54px; height: auto; padding: 10px 4px; gap: 3px; }
+  #dock.vertical.pos-derecha { left: auto; right: 6px; transform-origin: 100% 50%; }
+  #dock.vertical.integrada { left: 0; top: 0; bottom: 0; height: 100%; transform: none; padding: 12px 4px; }
+  #dock.vertical.integrada.pos-derecha { left: auto; right: 0; }
+  #dock.vertical .apps { flex-direction: column; }
+  #dock.vertical .sep { width: 26px; height: 1px; margin: 4px 0; }
+  #dock.vertical.integrada .sep { margin-left: 0; margin-top: auto; }
+  #dock.vertical .app, #dock.vertical .sys { width: 42px; min-width: 42px; height: 40px; }
+  #dock.vertical .clock { padding: 4px 2px; align-items: center; text-align: center; font-size: 10px; }
+  #dock.vertical .clock span { display: none; }
+  #dock.vertical .dmed { flex-direction: column; max-width: 46px; padding: 4px; }
+  #dock.vertical .dmed .mtxt { display: none; }
+  #dock.vertical .dpill { max-width: 46px; padding: 0 5px; font-size: 10px; overflow: hidden; }
+  #dock.vertical .desk { width: 30px; height: 8px; margin-left: 0; margin-top: 4px; border-left: 0; border-top: 1px solid rgba(255,255,255,.18); }
+  #dock.vertical.autohide { transform: translate(-110%, -50%) scale(var(--dscale)); opacity: 0; pointer-events: none; }
+  #dock.vertical.pos-derecha.autohide { transform: translate(110%, -50%) scale(var(--dscale)); opacity: 0; pointer-events: none; }
+  #dock.vertical.integrada.autohide { transform: translateX(-110%); }
+  #dock.vertical.integrada.pos-derecha.autohide { transform: translateX(110%); }
+  .dock-edge.pos-izquierda { top: 0; bottom: 0; left: 0; right: auto; width: 8px; height: auto; }
+  .dock-edge.pos-derecha { top: 0; bottom: 0; right: 0; left: auto; width: 8px; height: auto; }
+  /* paneles emergentes oscuros comunes (#ctx) */
+  .pop { position: fixed; bottom: 64px; left: 0; border-radius: 15px; background: rgba(15,15,18,.98);
+    box-shadow: 0 4px 10px rgba(0,0,0,.40), inset 0 0 0 1px rgba(255,255,255,.12); display: none; flex-direction: column; z-index: 10; }
+  .pop.on { display: flex; animation: popin .18s cubic-bezier(.22, 1, .36, 1); }
+  @keyframes popin { from { opacity: 0; transform: translateY(6px); } }
+
+  /* menú contextual */
+  .ctx { min-width: 224px; padding: 6px; gap: 2px; z-index: 20; }
+  .ctx button { text-align: left; padding: 8px 11px; border-radius: 9px; font-size: 12.5px; white-space: nowrap; }
+  .ctx button:hover { background: rgba(255,255,255,.09); }
+  .ctx button.danger:hover { background: rgba(255,95,95,.18); color: #ff8a8a; }
+  .ctx hr { border: 0; height: 1px; background: rgba(255,255,255,.08); margin: 4px 6px; }
+
+  /* iconos ocultos (^): réplica compacta nativa de Windows 11 en Nega */
+  .traypins { display: flex; align-items: center; border-radius: 9px; transition: background .12s, box-shadow .12s; }
+  .traypins:empty { min-width: 0; }
+  .traypins.drop { background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px rgba(255,255,255,.22); min-width: 34px; min-height: 30px; }
+  .sys.trayic { position: relative; }
+  .sys.trayic img, .sys.trayic .ph { width: 18px; height: 18px; object-fit: contain; pointer-events: none; }
+  .sys.trayic .ph { border-radius: 5px; background: #2a2d33; display: grid; place-items: center; font-weight: 700; font-size: 10px; }
+  .sys.trayic .tbadge { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: #ff453a; }
+  .traypop { width: 196px; padding: 6px; border-radius: 12px; }
+  .traypop.on  { animation: popin .18s cubic-bezier(.22, 1, .36, 1); }
+  .traypop.out { animation: popout .14s ease-in both; pointer-events: none; }
+  @keyframes popout { to { opacity: 0; transform: translateY(6px); } }
+  .traygrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; max-height: 170px; overflow-y: auto; scrollbar-width: none; }
+  .traygrid::-webkit-scrollbar { display: none; }
+  .trayit { position: relative; height: 34px; border-radius: 7px; display: grid; place-items: center; transition: background .12s; }
+  .trayit:hover { background: rgba(255,255,255,.11); }
+  .trayit img { width: 18px; height: 18px; object-fit: contain; pointer-events: none; }
+  .trayit .ph { width: 18px; height: 18px; border-radius: 5px; background: #2a2d33; display: grid; place-items: center; font-weight: 700; font-size: 10px; pointer-events: none; }
+  .trayit .tbadge { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: #ff453a; box-shadow: 0 0 0 1.5px rgba(15,15,18,.96); pointer-events: none; }
+  .trayempty { grid-column: 1 / -1; text-align: center; padding: 12px 6px; font-size: 11.5px; color: var(--muted); }
+
+  /* panel volumen + dispositivos + mezclador */
+  .volpop { width: 310px; max-height: 185px; padding: 10px 12px; gap: 8px; overflow-y: auto; scrollbar-width: thin; }
+  .volpop::-webkit-scrollbar { width: 4px; }
+  .volpop::-webkit-scrollbar-thumb { background: rgba(255,255,255,.18); border-radius: 2px; }
+  .p-k { font: 600 10.5px/1 Consolas, monospace; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-top: 2px; }
+  .vrow { display: flex; align-items: center; gap: 8px; }
+  .vrow img { width: 16px; height: 16px; object-fit: contain; flex: none; }
+  .vrow .mbtn { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; background: rgba(255,255,255,.06); flex: none; }
+  .vrow .mbtn:hover { background: rgba(255,255,255,.14); }
+  .vrow .mbtn.muted { color: #ff6b6b; background: rgba(255,95,95,.16); }
+  .vrow .mbtn svg { width: 14px; height: 14px; }
+  .vrow .nm { width: 76px; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+  .vrow .pct { width: 30px; text-align: right; font: 600 11px Consolas, monospace; color: var(--muted); flex: none; }
+  .vsl { -webkit-appearance: none; appearance: none; flex: 1; height: 4px; border-radius: 2px; outline: none; cursor: pointer;
+    background: linear-gradient(var(--accent), var(--accent)) 0 / var(--p, 50%) 100% no-repeat, rgba(255,255,255,.16); }
+  .vsl::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+  .devlist { display: flex; flex-direction: column; gap: 3px; }
+  .devbtn { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; text-align: left; font-size: 11.5px; background: rgba(255,255,255,.04); }
+  .devbtn:hover { background: rgba(255,255,255,.1); }
+  .devbtn.on { background: rgba(61,220,151,.16); color: #fff; font-weight: 600; }
+  .devbtn i { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,.22); flex: none; }
+  .devbtn.on i { background: var(--accent); }
+  .devbtn span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* panel red / ethernet / wi-fi */
+  .netpop { width: 270px; padding: 10px 12px; gap: 8px; }
+  .netcard { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 10px; background: rgba(255,255,255,.05); }
+  .netcard i { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,.25); flex: none; }
+  .netcard.up i { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .netcard b { display: block; font-size: 12px; }
+  .netcard span { font-size: 11px; color: var(--muted); }
+  .netacts { display: flex; gap: 6px; }
+  .netacts button { flex: 1; padding: 6px 8px; border-radius: 8px; font-size: 11px; background: rgba(255,255,255,.08); text-align: center; }
+  .netacts button:hover { background: rgba(255,255,255,.15); }
+</style>
+</head>
+<body>
+<div id="dock">
+  <svg id="dock-svg" aria-hidden="true">
+    <defs>
+      <linearGradient id="dock-grad" x1="0" y1="0" x2="1" y2="1"><stop id="dg0" offset="0%"/><stop id="dg1" offset="100%"/></linearGradient>
+      <radialGradient id="dock-light" gradientUnits="userSpaceOnUse" cx="-999" cy="26" r="150"><stop id="dl0" offset="0%" stop-color="#ffffff" stop-opacity="0.72"/><stop id="dl1" offset="55%" stop-color="#ffffff" stop-opacity="0.22"/><stop id="dl2" offset="100%" stop-color="#ffffff" stop-opacity="0.10"/></radialGradient>
+    </defs>
+    <path id="dock-fill"/><path id="dock-stroke"/>
+  </svg>
+  <button class="sys start" id="start" title="Inicio"><svg viewBox="0 0 24 24"><rect class="sq" x="3" y="3" width="8.4" height="8.4" rx="1.4"/><rect class="sq" x="12.6" y="3" width="8.4" height="8.4" rx="1.4"/><rect class="sq" x="3" y="12.6" width="8.4" height="8.4" rx="1.4"/><rect class="sq" x="12.6" y="12.6" width="8.4" height="8.4" rx="1.4"/></svg></button>
+  <div id="apps" class="apps"></div>
+  <div class="sep"></div>
+  <div class="dmed" id="dmed">
+    <button class="art" id="mart">♪</button>
+    <span class="meq"><i></i><i></i><i></i><i></i></span>
+    <span class="mtxt" id="mtxt"></span>
+    <button class="mplay" id="mplay"></button>
+  </div>
+  <button class="dpill amber" id="dtimer"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M9 2h6"/></svg><span id="dtimer-t"></span></button>
+  <button class="dpill green" id="dact"><span class="dot"></span><span id="dact-t"></span></button>
+  <button class="dpill" id="dobs" style="background:rgba(255,95,95,.2);color:#ff9494;border:1px solid rgba(255,95,95,.3)" title="OBS en vivo (clic para abrir)"><span class="dot" style="background:#ff5f5f"></span><span id="dobs-t"></span></button>
+  <button class="sys" id="dmic" style="display:none"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/><path id="mic-slash" d="M3 3 21 21" style="display:none"/></svg></button>
+  <button class="sys" id="tray"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+  <span class="traypins" id="traypins"></span>
+  <button class="sys" id="net"><svg viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0"/><circle cx="12" cy="19.5" r="1" class="fill"/></svg></button>
+  <button class="sys" id="vol"></button>
+  <button class="sys clock" id="clock"><b id="time"></b><span id="date"></span></button>
+  <button class="sys" id="bell"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="badge" id="nb"></span></button>
+  <button class="desk" id="desk"></button>
+</div>
+<div id="dock-edge" class="dock-edge"></div>
+<div class="tip" id="tip"></div>
+<div class="previews" id="previews"></div>
+<div class="pop ctx" id="ctx"></div>
+<div class="pop traypop" id="traypop">
+  <div class="traygrid" id="traygrid"></div>
+</div>
+<div class="pop volpop" id="volpop"></div>
+<div class="pop netpop" id="netpop"></div>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const host = window.isla || { shape() {}, icon: async () => null, openSettings() {} };
+const act = (b) => fetch("/api/local/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) });
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let D = { windows: [], pins: [] }, sig = "", lastVol = null, lastArtKey = null;
+let peeking = false, peekTimer = null, dockHover = false, appsHover = false;
+let prevHideTimer = null, ctxHideTimer = null, dockHideTimer = null, prevExtraMargin = 0;
+
+const DOCK_THEMES = {
+  negro_puro: ["#000000", "#000000", "rgba(255,255,255,.10)"],
+  negro: ["#0d0d0e", "#0d0d0e", "rgba(255,255,255,.10)"],
+  grafito: ["#1c1d20", "#1c1d20", "rgba(255,255,255,.12)"],
+  blanco: ["#f3f4f7", "#e8eaef", "rgba(0,0,0,.16)"],
+  medianoche: ["#0e1530", "#05070f", "rgba(120,150,255,.18)"],
+  cristal: ["rgba(24,26,32,.86)", "rgba(14,15,18,.82)", "rgba(255,255,255,.18)"],
+  lavanda: ["#2a2342", "#161226", "rgba(190,165,255,.22)"],
+  melocoton: ["#3b251e", "#1e120f", "rgba(255,180,145,.22)"],
+  sakura: ["#3a222d", "#1c1017", "rgba(255,170,205,.22)"],
+  caramelo: ["#3a2b1c", "#1b140d", "rgba(255,205,140,.22)"],
+};
+
+/* ---------- motor de animación suave (60fps) + curva superior en SVG ---------- */
+let magTargetX = -1, curMouseX = -1, curHoverMix = 0, targetHoverMix = 0;
+let archTargetX = -1, curArchX = -1, curArchMix = 0, archTargetMix = 0;
+let magRaf = 0, curWeights = [], lastDockSvgKey = "", lastShapeStr = "";
+
+function stepMag() {
+  magRaf = 0;
+  const btns = [...$("#apps").children];
+  while (curWeights.length < btns.length) curWeights.push(0);
+  if (curWeights.length > btns.length) curWeights.length = btns.length;
+
+  const maxGrow = D.dockMagnify === false ? 0 : Math.max(0, ((D.dockMagnifyScale || 150) - 100) / 100);
+  curHoverMix += (targetHoverMix - curHoverMix) * 0.2;
+  if (Math.abs(targetHoverMix - curHoverMix) < 0.004) curHoverMix = targetHoverMix;
+  if (magTargetX >= 0) curMouseX = curMouseX < 0 ? magTargetX : curMouseX + (magTargetX - curMouseX) * 0.34;
+
+  curArchMix += (archTargetMix - curArchMix) * 0.2;
+  if (Math.abs(archTargetMix - curArchMix) < 0.004) curArchMix = archTargetMix;
+  if (archTargetX >= 0) curArchX = curArchX < 0 ? archTargetX : curArchX + (archTargetX - curArchX) * 0.34;
+
+  // Fase 1 (lectura en lote antes de escribir estilos -> cero layout thrashing ni temblores)
+  const dock = $("#dock");
+  const dr = dock.getBoundingClientRect();
+  const centers = btns.map((b) => { const r = b.getBoundingClientRect(); return r.left + r.width / 2; });
+
+  // Fase 2 (cálculo suave C2 raised-cosine + escritura continua en entrada y salida)
+  let active = curHoverMix !== targetHoverMix || curArchMix !== archTargetMix
+    || (magTargetX >= 0 && Math.abs(magTargetX - curMouseX) > 0.4)
+    || (archTargetX >= 0 && Math.abs(archTargetX - curArchX) > 0.4);
+  const R = 98;
+  let totalExtra = 0;
+  for (let i = 0; i < btns.length; i++) {
+    let targetW = 0;
+    if (curHoverMix > 0.01 && curMouseX >= 0 && D.dockMagnify !== false && maxGrow > 0) {
+      const d = Math.abs(curMouseX - centers[i]);
+      if (d < R) targetW = curHoverMix * 0.5 * (1 + Math.cos(Math.PI * d / R));
+    }
+    curWeights[i] += (targetW - curWeights[i]) * 0.24;
+    if (Math.abs(targetW - curWeights[i]) < 0.003) curWeights[i] = targetW;
+    if (curWeights[i] > 0.002 || Math.abs(targetW - curWeights[i]) > 0.002) active = true;
+
+    const w = curWeights[i] * maxGrow;
+    const b = btns[i];
+    b.style.setProperty("--s", (1 + w).toFixed(3));
+    b.style.setProperty("--y", (-7.5 * w).toFixed(1) + "px");
+    const mx = 4.8 * w;
+    totalExtra += 2 * mx;
+    b.style.marginLeft = mx.toFixed(1) + "px";
+    b.style.marginRight = mx.toFixed(1) + "px";
+  }
+  const scale = D.dockStyle === "integrada" ? 1 : ((D.dockSize || 100) / 100);
+  const nextDr = { left: dr.left - ((totalExtra - prevExtraMargin) * scale) / 2, width: dr.width + (totalExtra - prevExtraMargin) * scale, top: dr.top };
+  prevExtraMargin = totalExtra;
+
+  drawDockSvg(nextDr);
+  shape();
+  if (active) magRaf = requestAnimationFrame(stepMag);
+}
+function wakeMag() { if (!magRaf) magRaf = requestAnimationFrame(stepMag); }
+
+function _dockRgba(c, alpha) {
+  const s = String(c || "").trim();
+  const a = Math.max(0.15, Math.min(1.0, alpha)).toFixed(2);
+  if (s.startsWith("#") && (s.length === 7 || s.length === 4)) {
+    const h = s.length === 4 ? s[1]+s[1]+s[2]+s[2]+s[3]+s[3] : s.slice(1);
+    const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+    return `rgba(${r},${g},${b},${a})`;
+  }
+  const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/i);
+  if (m) {
+    const baseA = m[4] !== undefined ? parseFloat(m[4]) : 1;
+    return `rgba(${m[1]},${m[2]},${m[3]},${Math.min(baseA, parseFloat(a)).toFixed(2)})`;
+  }
+  return s || `rgba(14,16,20,${a})`;
+}
+
+function drawDockSvg(dr) {
+  const dock = $("#dock"), svg = $("#dock-svg"), fillP = $("#dock-fill"), strokeP = $("#dock-stroke");
+  if (!svg || !fillP || !strokeP) return;
+  const w = dock.offsetWidth || 400, h = dock.offsetHeight || 52;
+  const style = D.dockStyle || "isla";
+  const theme = D.theme || "negro";
+  const waveH = Number.isFinite(+D.dockWaveHeight) ? Math.max(0, Math.min(36, +D.dockWaveHeight)) : 16;
+  const waveR = Number.isFinite(+D.dockWaveRadius) ? Math.max(40, Math.min(260, +D.dockWaveRadius)) : 110;
+  const bump = (curArchMix > 0.005 && curArchX >= 0 && waveH > 0)
+    ? Math.min(36, curArchMix * waveH) : 0;
+  const scale = style === "integrada" ? 1 : ((D.dockSize || 100) / 100);
+  const localX = dr && dr.width ? Math.max(0, Math.min(w, (curArchX - dr.left) / scale)) : w / 2;
+
+  const lgOn = D.liquidGlass !== false;
+  const glowOn = D.glassMouseGlow !== false;
+  const inten = Math.max(0, Math.min(100, Number(D.glassIntensity ?? 22))) / 100;
+  const rawOp = D.dockOpacity != null ? Number(D.dockOpacity) : (lgOn ? Number(D.glassOpacity ?? 88) : 100);
+  const op = Math.max(0.20, Math.min(1.0, (Number.isFinite(rawOp) ? rawOp : 88) / 100));
+  const gc = D.glassColor || "#ffffff";
+  const dockPos = _qs.get("pos") || D.dockPos || "abajo";
+  const isVert = dockPos === "izquierda" || dockPos === "derecha";
+  const key = `${w}|${h}|${style}|${theme}|${dockPos}|${lgOn?1:0}|${glowOn?1:0}|${inten.toFixed(2)}|${op.toFixed(2)}|${gc}|${waveH}|${waveR}|${bump.toFixed(1)}|${localX.toFixed(1)}`;
+  if (key === lastDockSvgKey) return;
+  lastDockSvgKey = key;
+
+  const th = DOCK_THEMES[theme] || DOCK_THEMES.negro;
+  const dl0 = $("#dl0"), dl1 = $("#dl1"), dl2 = $("#dl2");
+  const k = curArchMix > 0.02 ? 1.0 : 0.25;
+  if (dl0 && dl1 && dl2) {
+    dl0.setAttribute("stop-color", gc); dl1.setAttribute("stop-color", gc); dl2.setAttribute("stop-color", gc);
+    dl0.setAttribute("stop-opacity", ((0.24 + inten * 0.65) * k + 0.08 * (1 - k)).toFixed(2));
+    dl1.setAttribute("stop-opacity", ((0.10 + inten * 0.25) * k + 0.07 * (1 - k)).toFixed(2));
+    dl2.setAttribute("stop-opacity", (0.07 + inten * 0.14).toFixed(2));
+  }
+  const dlight = $("#dock-light");
+  if (dlight && curArchMix > 0.02) {
+    const padL = style === "integrada" ? 0 : 16;
+    dlight.setAttribute("cx", String(Math.round(localX + padL)));
+    dlight.setAttribute("cy", String(Math.round(h / 2)));
+  }
+  $("#dg0").setAttribute("stop-color", _dockRgba(th[0], op));
+  $("#dg1").setAttribute("stop-color", _dockRgba(th[1], Math.max(0.18, op - 0.04)));
+  fillP.setAttribute("fill", "url(#dock-grad)");
+  strokeP.setAttribute("stroke", lgOn && glowOn ? "url(#dock-light)" : th[2]);
+  strokeP.setAttribute("stroke-width", lgOn ? "1.15" : "1");
+  strokeP.setAttribute("fill", "none");
+
+  if (isVert) {
+    svg.style.left = "0px"; svg.style.top = "0px";
+    svg.style.width = w + "px"; svg.style.height = h + "px";
+    svg.setAttribute("width", String(w)); svg.setAttribute("height", String(h));
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    const rr = style === "integrada" ? 0 : 16;
+    const vd = `M ${rr} 0.5 L ${w - rr} 0.5 Q ${w - 0.5} 0.5 ${w - 0.5} ${rr} L ${w - 0.5} ${h - rr} Q ${w - 0.5} ${h - 0.5} ${w - rr} ${h - 0.5} L ${rr} ${h - 0.5} Q 0.5 ${h - 0.5} 0.5 ${h - rr} L 0.5 ${rr} Q 0.5 0.5 ${rr} 0.5 Z`;
+    fillP.setAttribute("d", vd); strokeP.setAttribute("d", vd);
+    return;
+  }
+  svg.style.top = "";
+
+  const pad = style === "muesca" ? 16 : 0;
+  const topSpace = Math.max(24, Math.ceil(waveH) + 12);
+  svg.style.left = -pad + "px";
+  svg.style.width = (w + pad * 2) + "px";
+  svg.style.height = (h + topSpace) + "px";
+  svg.setAttribute("width", String(w + pad * 2));
+  svg.setAttribute("height", String(h + topSpace));
+  svg.setAttribute("viewBox", `0 0 ${w + pad * 2} ${h + topSpace}`);
+
+  const baseY = topSpace;
+  const botY = topSpace + h;
+  const r = style === "integrada" ? 0 : 18;
+  // Curva coseno elevado continua (C1) sin cortes ni quiebros, propagada hasta las esquinas y bordes
+  const cx = pad + localX, archR = waveR;
+  const waveAt = (px) => {
+    const dx = Math.abs(px - cx);
+    return (dx < archR && bump > 0.05) ? bump * 0.5 * (1 + Math.cos(Math.PI * dx / archR)) : 0;
+  };
+  const xStart = pad + r, xEnd = pad + w - r;
+  let topPts = "";
+  const steps = Math.max(40, Math.round((xEnd - xStart) / 4));
+  for (let i = 0; i <= steps; i++) {
+    const x = xStart + (xEnd - xStart) * (i / steps);
+    topPts += ` L ${x.toFixed(1)} ${(baseY - waveAt(x) + 0.5).toFixed(2)}`;
+  }
+
+  if (style === "integrada") {
+    const strokeD = `M 0 ${(baseY - waveAt(0) + 0.5).toFixed(2)}${topPts} L ${w} ${(baseY - waveAt(w) + 0.5).toFixed(2)}`;
+    fillP.setAttribute("d", `M 0 ${(baseY - waveAt(0)).toFixed(2)}${topPts} L ${w} ${(baseY - waveAt(w)).toFixed(2)} L ${w} ${botY} L 0 ${botY} Z`);
+    strokeP.setAttribute("d", strokeD);
+    return;
+  }
+
+  const x0 = style === "muesca" ? pad : 0.5;
+  const x1 = style === "muesca" ? (pad + w) : (w - 0.5);
+  const rL = Math.max(1, xStart - x0), rR = Math.max(1, x1 - xEnd);
+  const cSteps = 12;
+  let leftCorner = ` L ${x0.toFixed(1)} ${(baseY + rL - waveAt(x0) + 0.5).toFixed(2)}`;
+  for (let i = 1; i < cSteps; i++) {
+    const a = (i / cSteps) * (Math.PI / 2);
+    const px = x0 + rL * (1 - Math.cos(a));
+    const py = baseY + rL * (1 - Math.sin(a)) - waveAt(px) + 0.5;
+    leftCorner += ` L ${px.toFixed(1)} ${py.toFixed(2)}`;
+  }
+  let rightCorner = "";
+  for (let i = 1; i <= cSteps; i++) {
+    const a = (i / cSteps) * (Math.PI / 2);
+    const px = xEnd + rR * Math.sin(a);
+    const py = baseY + rR * (1 - Math.cos(a)) - waveAt(px) + 0.5;
+    rightCorner += ` L ${px.toFixed(1)} ${py.toFixed(2)}`;
+  }
+
+  if (style === "muesca") {
+    const e = 15;
+    const outline = `M ${(x0 - e).toFixed(1)} ${botY - 0.5} C ${(x0 - e * 0.35).toFixed(1)} ${botY - 0.5} ${x0.toFixed(1)} ${(botY - e * 0.35).toFixed(1)} ${x0.toFixed(1)} ${(botY - e).toFixed(1)}${leftCorner}${topPts}${rightCorner} L ${x1.toFixed(1)} ${(botY - e).toFixed(1)} C ${x1.toFixed(1)} ${(botY - e * 0.35).toFixed(1)} ${(x1 + e * 0.35).toFixed(1)} ${botY - 0.5} ${(x1 + e).toFixed(1)} ${botY - 0.5}`;
+    fillP.setAttribute("d", `${outline} Z`);
+    strokeP.setAttribute("d", outline);
+  } else {
+    const d = `M ${x0.toFixed(1)} ${(botY - r).toFixed(1)}${leftCorner}${topPts}${rightCorner} L ${x1.toFixed(1)} ${(botY - r).toFixed(1)} Q ${x1.toFixed(1)} ${botY - 0.5} ${(w - r).toFixed(1)} ${botY - 0.5} L ${r} ${botY - 0.5} Q ${x0.toFixed(1)} ${botY - 0.5} ${x0.toFixed(1)} ${(botY - r).toFixed(1)} Z`;
+    fillP.setAttribute("d", d);
+    strokeP.setAttribute("d", d);
+  }
+}
+
+/* ---------- shape de ventana (estable, sin temblores) ---------- */
+const shouldAutoHide = () => D.dockAutohideMode === "always" || !!(D.dockAutohide && D.fgBig);
+const edgeRect = () => {
+  const dp = _qs.get("pos") || D.dockPos || "abajo";
+  if (dp === "izquierda") return { x: 0, y: 0, width: 8, height: innerHeight };
+  if (dp === "derecha") return { x: Math.max(0, innerWidth - 8), y: 0, width: 8, height: innerHeight };
+  return { x: 0, y: Math.max(0, innerHeight - 8), width: innerWidth, height: 8 };
+};
+
+function dockRect() {
+  const dock = $("#dock");
+  if (dock.classList.contains("autohide")) return edgeRect();
+  const dp = _qs.get("pos") || D.dockPos || "abajo";
+  if (dp === "izquierda" || dp === "derecha") {
+    const r = dock.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.round(r.left - 8)),
+      y: Math.max(0, Math.round(r.top - 8)),
+      width: Math.min(innerWidth, Math.round(r.width + 16)),
+      height: Math.min(innerHeight, Math.round(r.height + 16)),
+    };
+  }
+  // Calcula la posición objetivo final (sin leer el rect mid-translateY que recortaría el dock al subir)
+  const scale = D.dockStyle === "integrada" ? 1 : ((D.dockSize || 100) / 100);
+  const bottomGap = D.dockStyle === "isla" ? 6 : 0;
+  const dockH = Math.ceil((dock.offsetHeight || 52) * scale);
+  const dockW = D.dockStyle === "integrada" ? innerWidth : Math.ceil((dock.offsetWidth || 420) * scale);
+  const waveH = Number.isFinite(+D.dockWaveHeight) ? Math.max(0, Math.min(36, +D.dockWaveHeight)) : 16;
+  const iconGrow = D.dockMagnify === false ? 0 : Math.max(0, ((D.dockMagnifyScale || 150) - 100) / 100) * 18;
+  const activePad = Math.max(waveH, iconGrow) + 16;
+  const topPad = (dockHover || curArchMix > 0.01 || curHoverMix > 0.01) ? Math.max(18, Math.ceil(activePad)) : 16;
+  const yTop = Math.max(0, Math.round(innerHeight - bottomGap - dockH - topPad));
+  if (D.dockStyle === "integrada") {
+    return { x: 0, y: yTop, width: innerWidth, height: Math.round(innerHeight - yTop) };
+  }
+  const xLeft = Math.max(0, Math.round((innerWidth - dockW) / 2 - 24));
+  return { x: xLeft, y: yTop, width: Math.min(innerWidth, dockW + 48), height: Math.round(innerHeight - yTop) };
+}
+function addBox(rects, el, pad = 12) {
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2) return;
+  rects.push({ x: Math.max(0, Math.round(r.left - pad)), y: Math.max(0, Math.round(r.top - pad)), width: Math.min(innerWidth, Math.round(r.width + pad * 2)), height: Math.round(r.height + pad * 2) });
+}
+function shape() {
+  const rects = [dockRect()];
+  if (shouldAutoHide() && !$("#dock").classList.contains("autohide")) rects.push(edgeRect());
+  const t = $("#tip");
+  if (t.style.opacity === "1" && t.textContent) addBox(rects, t, 12);
+  for (const id of ["#previews", "#ctx", "#traypop", "#volpop", "#netpop"]) {
+    const el = $(id);
+    if (el && (el.classList.contains("on") || el.classList.contains("out"))) addBox(rects, el, 12);
+  }
+  const s = JSON.stringify(rects);
+  if (s === lastShapeStr) return;
+  lastShapeStr = s;
+  host.shape(rects.length === 1 ? rects[0] : rects);
+}
+new ResizeObserver(() => { drawDockSvg($("#dock").getBoundingClientRect()); shape(); }).observe($("#dock"));
+
+function closePopups(except = "") {
+  for (const id of ["ctx", "traypop", "volpop", "netpop"]) {
+    if (id !== except) {
+      if (id === "traypop") { closeTrayPop(); }
+      else $("#" + id).classList.remove("on");
+    }
+  }
+  shape();
+  if (!except && !$("#dock").matches(":hover")) scheduleDockHide(360);
+}
+
+let dockRevealUntil = 0;
+function hasDockHoverOrPopup() {
+  const overPop = ["#previews", "#ctx", "#traypop", "#volpop", "#netpop"].some((s) => {
+    const el = $(s);
+    return el && (el.matches(":hover") || el.classList.contains("on") || el.classList.contains("out"));
+  });
+  return $("#dock").matches(":hover") || $("#dock-edge").matches(":hover") || overPop;
+}
+function revealDock() {
+  clearTimeout(dockHideTimer);
+  dockRevealUntil = Math.max(dockRevealUntil, Date.now() + 420);
+  const was = !dockHover;
+  dockHover = true;
+  if ($("#dock").classList.contains("autohide") || was) {
+    $("#dock").classList.remove("autohide");
+    shape();
+  }
+}
+function scheduleDockHide(delayMs = 340) {
+  clearTimeout(dockHideTimer);
+  const wait = Math.max(delayMs, dockRevealUntil - Date.now());
+  dockHideTimer = setTimeout(() => {
+    if (hasDockHoverOrPopup()) return;
+    dockHover = false;
+    if (shouldAutoHide()) {
+      $("#dock").classList.add("autohide");
+      setTimeout(shape, 280);
+    }
+  }, Math.max(80, wait));
+}
+$("#dock").addEventListener("mousemove", (e) => {
+  if (D.dockWaveAll === false) return;
+  if (curArchMix < 0.02) curArchX = e.clientX;
+  archTargetX = e.clientX;
+  archTargetMix = 1;
+  wakeMag();
+});
+$("#dock").addEventListener("mouseenter", revealDock);
+$("#dock-edge").addEventListener("mouseenter", revealDock);
+$("#dock-edge").addEventListener("pointerenter", revealDock);
+$("#dock-edge").addEventListener("mousemove", revealDock);
+$("#dock-edge").addEventListener("mouseleave", () => scheduleDockHide(360));
+if (host.onDockEdge) host.onDockEdge((inside) => {
+  if (inside) revealDock();
+  else if (!hasDockHoverOrPopup()) scheduleDockHide(200);
+});
+$("#dock").addEventListener("mouseleave", () => {
+  tip(null);
+  archTargetMix = 0; targetHoverMix = 0; wakeMag();
+  clearTimeout(prevHideTimer);
+  prevHideTimer = setTimeout(() => { if (!$("#previews").matches(":hover") && !$("#ctx").classList.contains("on")) hidePreviews(); }, 220);
+  scheduleDockHide(340);
+});
+/* menú nativo de una app de la bandeja: el desplegable ^ y la barra siguen visibles mientras esté abierto, como en Windows */
+let nativeMenuHold = false, nativeMenuTimer = null;
+function releaseNativeMenu(closeTray = true) {
+  if (!nativeMenuHold) return;
+  nativeMenuHold = false;
+  clearInterval(nativeMenuTimer);
+  if (closeTray) closeTrayPop();
+  if (!hasDockHoverOrPopup()) { dockHover = false; scheduleDockHide(260); }
+}
+function holdForNativeMenu() {
+  clearInterval(nativeMenuTimer);
+  nativeMenuHold = true;
+  revealDock();
+  const t0 = Date.now();
+  let fg0 = 0, sawMenu = false;
+  nativeMenuTimer = setInterval(async () => {
+    if (!nativeMenuHold) return clearInterval(nativeMenuTimer);
+    if (Date.now() - t0 > 20000) return releaseNativeMenu();
+    let st = null;
+    try { st = await fetch("/api/local/menustate", { cache: "no-store" }).then((x) => x.json()); } catch { return; }
+    if (st.menu) sawMenu = true;
+    if (Date.now() - t0 < 600) return;
+    if (!fg0) { fg0 = st.fg; return; }
+    if (st.menu) { sawMenu = true; return; }
+    if (sawMenu || st.fg !== fg0) releaseNativeMenu();
+  }, 250);
+}
+window.addEventListener("focus", () => releaseNativeMenu(false));
+
+window.addEventListener("blur", () => {
+  if (nativeMenuHold) return;
+  tip(null);
+  stopPeek();
+  closePopups();
+  hidePreviews();
+  if (!hasDockHoverOrPopup()) {
+    dockHover = false;
+    scheduleDockHide(160);
+  }
+});
+
+/* ---------- emparejamiento de apps fijadas y abiertas ---------- */
+async function iconFor(p) { return p ? "/api/appicon?v=3&p=" + encodeURIComponent(p) : null; }
+const norm = (p) => (p || "").toLowerCase();
+const exeBase = (p) => { const s = norm(p).replace(/\//g, "\\").split("\\").pop(); return s && s.endsWith(".exe") ? s : ""; };
+const cleanTok = (s) => (s || "").toLowerCase().replace(/\.exe$|\.root$/g, "").replace(/[^a-z0-9]/g, "");
+const groupOrder = new Map();
+let groupSeq = 0;
+
+function items() {
+  const wins = D.windows || [];
+  const used = new Set();
+  const list = [];
+  for (const p of D.pins || []) {
+    const exe = norm(p.exe) || (/explor/i.test(p.name) ? "c:\\windows\\explorer.exe" : "");
+    const base = exeBase(exe) || (/explor/i.test(p.name) ? "explorer.exe" : (/discord/i.test(p.name) ? "discord.exe" : ""));
+    const pTok = cleanTok(p.name);
+    const ws = wins.filter((w) => {
+      const we = norm(w.exe), wb = exeBase(w.exe);
+      if ((exe && we === exe) || (base && wb === base)) return true;
+      if (!exe && pTok.length >= 3) {
+        const wt = cleanTok(wb) || cleanTok(w.title);
+        return wt.includes(pTok) || pTok.includes(wt);
+      }
+      return false;
+    });
+    ws.forEach((w) => used.add(w.hwnd));
+    list.push({ name: p.name, iconPath: p.exe || exe || p.path, exe: p.exe || exe, pinned: p.path, launch: p.path, wins: ws });
+  }
+  const groups = new Map();
+  for (const w of wins) {
+    if (used.has(w.hwnd)) continue;
+    const k = exeBase(w.exe) || norm(w.exe) || "h" + w.hwnd;
+    if (!groups.has(k)) {
+      if (!groupOrder.has(k)) groupOrder.set(k, ++groupSeq);
+      groups.set(k, { _k: k, _ord: groupOrder.get(k), name: w.title, iconPath: w.exe, exe: w.exe, launch: w.exe, wins: [] });
+    }
+    groups.get(k).wins.push(w);
+  }
+  for (const k of [...groupOrder.keys()]) { if (!groups.has(k)) groupOrder.delete(k); }
+  return list.concat([...groups.values()].sort((a, b) => a._ord - b._ord));
+}
+
+const iconCache = new Map();
+function appKey(it) { return it.pinned ? "P:" + it.pinned : "U:" + (exeBase(it.exe) || norm(it.exe) || it.name); }
+const itemData = new WeakMap();
+
+async function render() {
+  const its = items();
+  const counts = D.appCounts || {};
+  const countFor = (it) => {
+    const k1 = (it.name || "").toLowerCase(), k2 = exeBase(it.exe).replace(/\.exe$/i, "").replace(/\.root$/i, "");
+    let n = 0;
+    for (const [app, c] of Object.entries(counts)) {
+      const a = app.toLowerCase();
+      if (a.length >= 2 && ((k1.length >= 2 && (k1.includes(a) || a.includes(k1))) || (k2.length >= 2 && (a.includes(k2) || k2.includes(a))))) n += c;
+    }
+    return n;
+  };
+  its.forEach((i) => (i.count = countFor(i)));
+  const s = (D.dockBadges !== false ? "1:" : "0:") + its.map((i) => i.iconPath + ":" + i.count + ":" + i.wins.map((w) => w.hwnd + (w.active ? "*" : "")).join(",")).join("|");
+  const el = $("#apps");
+  if (s === sig) {
+    for (const b of el.children) {
+      const match = its.find((it) => appKey(it) === b.dataset.k);
+      if (match) itemData.set(b, match);
+    }
+    return;
+  }
+  sig = s;
+  const prev = new Map([...el.children].map((b) => [b.dataset.k, b]));
+  const next = [];
+  for (const it of its) {
+    const k = appKey(it);
+    let b = prev.get(k);
+    if (!b) {
+      b = document.createElement("button");
+      b.dataset.k = k;
+      b.innerHTML = `<span class="ph">${esc((it.name || "?")[0].toUpperCase())}</span><span class="nbadge" style="display:none"></span>`;
+      const cached = iconCache.get(it.iconPath);
+      if (cached) {
+        const im = new Image(); im.src = cached;
+        b.replaceChild(im, b.firstChild);
+      } else {
+        iconFor(it.iconPath).then((u) => {
+          if (!u) return;
+          const im = new Image();
+          im.onload = () => { iconCache.set(it.iconPath, u); if (b.firstChild) b.replaceChild(im, b.firstChild); };
+          im.src = u;
+        });
+      }
+      b.onpointerdown = () => {
+        const cur = itemData.get(b);
+        b._wasActive = !!(cur && cur.wins.length === 1 && cur.wins[0].active);
+      };
+      b.onclick = () => {
+        const cur = itemData.get(b); if (!cur) return;
+        const wasActive = !!(b._wasActive || (cur.wins.length === 1 && cur.wins[0].active));
+        b._wasActive = false;
+        stopPeek(); closePopups(); hidePreviews();
+        if (!cur.wins.length) return act({ a: "launch", path: cur.launch });
+        const act1 = cur.wins.find((w) => w.active);
+        if (cur.wins.length === 1 || !act1) return act({ a: "focuswin", hwnd: (act1 || cur.wins[0]).hwnd, minimize: cur.wins.length === 1 && wasActive }).then(() => setTimeout(poll1, 140));
+        const i = (cur.wins.indexOf(act1) + 1) % cur.wins.length;
+        act({ a: "focuswin", hwnd: cur.wins[i].hwnd }).then(() => setTimeout(poll1, 140));
+      };
+      b.onauxclick = (e) => { const cur = itemData.get(b); if (e.button === 1 && cur && cur.launch) act({ a: "launch", path: cur.launch }); };
+      b.oncontextmenu = (e) => { e.preventDefault(); const cur = itemData.get(b); if (cur) showCtx(b, cur); };
+      b.onmouseenter = () => {
+        const cur = itemData.get(b); if (!cur || $("#ctx").classList.contains("on")) return;
+        clearTimeout(prevHideTimer);
+        if (cur.wins.length && D.dockPreviews !== false) { tip(null); showPreviews(b, cur); }
+        else { hidePreviews(); tip(b, cur.wins.length ? cur.wins.map((w) => w.title).join("  ·  ") : cur.name); }
+      };
+      b.onmouseleave = () => {
+        tip(null);
+        clearTimeout(prevHideTimer);
+        prevHideTimer = setTimeout(() => { if (!$("#previews").matches(":hover") && !$("#ctx").classList.contains("on")) hidePreviews(); }, 220);
+      };
+    }
+    itemData.set(b, it);
+    b.className = "app" + (it.wins.length ? " run" : "") + (it.wins.some((w) => w.active) ? " active" : "");
+    const nb = b.querySelector(".nbadge");
+    if (it.count && D.dockBadges !== false) { nb.textContent = it.count > 99 ? "99+" : it.count; nb.style.display = "grid"; }
+    else nb.style.display = "none";
+    next.push(b);
+  }
+  el.replaceChildren(...next);
+  wakeMag();
+}
+
+/* ---------- vistas previas ---------- */
+function showPreviews(el, it) {
+  const pv = $("#previews");
+  const icUrl = iconCache.get(it.iconPath) || ("/api/appicon?v=3&p=" + encodeURIComponent(it.iconPath || ""));
+  pv.innerHTML = "";
+  for (const w of it.wins.slice(0, 4)) {
+    const card = document.createElement("div");
+    card.className = "pcard";
+    card.innerHTML = `<div class="phead"><img src="${esc(icUrl)}" onerror="this.style.display='none'"><span title="${esc(w.title)}">${esc(w.title)}</span><button title="Cerrar ventana"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+      <div class="pimg"><img class="pph" src="${esc(icUrl)}"></div>`;
+    const thumb = new Image();
+    thumb.onload = () => { const box = card.querySelector(".pimg"); box.innerHTML = ""; box.appendChild(thumb); };
+    thumb.src = `/api/local/winthumb?hwnd=${w.hwnd}&t=${Math.floor(Date.now() / 1500)}`;
+    card.onclick = () => { hidePreviews(); act({ a: "focuswin", hwnd: w.hwnd }); };
+    card.querySelector(".phead button").onclick = (e) => { e.stopPropagation(); hidePreviews(); act({ a: "closewin", hwnd: w.hwnd }); setTimeout(poll1, 250); };
+    pv.appendChild(card);
+  }
+  pv.classList.add("on");
+  const r = el.getBoundingClientRect();
+  pv.style.left = Math.max(8, Math.min(innerWidth - pv.offsetWidth - 8, Math.round(r.left + r.width / 2 - pv.offsetWidth / 2))) + "px";
+  shape();
+}
+function hidePreviews() { $("#previews").classList.remove("on"); shape(); }
+$("#previews").addEventListener("mouseenter", () => clearTimeout(prevHideTimer));
+$("#previews").addEventListener("mouseleave", () => {
+  clearTimeout(prevHideTimer);
+  prevHideTimer = setTimeout(() => {
+    if (!$("#ctx").classList.contains("on")) {
+      hidePreviews();
+      if (!hasDockHoverOrPopup()) scheduleDockHide(260);
+    }
+  }, 180);
+});
+
+/* ---------- menú contextual oscuro ---------- */
+function showCtx(el, it) {
+  stopPeek(); closePopups("ctx"); tip(null); clearTimeout(prevHideTimer); hidePreviews();
+  const cx = $("#ctx");
+  cx.innerHTML = "";
+  const add = (label, fn, cls = "") => {
+    const btn = document.createElement("button");
+    if (cls) btn.className = cls;
+    btn.textContent = label;
+    btn.onclick = () => { hideCtx(); hidePreviews(); fn(); };
+    cx.appendChild(btn);
+  };
+  if (it.launch) add("Nueva ventana", () => act({ a: "launch", path: it.launch }));
+  const pinLabel = exeBase(it.exe).replace(/\.exe$/i, "");
+  const cleanName = pinLabel ? pinLabel.charAt(0).toUpperCase() + pinLabel.slice(1) : it.name;
+  if (it.pinned) add("Desanclar de la barra de tareas", () => act({ a: "unpin", path: it.pinned }).then(poll1));
+  else if (it.exe) add("Anclar a la barra de tareas", () => act({ a: "pin", path: it.exe, exe: it.exe, name: cleanName }).then(poll1));
+  if (it.wins.length) {
+    cx.appendChild(document.createElement("hr"));
+    const w0 = it.wins.find((w) => w.active) || it.wins[0];
+    add("Finalizar tarea", () => act({ a: "killwin", hwnd: w0.hwnd }).then(() => setTimeout(poll1, 300)), "danger");
+    add("Cerrar ventana", () => act({ a: "closewin", hwnd: w0.hwnd }).then(() => setTimeout(poll1, 250)));
+  }
+  cx.classList.add("on");
+  const r = el.getBoundingClientRect();
+  cx.style.left = Math.max(8, Math.min(innerWidth - cx.offsetWidth - 8, Math.round(r.left + r.width / 2 - cx.offsetWidth / 2))) + "px";
+  shape();
+  clearTimeout(ctxHideTimer);
+  ctxHideTimer = setTimeout(hideCtx, 8000);
+}
+function hideCtx() { clearTimeout(ctxHideTimer); if ($("#ctx").classList.contains("on")) { $("#ctx").classList.remove("on"); shape(); } }
+$("#ctx").addEventListener("mouseenter", () => clearTimeout(ctxHideTimer));
+$("#ctx").addEventListener("mouseleave", () => { ctxHideTimer = setTimeout(() => { hideCtx(); hidePreviews(); if (!hasDockHoverOrPopup()) scheduleDockHide(260); }, 900); });
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#ctx") && !e.target.closest("#volpop") && !e.target.closest("#netpop") && !e.target.closest("#traypop")
+      && !e.target.closest("#vol") && !e.target.closest("#net") && !e.target.closest("#tray")) {
+    closePopups();
+  }
+});
+
+/* ---------- tooltip píldora ---------- */
+function tip(el, text) {
+  const t = $("#tip");
+  clearTimeout(tip.h);
+  if (!el || !text) { t.style.opacity = 0; t.style.transform = "translateY(4px)"; shape(); return; }
+  t.textContent = text; const r = el.getBoundingClientRect();
+  const inTray = el.closest && el.closest("#traypop");
+  const tp = $("#traypop");
+  const bot = (inTray && tp && tp.classList.contains("on"))
+    ? Math.max(64, Math.round(innerHeight - tp.getBoundingClientRect().top + 8))
+    : 64;
+  t.style.bottom = bot + "px";
+  t.style.left = Math.max(8, Math.min(innerWidth - t.offsetWidth - 8, Math.round(r.left + r.width / 2 - t.offsetWidth / 2))) + "px";
+  t.style.opacity = 1; t.style.transform = "translateY(0)";
+  shape();
+  tip.h = setTimeout(() => { t.style.opacity = 0; t.style.transform = "translateY(4px)"; shape(); }, 2500);
+}
+
+/* ---------- sistema y píldora viva adaptativa ---------- */
+const PLAY_SVG = '<svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z" class="fill"/></svg>';
+const PAUSE_SVG = '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" class="fill"/><rect x="14" y="4" width="4" height="16" rx="1" class="fill"/></svg>';
+const NET_WIFI = '<svg viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0"/><circle cx="12" cy="19.5" r="1" class="fill"/></svg>';
+const NET_LAN = '<svg viewBox="0 0 24 24" style="stroke-linejoin:miter;stroke-linecap:butt"><rect x="2" y="2" width="20" height="20" rx="3" stroke-width="1.7"/><path d="M5.2 5.4h13.6v9.6h-2.4v2.2h-2.2v2.3H9.8v-2.3H7.6V15H5.2z" stroke-width="1.5"/><path d="M7.6 6.2v3.2M9.4 6.2v3.2M11.2 6.2v3.2M12.8 6.2v3.2M14.6 6.2v3.2M16.4 6.2v3.2" stroke-width="1.05"/></svg>';
+const NET_OFF = '<svg viewBox="0 0 24 24"><path d="M5 12.5a10 10 0 0 1 9-2.9M2 9a15 15 0 0 1 12.5-4.2M8.5 16a5 5 0 0 1 4-1.4"/><path d="m17 13 5 5m0-5-5 5"/></svg>';
+let lastNet = null;
+const SPK_ON = '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z" class="fill"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+const SPK_OFF = '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z" class="fill"/><path d="m22 9-6 6M16 9l6 6"/></svg>';
+
+const fmtT = (s) => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`; };
+
+const DOCK_FONTS = {
+  segoe: '"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif',
+  inter: 'Inter,"Segoe UI Variable Text","Segoe UI",sans-serif',
+  bahnschrift: 'Bahnschrift,"Segoe UI",sans-serif',
+  cascadia: '"Cascadia Code","Cascadia Mono",Consolas,monospace',
+  georgia: 'Georgia,serif',
+  calibri: 'Calibri,"Segoe UI",sans-serif',
+  rounded: '"Trebuchet MS","Segoe UI",sans-serif',
+};
+
+function renderSys() {
+  const dock = $("#dock");
+  const dp = _qs.get("pos") || D.dockPos || "abajo";
+  const isVert = dp === "izquierda" || dp === "derecha";
+  dock.dataset.theme = D.theme || "negro";
+  document.body.style.fontFamily = DOCK_FONTS[D.font] || "";
+  dock.classList.toggle("vertical", isVert);
+  dock.classList.toggle("pos-derecha", dp === "derecha");
+  dock.classList.toggle("pos-izquierda", dp === "izquierda");
+  const edge = $("#dock-edge");
+  if (edge) { edge.classList.toggle("pos-izquierda", dp === "izquierda"); edge.classList.toggle("pos-derecha", dp === "derecha"); }
+  document.documentElement.style.setProperty("--accent", D.accent || "#3ddc97");
+  const st = D.dockStyle || "isla";
+  dock.classList.toggle("integrada", st === "integrada");
+  dock.classList.toggle("estilo-isla", st === "isla");
+  dock.style.setProperty("--dscale", st === "integrada" ? 1 : ((D.dockSize || 100) / 100));
+  const anyPop = ["#traypop", "#ctx", "#volpop", "#netpop"].some((s) => { const el = $(s); return el && (el.classList.contains("on") || el.classList.contains("out")); });
+  const edgeGrace = Date.now() < dockRevealUntil;
+  const hideNow = !!(shouldAutoHide() && !dockHover && !anyPop && !edgeGrace);
+  const wasHidden = dock.classList.contains("autohide");
+  dock.classList.toggle("autohide", hideNow);
+  if (hideNow !== wasHidden) {
+    if (hideNow) setTimeout(shape, 280);
+    else shape();
+  }
+
+  // píldora de música: SOLO aparece cuando hay reproducción activa/pausada (nunca como botón gris vacío)
+  const m = D.media;
+  const dm = $("#dmed");
+  const showMedia = D.dockMedia !== false && !!(m && m.title);
+  dm.classList.toggle("on", showMedia);
+  dm.classList.toggle("playing", !!(showMedia && m.playing));
+  if (showMedia) {
+    if (m.hasArt && m.artKey !== lastArtKey) {
+      lastArtKey = m.artKey;
+      $("#mart").style.setProperty("--art", `url(/api/art?k=${m.artKey})`);
+      $("#mart").textContent = "";
+      $("#mart").classList.add("has");
+    } else if (!m.hasArt) {
+      lastArtKey = null;
+      $("#mart").style.removeProperty("--art");
+      $("#mart").textContent = "♪";
+      $("#mart").classList.remove("has");
+    }
+    const mst = ["vinilo", "portada", "onda"].includes(D.dockMediaStyle) ? D.dockMediaStyle : "vinilo";
+    for (const k of ["vinilo", "portada", "onda"]) dm.classList.toggle("st-" + k, k === mst);
+    dm.classList.toggle("notitle", D.dockMediaTitle === false);
+    $("#mtxt").textContent = m.title;
+    $("#mplay").innerHTML = m.playing ? PAUSE_SVG : PLAY_SVG;
+  } else {
+    lastArtKey = null;
+  }
+
+  // temporizador / actividad / sensores adaptativos
+  const ts = D.timers || [];
+  const dt = $("#dtimer");
+  if (ts.length) {
+    dt.classList.add("on");
+    $("#dtimer-t").textContent = fmtT(ts[0].at - Date.now() / 1000);
+  } else dt.classList.remove("on");
+
+  const acts = D.activities || [];
+  const da = $("#dact");
+  if (acts.length) {
+    da.classList.add("on");
+    const anm = acts[0].app || acts[0].title || "";
+    $("#dact-t").textContent = anm;
+    // color de la app que genera la actividad (Claude naranja, Antigravity azul...)
+    const BR = [[/claude|anthropic/i, "#f0915f"], [/chatgpt|openai/i, "#19c37d"], [/antigravity|gemini/i, "#6ea8ff"],
+      [/visual\s*studio\s*code|vscode/i, "#3fa7f5"], [/obs/i, "#ff5d5d"]];
+    const hit = BR.find(([re]) => re.test(anm));
+    const col = hit ? hit[1] : "#3ddc97";
+    da.style.color = col;
+    da.style.background = `color-mix(in srgb, ${col} 16%, transparent)`;
+  } else da.classList.remove("on");
+
+  const oSt = D.obs || {};
+  const dobs = $("#dobs");
+  if (oSt.connected && (oSt.recording || oSt.streaming)) {
+    dobs.classList.add("on");
+    $("#dobs-t").textContent = oSt.recording ? `REC ${oSt.recTime || ""}`.trim() : "LIVE";
+  } else dobs.classList.remove("on");
+
+  const a = D.audio || {}, sn = D.sensors || {};
+  const micUsing = (sn.mic || []).length > 0;
+  const dmic = $("#dmic");
+  if (a.micMuted || micUsing) {
+    dmic.style.display = "grid";
+    dmic.style.color = a.micMuted ? "#ff6b6b" : "#ff9f0a";
+    $("#mic-slash").style.display = a.micMuted ? "" : "none";
+  } else {
+    dmic.style.display = "none";
+  }
+
+  const nk = D.net || "";
+  if (nk !== lastNet) {
+    lastNet = nk;
+    $("#net").innerHTML = nk === "Ethernet" ? NET_LAN : (nk === "Sin red" ? NET_OFF : NET_WIFI);
+  }
+  if (a.muted !== lastVol) {
+    lastVol = a.muted;
+    $("#vol").innerHTML = a.muted ? SPK_OFF : SPK_ON;
+  }
+  const d = new Date();
+  const o = { hour: "2-digit", minute: "2-digit" }; if (D.clock === "12") o.hour12 = true; else if (D.clock === "24") o.hour12 = false;
+  $("#time").textContent = d.toLocaleTimeString([], o);
+  $("#date").textContent = d.toLocaleDateString("es", { day: "2-digit", month: "2-digit", year: "numeric" });
+  $("#nb").textContent = D.notifs || ""; $("#nb").classList.toggle("on", (D.notifs || 0) > 0);
+  drawDockSvg(dock.getBoundingClientRect());
+  shape();
+}
+setInterval(() => {
+  const ts = D.timers || [];
+  if (ts.length) $("#dtimer-t").textContent = fmtT(ts[0].at - Date.now() / 1000);
+}, 1000);
+const _qs = new URLSearchParams(location.search);
+let _monMx = _qs.get("mx"), _monMy = _qs.get("my");
+const dockUrl = () => (_monMx != null && _monMy != null)
+  ? `/api/local/dock?mx=${encodeURIComponent(_monMx)}&my=${encodeURIComponent(_monMy)}`
+  : "/api/local/dock";
+window.__setMonPt = (mx, my) => { _monMx = String(mx); _monMy = String(my); poll1(); };
+$("#dobs").onclick = () => act({ a: "openisland", tab: "activity" });
+async function poll() {
+  try { D = await fetch(dockUrl()).then((r) => r.json()); render(); renderSys(); } catch {}
+  setTimeout(poll, 900);
+}
+
+/* ---------- eventos lupa suaves ---------- */
+$("#apps").addEventListener("mousemove", (e) => {
+  appsHover = true;
+  if (D.dockMagnify !== false) {
+    if (curHoverMix < 0.02) curMouseX = e.clientX;
+    magTargetX = e.clientX;
+    targetHoverMix = 1;
+  }
+  if (D.dockWaveAll === false) {
+    if (curArchMix < 0.02) curArchX = e.clientX;
+    archTargetX = e.clientX;
+    archTargetMix = 1;
+  }
+  wakeMag();
+});
+$("#apps").addEventListener("mouseleave", () => {
+  appsHover = false;
+  targetHoverMix = 0;
+  if (D.dockWaveAll === false) archTargetMix = 0;
+  wakeMag();
+});
+
+function stopPeek() {
+  if (peeking) { peeking = false; clearTimeout(peekTimer); act({ a: "peektray", on: false }); }
+  if ($("#traypop").classList.contains("on")) closeTrayPop();
+}
+
+$("#mart").onclick = () => { stopPeek(); closePopups(); act({ a: "openisland", tab: "music" }); };
+let mtxtClicks = 0, mtxtAt = 0;
+$("#mtxt").onclick = () => {
+  const now = Date.now();
+  mtxtClicks = (now - mtxtAt < 700) ? (mtxtClicks + 1) : 1;
+  mtxtAt = now;
+  if (mtxtClicks >= 5) {
+    mtxtClicks = 0;
+    act({ a: "open_url", browser: "brave", url: "https://www.virtualdrumming.com/es/como-tocar-la-bateria/juegos-de-bateria-virtual/bateria-personalizada.html" });
+    return;
+  }
+  stopPeek(); closePopups();
+  if (host.openIslandTab) host.openIslandTab("music"); else act({ a: "openisland", tab: "music" });
+};
+$("#mplay").onclick = () => act({ a: "media", v: "toggle" }).then(() => setTimeout(poll1, 180));
+$("#dmed").onmouseenter = () => tip($("#dmed"), D.media && D.media.title ? D.media.title + (D.media.artist ? " · " + D.media.artist : "") : "");
+$("#dmed").onmouseleave = () => tip(null);
+$("#dtimer").onclick = () => { stopPeek(); closePopups(); act({ a: "openisland", tab: "remind" }); };
+$("#dtimer").onmouseenter = () => tip($("#dtimer"), (D.timers && D.timers[0] ? D.timers[0].text : "Temporizador"));
+$("#dtimer").onmouseleave = () => tip(null);
+$("#dact").onclick = () => { stopPeek(); closePopups(); act({ a: "openisland", tab: "activity" }); };
+$("#dact").onmouseenter = () => tip($("#dact"), (D.activities && D.activities[0] ? `${D.activities[0].title} · ${D.activities[0].status}` : "Actividad"));
+$("#dact").onmouseleave = () => tip(null);
+$("#dmic").onclick = () => act({ a: "mic" }).then(poll1);
+$("#dmic").onmouseenter = () => tip($("#dmic"), (D.audio || {}).micMuted ? "Micrófono silenciado (clic para activar)" : "Micrófono en uso");
+$("#dmic").onmouseleave = () => tip(null);
+
+const volText = () => {
+  const a = D.audio || {};
+  return `${a.deviceName ? a.deviceName.split("(")[0].trim() + " · " : ""}${a.muted ? "Silenciado" : (a.volume ?? 0) + " %"}`;
+};
+$("#start").onclick = () => { stopPeek(); closePopups(); if (host.toggleStart && D.startMenu !== "windows") host.toggleStart(); else act({ a: "key", k: "win" }); };
+$("#start").onmouseenter = () => tip($("#start"), "Inicio");
+$("#start").onmouseleave = () => tip(null);
+$("#desk").onclick = () => { stopPeek(); closePopups(); act({ a: "key", k: "win+d" }); };
+$("#desk").onmouseenter = () => tip($("#desk"), "Mostrar el escritorio");
+$("#desk").onmouseleave = () => tip(null);
+$("#clock").onclick = () => { stopPeek(); closePopups(); act({ a: "openisland", tab: "widgets" }); };
+$("#clock").oncontextmenu = (e) => {
+  e.preventDefault(); e.stopPropagation();
+  stopPeek(); hidePreviews(); tip(null); closePopups("ctx");
+  const c = $("#ctx"), cur = D.clock || "sistema";
+  const opts = [["sistema", "Hora del sistema"], ["12", "Formato 12 horas (AM/PM)"], ["24", "Formato 24 horas"]];
+  c.innerHTML = opts.map(([v, t]) => `<button data-ck="${v}">${cur === v ? "✓ " : "   "}${t}</button>`).join("");
+  c.style.left = Math.max(8, Math.min(innerWidth - 230, Math.round(e.clientX - 110))) + "px";
+  c.style.bottom = Math.max(64, Math.round(innerHeight - $("#clock").getBoundingClientRect().top + 8)) + "px";
+  c.classList.add("on"); shape();
+  c.querySelectorAll("[data-ck]").forEach((b) => (b.onclick = () => {
+    c.classList.remove("on"); shape();
+    act({ a: "set", key: "clock", value: b.dataset.ck }).then(poll1);
+  }));
+};
+$("#clock").onmouseenter = () => tip($("#clock"), new Date().toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
+$("#clock").onmouseleave = () => tip(null);
+$("#bell").onclick = () => { stopPeek(); closePopups(); if (host.openIslandTab) host.openIslandTab("notifs"); else act({ a: "openisland", tab: "notifs" }); };
+$("#bell").onmouseenter = () => tip($("#bell"), "Notificaciones");
+$("#bell").onmouseleave = () => tip(null);
+
+/* ---------- menú de Red / Ethernet / Wi-Fi (panel nativo de Windows) ---------- */
+$("#net").onmouseenter = () => { tip($("#net"), D.net === "Ethernet" ? "Conectado por cable (LAN)" : (D.net === "Sin red" ? "Sin conexión" : (D.net || "Red"))); };
+$("#net").onmouseleave = () => tip(null);
+$("#net").onclick = () => {
+  stopPeek(); hidePreviews(); closePopups(); tip(null);
+  act({ a: "key", k: "win+a" });
+};
+
+/* ---------- mezclador de Volumen + dispositivos de salida ---------- */
+async function openVolPop() {
+  const vp = $("#volpop");
+  const mx = await fetch("/api/local/audio_mixer").then((x) => x.json()).catch(() => ({ devices: [], apps: [] }));
+  const mv = mx.volume ?? 0;
+  let html = `<div class="p-k">Volumen principal</div>
+    <div class="vrow">
+      <button class="mbtn ${mx.muted ? "muted" : ""}" id="vp-mute">${mx.muted ? SPK_OFF : SPK_ON}</button>
+      <input type="range" class="vsl" id="vp-sl" min="0" max="100" value="${mv}" style="--p:${mv}%">
+      <span class="pct" id="vp-pct">${mv}%</span>
+    </div>`;
+  if ((mx.devices || []).length) {
+    html += `<div class="p-k">Dispositivo de salida</div><div class="devlist">` + mx.devices.map((d) =>
+      `<button class="devbtn ${d.default ? "on" : ""}" data-dev="${esc(d.id)}" title="${esc(d.name)}"><i></i><span>${esc(d.name)}</span></button>`
+    ).join("") + `</div>`;
+  }
+  if ((mx.apps || []).length) {
+    html += `<div class="p-k">Mezclador por aplicación</div>` + mx.apps.map((ap) =>
+      `<div class="vrow" data-pid="${ap.pid}">
+        <img src="/api/appicon?p=${encodeURIComponent(ap.exe)}" onerror="this.style.visibility='hidden'">
+        <span class="nm" title="${esc(ap.name)}">${esc(ap.name)}</span>
+        <input type="range" class="vsl apsl" min="0" max="100" value="${ap.volume}" style="--p:${ap.volume}%">
+        <button class="mbtn apm ${ap.muted ? "muted" : ""}">${ap.muted ? SPK_OFF : SPK_ON}</button>
+      </div>`
+    ).join("");
+  }
+  vp.innerHTML = html;
+  $("#vp-mute").onclick = async () => { await act({ a: "mute" }); await poll1(); openVolPop(); };
+  $("#vp-sl").oninput = (e) => {
+    const v = +e.target.value; e.target.style.setProperty("--p", v + "%"); $("#vp-pct").textContent = v + "%";
+    clearTimeout(e.target._t); e.target._t = setTimeout(() => act({ a: "volume", v }).then(poll1), 45);
+  };
+  vp.querySelectorAll("[data-dev]").forEach((b) => (b.onclick = async () => {
+    await act({ a: "audio_device", id: b.dataset.dev }); await poll1(); openVolPop();
+  }));
+  vp.querySelectorAll(".apsl").forEach((sl) => (sl.oninput = (e) => {
+    const v = +e.target.value, pid = +sl.closest("[data-pid]").dataset.pid;
+    e.target.style.setProperty("--p", v + "%");
+    clearTimeout(e.target._t); e.target._t = setTimeout(() => act({ a: "app_vol", pid, v }), 45);
+  }));
+  vp.querySelectorAll(".apm").forEach((mb) => (mb.onclick = async () => {
+    const pid = +mb.closest("[data-pid]").dataset.pid;
+    const nextMute = !mb.classList.contains("muted");
+    mb.classList.toggle("muted", nextMute);
+    mb.innerHTML = nextMute ? SPK_OFF : SPK_ON;
+    await act({ a: "app_mute", pid, muted: nextMute });
+  }));
+  shape();
+}
+$("#vol").onmouseenter = () => { tip($("#vol"), volText()); };
+$("#vol").onmouseleave = () => tip(null);
+$("#vol").onclick = () => {
+  stopPeek(); hidePreviews(); closePopups(); tip(null);
+  act({ a: "key", k: "win+a" });
+};
+$("#vol").onauxclick = (e) => { if (e.button === 1) act({ a: "mute" }).then(poll1); };
+$("#vol").addEventListener("wheel", (e) => { e.preventDefault(); const v = Math.max(0, Math.min(100, ((D.audio || {}).volume || 0) + (e.deltaY < 0 ? 4 : -4))); D.audio = { ...(D.audio || {}), volume: v }; act({ a: "volume", v }); tip($("#vol"), volText()); }, { passive: false });
+
+/* ---------- iconos ocultos (^): espejo nativo de Windows 11 ---------- */
+function closeTrayPop() {
+  const tp = $("#traypop");
+  if (!tp.classList.contains("on")) return;
+  tp.classList.remove("on");
+  tp.classList.add("out");
+  const done = () => { tp.classList.remove("out"); tp.style.display = ""; shape(); };
+  tp.addEventListener("animationend", done, { once: true });
+  setTimeout(done, 180); // fallback
+  shape();
+}
+let _trayPrefetchTimer = null;
+$("#tray").onmouseenter = () => {
+  if (!$("#traypop").classList.contains("on")) tip($("#tray"), "Mostrar iconos ocultos");
+  // Prefetch en background cuando el usuario apunta al botón, para que el click sea instantáneo
+  clearTimeout(_trayPrefetchTimer);
+  _trayPrefetchTimer = setTimeout(() => {
+    fetch("/api/local/trayapps").then((x) => x.json()).then((apps) => {
+      if (Array.isArray(apps)) _trayCache = apps;
+    }).catch(() => {});
+  }, 80); // esperar 80ms para no disparar con hover rápidos de paso
+};
+$("#tray").onmouseleave = () => { tip(null); clearTimeout(_trayPrefetchTimer); };
+$("#tray").oncontextmenu = (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  hidePreviews(); tip(null); closePopups("ctx");
+  const c = $("#ctx");
+  c.innerHTML = `<button data-tc="win">Bandeja nativa de Windows</button><button data-tc="cfg">Configuración de bandeja…</button>`;
+  c.style.left = Math.max(8, Math.min(innerWidth - 220, Math.round(e.clientX - 10))) + "px";
+  c.style.bottom = Math.max(64, Math.round(innerHeight - $("#tray").getBoundingClientRect().top + 8)) + "px";
+  c.classList.add("on"); shape();
+  c.querySelector('[data-tc="win"]').onclick = () => { c.classList.remove("on"); shape(); act({ a: "win_tray" }); };
+  c.querySelector('[data-tc="cfg"]').onclick = () => { c.classList.remove("on"); shape(); if (host.openSettings) host.openSettings(); else act({ a: "openpanel" }); };
+};
+let trayReqId = 0;
+let _trayCache = null; // último resultado conocido para apertura instantánea
+function openTrayFallbackCtx(a, e) {
+  const c = $("#ctx");
+  const bn = a.bn || exeBase(a.exe);
+  const canClose = !!(bn && bn.endsWith(".exe") && bn !== "nega.exe");
+  c.innerHTML = `<button data-ta="open">Abrir ${esc(a.name)}</button>`
+    + (canClose ? `<button data-ta="close" style="color:#ff8a8a">Cerrar aplicación</button>` : "")
+    + `<button data-ta="hide">Ocultar de aquí</button><hr><button data-ta="cfg">Configurar bandeja…</button>`;
+  c.classList.add("on");
+  const cw = c.offsetWidth || 224, ch = c.offsetHeight || 140;
+  c.style.left = Math.max(8, Math.min(innerWidth - cw - 8, Math.round(e.clientX - 10))) + "px";
+  c.style.bottom = Math.max(12, Math.min(innerHeight - ch - 8, Math.round(innerHeight - e.clientY + 6))) + "px";
+  shape();
+  c.querySelector('[data-ta="open"]').onclick = () => {
+    c.classList.remove("on"); closeTrayPop(); shape();
+    if (a.systemTarget === "nega" && host.openSettings) host.openSettings();
+    else act({ a: "tray_click", id: a.id, name: a.name, exe: a.exe, bn: a.bn, systemTarget: a.systemTarget || "", native: !!a.native, uiaIndex: a.native ? a.uiaIndex : undefined, button: "left" });
+  };
+  const closeBtn = c.querySelector('[data-ta="close"]');
+  if (closeBtn) closeBtn.onclick = async () => {
+    c.classList.remove("on");
+    await act({ a: "tray_close", bn, force: true });
+    setTimeout(renderTrayPop, 220);
+  };
+  c.querySelector('[data-ta="hide"]').onclick = async () => {
+    c.classList.remove("on");
+    await act({ a: "tray_hide", bn });
+    renderTrayPop();
+  };
+  c.querySelector('[data-ta="cfg"]').onclick = () => {
+    c.classList.remove("on"); closeTrayPop(); shape();
+    if (host.openSettings) host.openSettings(); else act({ a: "openpanel" });
+  };
+}
+/* ---------- iconos de la bandeja en la barra (como los iconos "fijados" de Windows) ---------- */
+let trayDragFrom = "", trayPinsKey = "";
+const trayBn = (a) => String(a.bn || exeBase(a.exe) || a.name || "").toLowerCase();
+function isTrayPinned(a) {
+  const bn = trayBn(a);
+  if ((D.trayPinned || []).includes(bn)) return true;
+  return a.src === "tb" && !(D.trayUnpinned || []).includes(bn);
+}
+async function trayPin(bn, pin) {
+  if (!bn) return;
+  D.trayPinned = (D.trayPinned || []).filter((x) => x !== bn);
+  D.trayUnpinned = (D.trayUnpinned || []).filter((x) => x !== bn);
+  (pin ? D.trayPinned : D.trayUnpinned).push(bn);
+  renderTrayPins(_trayCache);
+  if ($("#traypop").classList.contains("on") && _trayCache) { _buildTrayGrid(_trayCache); positionTrayPop(); }
+  await act({ a: "tray_pin", bn, pin });
+}
+function makeTrayBtn(a, inBar) {
+  const b = document.createElement("button");
+  b.className = inBar ? "sys trayic" : "trayit";
+  b.dataset.bn = trayBn(a);
+  b.draggable = true;
+  b.ondragstart = (e) => { tip(null); e.dataTransfer.setData("text/nega-tray", JSON.stringify({ bn: trayBn(a), from: inBar ? "bar" : "pop" })); e.dataTransfer.effectAllowed = "move"; trayDragFrom = inBar ? "bar" : "pop"; };
+  b.ondragend = (e) => { const from = trayDragFrom; trayDragFrom = ""; if (from === "bar" && e.dataTransfer.dropEffect === "none" && e.clientY < innerHeight - 70) trayPin(trayBn(a), false); };
+  b.title = a.name || "";
+  b.innerHTML = `<span class="ph">${esc((a.name || "?")[0].toUpperCase())}</span>${(a.badge && !a.hasLiveIcon) ? `<span class="tbadge"></span>` : ""}`;
+  const im = new Image();
+  im.onload = () => { const ph = b.querySelector(".ph"); if (ph) ph.replaceWith(im); };
+  im.src = `/api/local/trayicon?v=3&id=${encodeURIComponent(a.id || "")}&p=${encodeURIComponent(a.exe || "")}&bn=${encodeURIComponent(a.bn || "")}&sys=${encodeURIComponent(a.systemTarget || "")}&t=${Math.floor(Date.now() / 1500)}`;
+  b.onmouseenter = () => tip(b, a.name || "");
+  b.onmouseleave = () => tip(null);
+  b.onclick = () => {
+    tip(null);
+    if (!inBar) closeTrayPop();
+    if (a.systemTarget === "nega" && host.openSettings) { host.openSettings(); return; }
+    act({ a: "tray_click", id: a.id, name: a.name, exe: a.exe, bn: a.bn, systemTarget: a.systemTarget || "", native: !!a.native, uiaIndex: a.native ? a.uiaIndex : undefined, button: "left" });
+  };
+  b.oncontextmenu = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    tip(null);
+    if (a.systemTarget !== "nega" && a.systemTarget !== "bluetooth") {
+      try {
+        const dpr = window.devicePixelRatio || 1;
+        const r = await act({ a: "tray_click", id: a.id, name: a.name, exe: a.exe, bn: a.bn, systemTarget: a.systemTarget || "", native: !!a.native, uiaIndex: a.native ? a.uiaIndex : undefined, button: "right", sx: Math.round(e.screenX * dpr), sy: Math.round(e.screenY * dpr) }).then((x) => x.json());
+        if (r && r.nativeMenu) { holdForNativeMenu(); return; }
+      } catch {}
+    }
+    openTrayFallbackCtx(a, e);
+  };
+  return b;
+}
+function renderTrayPins(apps) {
+  const box = $("#traypins");
+  if (!box || !Array.isArray(apps)) return;
+  const hid = new Set((D.trayHidden || []).map((x) => String(x || "").toLowerCase()));
+  const list = apps.filter((a) => isTrayPinned(a) && !hid.has(trayBn(a)));
+  const key = JSON.stringify(list.map((a) => a.id));
+  if (key !== trayPinsKey) {
+    trayPinsKey = key;
+    box.innerHTML = "";
+    for (const a of list) box.appendChild(makeTrayBtn(a, true));
+    shape();
+  } else {
+    // icono vivo (p. ej. el volumen de EarTrumpet): refrescar la imagen
+    const stamp = Math.floor(Date.now() / 1500);
+    list.forEach((a, i) => {
+      if (!a.hasLiveIcon) return;
+      const im = box.children[i] && box.children[i].querySelector("img");
+      if (im) im.src = im.src.replace(/&t=\d+/, "&t=" + stamp);
+    });
+  }
+}
+async function pollTrayPins() {
+  try {
+    const apps = await fetch("/api/local/trayapps?light=1").then((x) => x.json());
+    if (Array.isArray(apps)) { _trayCache = apps; renderTrayPins(apps); }
+  } catch {}
+}
+setTimeout(pollTrayPins, 1200);
+setInterval(() => { if (!document.hidden) pollTrayPins(); }, 4000);
+// soltar en la barra = sacar el icono de "ocultos"; soltar en el desplegable = volver a ocultarlo
+function trayDropData(e) { try { return JSON.parse(e.dataTransfer.getData("text/nega-tray") || "null"); } catch { return null; } }
+$("#dock").addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/nega-tray")) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; $("#traypins").classList.add("drop"); } });
+$("#dock").addEventListener("dragleave", () => $("#traypins").classList.remove("drop"));
+$("#dock").addEventListener("drop", (e) => { $("#traypins").classList.remove("drop"); const d = trayDropData(e); if (!d) return; e.preventDefault(); if (d.from === "pop") trayPin(d.bn, true); });
+$("#traypop").addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/nega-tray")) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } });
+$("#traypop").addEventListener("drop", (e) => { const d = trayDropData(e); if (!d) return; e.preventDefault(); e.stopPropagation(); if (d.from === "bar") trayPin(d.bn, false); });
+
+async function renderTrayPop() {
+  const reqId = ++trayReqId;
+  const tp = $("#traypop");
+  const wasAlreadyVisible = tp.classList.contains("on");
+
+  // Con caché: mostrar de inmediato sin esperar al fetch
+  if (_trayCache && !wasAlreadyVisible) {
+    _buildTrayGrid(_trayCache);
+    positionTrayPop();
+  }
+
+  const apps = await fetch("/api/local/trayapps").then((x) => x.json()).catch(() => null);
+  if (reqId !== trayReqId) return; // petición cancelada
+  if (apps === null) return;       // error de red
+
+  // Detectar si el contenido cambió antes de redibujar
+  const newKey = JSON.stringify(apps.map((a) => a.id));
+  const oldKey = _trayCache ? JSON.stringify(_trayCache.map((a) => a.id)) : null;
+  _trayCache = apps;
+
+  if (wasAlreadyVisible) {
+    // Ya estaba abierto antes de este click: actualizar contenido si cambió
+    if (newKey !== oldKey) _buildTrayGrid(apps);
+    shape();
+  } else if (tp.classList.contains("on")) {
+    // Se acaba de abrir vía caché: actualizar contenido DESPUÉS de que termine la animación
+    if (newKey !== oldKey) {
+      setTimeout(() => { if (tp.classList.contains("on")) _buildTrayGrid(apps); }, 190);
+    }
+  } else {
+    // Primera vez sin caché: mostrar ahora
+    _buildTrayGrid(apps);
+    positionTrayPop();
+  }
+}
+
+function _buildTrayGrid(apps) {
+  const hid = new Set((D.trayHidden || []).map((x) => String(x || "").toLowerCase()));
+  const list = (Array.isArray(apps) ? apps : []).filter((a) => !hid.has(trayBn(a)) && !isTrayPinned(a));
+  const grid = $("#traygrid");
+  grid.innerHTML = "";
+  if (!list.length) {
+    grid.innerHTML = `<div class="trayempty">No hay iconos ocultos</div>`;
+    return;
+  }
+  for (const a of list) grid.appendChild(makeTrayBtn(a, false));
+}
+function positionTrayPop() {
+  const tp = $("#traypop"), btn = $("#tray");
+  if (!tp || !btn) return;
+  const wasOn = tp.classList.contains("on");
+  // Usar dimensiones fijas/conocidas para evitar forzar layout antes de mostrar
+  // .traypop tiene width:196px fijo; alto: estimamos por número de items en grid
+  const pw = 196;
+  const rows = Math.max(1, Math.ceil((tp.querySelector("#traygrid")?.children.length || 5) / 5));
+  const ph = rows * 36 + 20; // 36px por fila + 20px padding
+  const tr = btn.getBoundingClientRect();
+  const dp = _qs.get("pos") || D.dockPos || "abajo";
+  if (dp === "izquierda" || dp === "derecha") {
+    tp.style.bottom = "auto";
+    tp.style.top = Math.max(8, Math.min(innerHeight - ph - 8, Math.round(tr.top + tr.height / 2 - ph / 2))) + "px";
+    tp.style.left = (dp === "derecha"
+      ? Math.max(8, Math.round(tr.left - pw - 10))
+      : Math.min(innerWidth - pw - 8, Math.round(tr.right + 10))) + "px";
+  } else {
+    tp.style.top = "auto";
+    tp.style.left = Math.max(8, Math.min(innerWidth - pw - 8, Math.round(tr.left + tr.width / 2 - pw / 2))) + "px";
+    tp.style.bottom = Math.max(64, Math.round(innerHeight - tr.top + 8)) + "px";
+  }
+  if (!wasOn) {
+    tp.classList.remove("out");
+    tp.classList.add("on");
+  }
+  shape();
+}
+$("#tray").onclick = async (e) => {
+  e.stopPropagation();
+  const tp = $("#traypop");
+  const wasOn = tp.classList.contains("on");
+  trayReqId++;
+  stopPeek(); hidePreviews(); tip(null);
+  if (wasOn) { closePopups(); return; }
+  closePopups("traypop");
+  await renderTrayPop();
+};
+$("#dock").oncontextmenu = (e) => {
+  if (e.target.closest(".app, .trayit")) return;
+  e.preventDefault();
+  hidePreviews(); tip(null); closePopups("ctx");
+  const c = $("#ctx");
+  c.innerHTML = `<button data-dc="tm">Administrador de tareas</button><button data-dc="cfg">Configuración de la barra de tareas…</button>`;
+  c.style.left = Math.max(8, Math.min(innerWidth - 250, Math.round(e.clientX - 10))) + "px";
+  c.style.bottom = Math.max(60, innerHeight - e.clientY + 6) + "px";
+  c.classList.add("on"); shape();
+  c.querySelector('[data-dc="tm"]').onclick = () => { c.classList.remove("on"); shape(); act({ a: "launch", path: "taskmgr.exe" }); };
+  c.querySelector('[data-dc="cfg"]').onclick = () => { c.classList.remove("on"); shape(); if (host.openSettings) host.openSettings(); else act({ a: "openpanel" }); };
+};
+async function poll1() { try { D = await fetch(dockUrl()).then((r) => r.json()); render(); renderSys(); } catch {} }
+function connectWs() {
+  try {
+    const ws = new WebSocket(`ws://${location.host}/api/local/ws`);
+    ws.onmessage = (ev) => { try { if (JSON.parse(ev.data).t === "config_changed") poll1(); } catch {} };
+    ws.onclose = () => setTimeout(connectWs, 3000);
+    ws.onerror = () => { try { ws.close(); } catch {} };
+  } catch { setTimeout(connectWs, 4000); }
+}
+connectWs();
+poll();
+setTimeout(shape, 300);
+</script>
+</body>
+</html>

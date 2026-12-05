@@ -1,0 +1,392 @@
+"""Arranca Nega: servidor local + isla. Uso: python -m nega [--sin-isla] [--sin-panel]"""
+import argparse
+import asyncio
+import ctypes
+import os
+import socket
+import sys
+import threading
+import time
+
+try:  # coordenadas en píxeles reales, también con escalado 125 %, 150 %...
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)
+except Exception:
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+
+def _port_busy(port):
+    with socket.socket() as s:
+        s.settimeout(0.3)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _kill_orphan_islands(force=False):
+    """Cierra islas de Nega (Electron) cuyo Nega ya no existe; con force, cualquier isla de Nega."""
+    try:
+        import psutil
+    except Exception:
+        return
+    me = os.getpid()
+    for p in psutil.process_iter(["name", "ppid"]):
+        try:
+            if (p.info["name"] or "").lower() != "electron.exe":
+                continue
+            cmd = " ".join(p.cmdline() or [])
+            if "--port=" not in cmd or "isla" not in cmd.lower() or "--type=" in cmd:
+                continue
+            parent_ok = psutil.pid_exists(p.info["ppid"]) and p.info["ppid"] != me
+            if force or not parent_ok:
+                p.kill()
+        except Exception:
+            continue
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="nega")
+    ap.add_argument("--sin-isla", action="store_true", help="no mostrar la isla")
+    ap.add_argument("--sin-panel", action="store_true", help="no abrir el panel al arrancar")
+    ap.add_argument("--abrir-ajustes", action="store_true", help="abrir la ventana de ajustes al arrancar")
+    ap.add_argument("--puerto", type=int, help="puerto (por defecto 8765)")
+    ap.add_argument("--isla-clasica", action="store_true", help="usar la isla sencilla (sin Electron)")
+    ap.add_argument("--tile", nargs=3, metavar=("ID", "TITULO", "VALOR"), help="mostrar un estado vivo en Nega")
+    ap.add_argument("--tile-state", default="ok", help="estado del tile: ok|warn|err|clear")
+    ap.add_argument("--shelf", nargs="+", metavar="ARCHIVO", help="copiar archivo(s) al Estante de Nega")
+    args = ap.parse_args()
+
+    from pathlib import Path
+    from .server import Server
+
+    # Evitar dos instancias arrancando a la vez (mutex de sesión en Windows)
+    _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _mtx = _k32.CreateMutexW(None, False, "Local\\NegaAppMutex")
+    _mtx_err = ctypes.get_last_error()
+
+    srv = Server()
+    if args.puerto:
+        srv.port = args.puerto
+    panel_url = f"http://127.0.0.1:{srv.port}/panel"
+
+    if _mtx_err == 183 or _port_busy(srv.port):  # ERROR_ALREADY_EXISTS
+        import json as _json
+        import urllib.request as _req
+        if args.tile:
+            payload = _json.dumps({"id": args.tile[0], "title": args.tile[1], "value": args.tile[2], "state": args.tile_state}).encode()
+            r = _req.Request(f"http://127.0.0.1:{srv.port}/tile", data=payload, headers={"Content-Type": "application/json"})
+            _req.urlopen(r, timeout=2).read()
+            return
+        if args.shelf:
+            import os as _os
+            paths = [_os.path.abspath(p) for p in args.shelf]
+            payload = _json.dumps({"a": "shelfadd", "paths": paths}).encode()
+            r = _req.Request(f"http://127.0.0.1:{srv.port}/api/local/action", data=payload, headers={"Content-Type": "application/json"})
+            _req.urlopen(r, timeout=3).read()
+            return
+        from .island import open_panel
+        print("Nega ya está abierto. Abro el panel.")
+        open_panel(panel_url)
+        return
+
+    ready = threading.Event()
+    err = []
+
+    def run():
+        loop = asyncio.SelectorEventLoop() if os.name == "nt" else asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(srv.start())
+        except Exception as e:
+            err.append(e)
+            ready.set()
+            return
+        ready.set()
+        loop.run_forever()
+
+    threading.Thread(target=run, daemon=True, name="server").start()
+    ready.wait(15)
+    if err:
+        print("No pude arrancar el servidor:", err[0])
+        sys.exit(1)
+
+    print(f"Nega {srv.port} listo.")
+    for ip in srv.ips:
+        print(f"  Móvil:  http://{ip}:{srv.port}   (código {srv.current_code()})")
+    print(f"  Panel:  {panel_url}")
+    print("Cierra esta ventana o usa 'Salir de Nega' (clic derecho en la isla) para terminar.")
+
+    if not args.sin_panel:
+        from .island import open_panel
+        open_panel(panel_url)
+
+    if args.sin_isla:
+        srv.island_on = False
+
+    # Arrancar Electron lo antes posible en paralelo con la inicialización de atajos y barra de tareas.
+    import subprocess
+    root = Path(__file__).resolve().parent.parent
+    electron = root / "isla" / "node_modules" / "electron" / "dist" / "electron.exe"
+    first_proc = None
+    procs = []
+
+    def launch():
+        cfg_now = srv.store.config
+        mode_now = cfg_now.get("dock_autohide_mode")
+        if mode_now not in ("max", "always", "off"):
+            mode_now = "max" if cfg_now.get("dock_autohide", True) else "off"
+        extra = [
+            f"--island={'1' if srv.island_on else '0'}",
+            f"--island-pos={cfg_now.get('island_pos', 'centro')}",
+            f"--island-mon={cfg_now.get('island_monitor', 'primary')}",
+            f"--side-pct={int(cfg_now.get('side_height_pct', 50))}",
+            f"--dock={'1' if cfg_now.get('dock') else '0'}",
+            f"--dock-all={'1' if cfg_now.get('dock_all_screens', True) else '0'}",
+            f"--dock-pos={cfg_now.get('dock_pos', 'abajo')}",
+            f"--dock-below={'1' if cfg_now.get('dock_below') else '0'}",
+            f"--dock-auto={'1' if mode_now != 'off' else '0'}",
+        ]
+        if cfg_now.get("island_cpu"):
+            extra.append("--cpu")
+        if args.abrir_ajustes:
+            extra.append("--open-settings")
+            args.abrir_ajustes = False
+        p = subprocess.Popen([str(electron), str(root / "isla"), f"--port={srv.port}", f"--ppid={os.getpid()}", *extra],
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        procs.append(p)
+        return p
+
+    if electron.exists() and not args.isla_clasica:
+        first_proc = launch()
+
+    from . import audio, hotkeys, media, obs, system
+    hk = srv.store.config.get("hotkeys") or {}
+
+    def mic():
+        muted = audio.toggle_mic()
+        srv.notify("Micrófono silenciado" if muted else "Micrófono activado")
+        srv.state["audio"] = audio.state()
+
+    def island_toggle():
+        srv.island_on = not srv.island_on
+
+    def audio_next():
+        nxt = audio.cycle_output()
+        srv.state["audio"] = audio.state()
+        if nxt:
+            srv.notify(f"Salida: {nxt['name'][:36]}")
+
+    def open_island_tab(tab="widgets"):
+        srv.island_on = True
+        srv.state["openTab"] = {"tab": tab, "seq": time.time()}
+
+    def power_cycle_hk():
+        pm = system.cycle_power_mode()
+        srv.state.setdefault("controls", {})["powerMode"] = pm
+        srv.notify(f"Energía: {pm}")
+
+    def color_pick_hk():
+        from . import clip
+        c = system.color_under_cursor()
+        if c:
+            clip.set_text(c["hex"])
+            srv.notify(f"Color copiado: {c['hex']} ({c['rgb']})")
+
+    def screenshot_shelf_hk():
+        res = system.screenshot_to_shelf(str(srv.store.shelf))
+        if res:
+            srv.notify(f"Captura en Estante: {res['name']}")
+
+    def obs_cmd_hk(cmd):
+        cfg = srv.store.config
+        srv.call(obs.command(cmd, "", cfg.get("obs_url", ""), cfg.get("obs_pw", "")))
+
+    def launcher_slot_hk(idx):
+        slots = srv.store.config.get("launcher_slots") or []
+        if 0 <= idx < len(slots):
+            path = (slots[idx].get("path") or "").strip()
+            if path:
+                try:
+                    if path.startswith(("http://", "https://")):
+                        import webbrowser
+                        webbrowser.open(path)
+                    else:
+                        os.startfile(os.path.expandvars(path))
+                except Exception:
+                    pass
+
+    def win_num_hk(idx):
+        from . import taskbar as _tb
+        pins = srv.dock_pins()
+        wins = _tb.windows()
+        groups = []
+        used = set()
+        for p in pins:
+            exe = (p.get("exe") or "").lower()
+            bn = Path(exe).name.lower() if exe else ""
+            ws = [w for w in wins if (exe and (w.get("exe") or "").lower() == exe) or (bn and Path(w.get("exe") or "").name.lower() == bn)]
+            for w in ws:
+                used.add(w["hwnd"])
+            groups.append({"launch": p.get("path"), "wins": ws})
+        by_b = {}
+        for w in wins:
+            if w["hwnd"] in used:
+                continue
+            k = Path(w.get("exe") or "").name.lower() or str(w["hwnd"])
+            by_b.setdefault(k, []).append(w)
+        for ws in by_b.values():
+            groups.append({"launch": ws[0].get("exe"), "wins": ws})
+        if 0 <= idx < len(groups):
+            it = groups[idx]
+            if it["wins"]:
+                _tb.focus(it["wins"][0]["hwnd"])
+            elif it["launch"]:
+                try:
+                    os.startfile(it["launch"])
+                except Exception:
+                    pass
+
+    def _build_and_start_hotkeys():
+        hk_now = srv.store.config.get("hotkeys", {})
+        binds = {}
+        for name, cb in (
+            ("mic", mic),
+            ("play", lambda: srv.call(media.command("toggle", None, srv.store.config.get("media_filter", "any"), srv.store.config.get("media_apps", "")))),
+            ("island", island_toggle),
+            ("audio_next", audio_next),
+            ("open_island", lambda: open_island_tab("last")),
+            ("timer_toggle", lambda: open_island_tab("widgets")),
+            ("new_reminder", lambda: open_island_tab("widgets")),
+            ("obs_rec", lambda: obs_cmd_hk("rec_toggle")),
+            ("obs_stream", lambda: obs_cmd_hk("stream_toggle")),
+            ("power_cycle", power_cycle_hk),
+            ("color_pick", color_pick_hk),
+            ("screenshot_shelf", screenshot_shelf_hk),
+        ):
+            if hk_now.get(name):
+                binds[hk_now[name]] = cb
+        for li in range(6):
+            k = hk_now.get(f"launcher_{li + 1}")
+            if k:
+                binds[k] = (lambda i=li: launcher_slot_hk(i))
+        hotkeys.start(binds, on_error=srv.notify)
+        print("  Atajos: " + ", ".join(f"{k} = {n}" for n, k in hk_now.items() if k))
+
+    srv.on_hotkeys_reload = _build_and_start_hotkeys
+    _build_and_start_hotkeys()
+
+    # Isla nueva (Electron) si está instalada; si no, la isla sencilla de Tk.
+    if electron.exists() and not args.isla_clasica:
+        def quit_all():
+            try:
+                srv.restore_taskbar()
+            except Exception:
+                pass
+            for p in procs:
+                try:
+                    p.terminate()
+                    p.wait(timeout=1.5)
+                except Exception:
+                    try:
+                        p.kill()
+                    except Exception:
+                        pass
+            os._exit(0)
+
+        srv.on_quit = quit_all
+
+        def _setup_taskbar_and_watchdog():
+            # si Nega se cerró mal con su barra puesta, o la vuelve a poner, o devuelve la de Windows
+            try:
+                from . import taskbar
+                taskbar.start_guard()
+                # proceso aparte que devuelve la barra de Windows si Nega muere de golpe
+                flags = 0x00000008 | 0x00000200 | 0x01000000  # DETACHED_PROCESS | NEW_PROCESS_GROUP | BREAKAWAY_FROM_JOB
+                try:
+                    subprocess.Popen([sys.executable.replace("python.exe", "pythonw.exe"), "-m", "nega.watchdog", str(os.getpid())],
+                                     cwd=str(root), creationflags=flags, close_fds=True)
+                except OSError:
+                    subprocess.Popen([sys.executable.replace("python.exe", "pythonw.exe"), "-m", "nega.watchdog", str(os.getpid())],
+                                     cwd=str(root), creationflags=0x00000008 | 0x00000200, close_fds=True)
+                if srv.store.config.get("dock"):
+                    cfg = srv.store.config
+                    mode = cfg.get("dock_autohide_mode")
+                    if mode not in ("max", "always", "off"):
+                        mode = "max"
+                        cfg["dock_autohide_mode"] = mode
+                    cfg["dock_autohide"] = (mode != "off")
+                    if not cfg.get("taskbar_hidden_by_nega"):
+                        cfg["taskbar_autohide_before"] = taskbar.get_autohide()
+                        cfg["taskbar_hidden_by_nega"] = True
+                    srv.store.save_config()
+                    res_px = taskbar.dock_px() if mode == "off" else 0
+                    taskbar.guard_set(True, reserve_px=res_px)
+                    taskbar.hide_windows_taskbar()
+                    if res_px == 0:
+                        taskbar.release_bottom()
+                elif srv.store.config.get("hide_taskbar_only"):
+                    cfg = srv.store.config
+                    if not cfg.get("taskbar_hidden_by_nega"):
+                        cfg["taskbar_autohide_before"] = taskbar.get_autohide()
+                        cfg["taskbar_hidden_by_nega"] = True
+                        srv.store.save_config()
+                    taskbar.guard_set(True, reserve_px=0)
+                    taskbar.hide_windows_taskbar()
+                else:
+                    srv.restore_taskbar()
+            except Exception as e:
+                print("Barra de tareas:", e)
+            _kill_orphan_islands()
+
+        threading.Thread(target=_setup_taskbar_and_watchdog, daemon=True, name="boot-setup").start()
+        crashes = 0
+        try:
+            while True:
+                t_start = time.monotonic()
+                proc_now = first_proc if first_proc is not None else launch()
+                first_proc = None
+                code = proc_now.wait()
+                if srv.quit_requested:
+                    break
+                if time.monotonic() - t_start > 45:
+                    crashes = 0
+                if code == 3:
+                    # otra isla (huérfana) tenía el sitio: la cerramos y volvemos a intentarlo
+                    _kill_orphan_islands(force=True)
+                    crashes += 1
+                    if crashes < 5:
+                        time.sleep(1)
+                        continue
+                else:
+                    crashes += 1
+                print("La isla se cerró (código", code, "), la reabro.")
+                if crashes >= 3:
+                    print("La isla falla; Nega sigue funcionando sin ella.")
+                    try:
+                        srv.restore_taskbar()
+                    except Exception:
+                        pass
+                    while not srv.quit_requested:
+                        time.sleep(1)
+                    break
+                time.sleep(2)
+        except KeyboardInterrupt:
+            pass
+        quit_all()
+
+    try:
+        from .island import Island
+        Island(srv, panel_url).run()
+    except KeyboardInterrupt:
+        pass
+    except Exception as e:  # sin Tk: sigue funcionando sin isla
+        print("Isla desactivada:", e)
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

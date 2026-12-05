@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nega · mascota</title>
+<style>
+  :root{--ink:#0B0D10;--paper:#F4F6F8}
+  *{box-sizing:border-box}
+  body{margin:0;background:#1A1D22;color:#E8EBEF;font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+  .wrap{max-width:1240px;margin:0 auto;padding:30px 26px 70px}
+  h1{font-size:15px;letter-spacing:.14em;text-transform:uppercase;color:#9AA3AB;margin:0 0 6px;font-weight:600}
+  .sub{color:#8B939C;margin:0 0 26px;font-size:13px;max-width:86ch}
+  .band{border-radius:18px;padding:26px 26px 30px;margin-bottom:18px;border:1px solid rgba(255,255,255,.08)}
+  .band.dark{background:#0B0D10}
+  .band.light{background:#F4F6F8;border-color:rgba(0,0,0,.08)}
+  .band-head{display:flex;align-items:baseline;gap:10px;margin-bottom:26px;flex-wrap:wrap}
+  .band-head b{font-size:12px;letter-spacing:.12em;text-transform:uppercase}
+  .band.dark .band-head b{color:#8F98A2}
+  .band.light .band-head b{color:#5C646D}
+  .band-head span{font-size:12px;color:#6E767F}
+  .scroller{overflow-x:auto;padding:10px 2px 6px}
+  .sizes{display:flex;align-items:flex-end;gap:44px;min-width:max-content}
+  .cell{display:flex;flex-direction:column;align-items:center;gap:14px}
+  .box{display:flex;align-items:center;justify-content:center;border-radius:10px}
+  .box.d{outline:1px dashed rgba(255,255,255,.16);outline-offset:9px}
+  .box.l{outline:1px dashed rgba(0,0,0,.18);outline-offset:9px}
+  .lbl{font:11px/1 ui-monospace,Consolas,monospace;color:#7A828C}
+  .chrome{display:flex;gap:34px;flex-wrap:wrap;align-items:center}
+  .lockup{display:flex;align-items:center;gap:14px}
+  .lockup .word{font:800 38px/1 "Segoe UI",system-ui,sans-serif;letter-spacing:-.025em}
+  .dark .lockup .word{color:#fff}
+  .light .lockup .word{color:#0B0D10}
+  .chip{display:inline-flex;align-items:center;gap:9px;padding:7px 14px 7px 8px;background:#09090B;border:1px solid rgba(255,255,255,.14);border-radius:999px;font-size:12.5px;font-weight:600;color:#F5F6F7;font-family:"Segoe UI",system-ui,sans-serif}
+  .chip .face{width:30px;height:22px;border-radius:7px;background:linear-gradient(#191D23,#0A0C0F);border:1px solid rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;gap:4px}
+  .chip .face i{width:3.5px;height:5px;border-radius:2px;background:#fff;display:block;box-shadow:0 0 5px rgba(255,255,255,.55)}
+  .appicon{width:180px;height:180px;border-radius:40px;background:#0B0D10;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.10)}
+  .appicon.light{background:#F4F6F8;border-color:rgba(0,0,0,.10)}
+  .task{display:flex;gap:14px;align-items:center;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:10px 18px 10px 12px}
+  .note{font-size:12.5px;color:#8B939C;margin:18px 0 0;max-width:82ch}
+  svg{display:block}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <linearGradient id="cuerpo" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#1A1E24"/><stop offset=".55" stop-color="#0D0F13"/><stop offset="1" stop-color="#08090B"/>
+  </linearGradient>
+  <linearGradient id="brillo" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#ffffff" stop-opacity=".13"/><stop offset=".5" stop-color="#ffffff" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="borde" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#ffffff" stop-opacity=".24"/><stop offset=".55" stop-color="#ffffff" stop-opacity=".05"/><stop offset="1" stop-color="#ffffff" stop-opacity=".12"/>
+  </linearGradient>
+  <filter id="halo" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="9"/></filter>
+  <clipPath id="cuerpoClip"><rect x="48" y="48" width="416" height="416" rx="140"/></clipPath>
+
+  <symbol id="nega" viewBox="0 0 512 512">
+    <g clip-path="url(#cuerpoClip)">
+      <rect x="48" y="48" width="416" height="416" rx="140" fill="url(#cuerpo)"/>
+      <rect x="48" y="48" width="416" height="416" fill="url(#brillo)"/>
+      <ellipse cx="214" cy="58" rx="186" ry="56" fill="#ffffff" opacity=".05" filter="url(#halo)"/>
+    </g>
+    <rect x="51" y="51" width="410" height="410" rx="137" fill="none" stroke="url(#borde)" stroke-width="6"/>
+    <g fill="#ffffff">
+      <g opacity=".34" filter="url(#halo)">
+        <rect x="186" y="214" width="52" height="84" rx="26"/><rect x="274" y="214" width="52" height="84" rx="26"/>
+      </g>
+      <rect x="186" y="214" width="52" height="84" rx="26"/><rect x="274" y="214" width="52" height="84" rx="26"/>
+    </g>
+  </symbol>
+</defs></svg>
+
+<div class="wrap">
+  <h1>Nega · la mascota</h1>
+  <p class="sub">Cuerpo de cristal oscuro, dos ojos blancos con un brillo contenido. Nada de verde. La misma forma a todos los tamaños, con el borde y el reflejo superior haciendo el trabajo del cristal.</p>
+
+  <section class="band dark">
+    <div class="band-head"><b>Fondo oscuro</b><span>16 · 48 · 180 · 512 px</span></div>
+    <div class="scroller"><div class="sizes">
+      <div class="cell"><div class="box d"><svg width="16" height="16"><use href="#nega"/></svg></div><span class="lbl">16 px</span></div>
+      <div class="cell"><div class="box d"><svg width="48" height="48"><use href="#nega"/></svg></div><span class="lbl">48 px</span></div>
+      <div class="cell"><div class="box d"><svg width="180" height="180"><use href="#nega"/></svg></div><span class="lbl">180 px</span></div>
+      <div class="cell"><div class="box d"><svg width="512" height="512"><use href="#nega"/></svg></div><span class="lbl">512 px</span></div>
+    </div></div>
+  </section>
+
+  <section class="band light">
+    <div class="band-head"><b>Fondo claro</b><span>16 · 48 · 180 · 512 px</span></div>
+    <div class="scroller"><div class="sizes">
+      <div class="cell"><div class="box l"><svg width="16" height="16"><use href="#nega"/></svg></div><span class="lbl">16 px</span></div>
+      <div class="cell"><div class="box l"><svg width="48" height="48"><use href="#nega"/></svg></div><span class="lbl">48 px</span></div>
+      <div class="cell"><div class="box l"><svg width="180" height="180"><use href="#nega"/></svg></div><span class="lbl">180 px</span></div>
+      <div class="cell"><div class="box l"><svg width="512" height="512"><use href="#nega"/></svg></div><span class="lbl">512 px</span></div>
+    </div></div>
+  </section>
+
+  <section class="band dark">
+    <div class="band-head"><b>Logotipo</b><span>la mascota nunca se estira: el texto se adapta a ella</span></div>
+    <div class="chrome">
+      <div class="lockup"><svg width="52" height="52"><use href="#nega"/></svg><span class="word">Nega</span></div>
+      <div class="lockup"><svg width="34" height="34"><use href="#nega"/></svg><span class="word" style="font-size:26px">Nega</span></div>
+      <div class="chip"><span class="face"><i></i><i></i></span>Nega</div>
+    </div>
+    <p class="note">El chip es el que ya tienes en la isla: mismos ojos, ahora blancos y sin el verde, para que encaje con la isla y con el cristal.</p>
+  </section>
+
+  <section class="band dark">
+    <div class="band-head"><b>En contexto</b><span>icono de app, acceso de escritorio, icono claro</span></div>
+    <div class="chrome">
+      <div class="appicon"><svg width="132" height="132"><use href="#nega"/></svg></div>
+      <div class="task">
+        <svg width="48" height="48"><use href="#nega"/></svg>
+        <div>
+          <div style="font-size:13px">Abrir el panel</div>
+          <div style="font-size:11.5px;color:#7A828C">control del PC desde el móvil</div>
+        </div>
+      </div>
+      <div class="appicon light"><svg width="132" height="132"><use href="#nega"/></svg></div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

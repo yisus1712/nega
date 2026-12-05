@@ -1,0 +1,1326 @@
+"""Barra de tareas de Nega: ventanas abiertas, apps fijadas, y ocultar/devolver la de Windows."""
+import ctypes
+import ctypes.wintypes as wt
+import os
+from pathlib import Path
+
+import psutil
+
+u32 = ctypes.WinDLL("user32", use_last_error=True)
+dwm = ctypes.WinDLL("dwmapi")
+sh32 = ctypes.WinDLL("shell32")
+
+WNDENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+u32.EnumWindows.argtypes = (WNDENUMPROC, wt.LPARAM)
+u32.GetWindowTextLengthW.argtypes = (wt.HWND,)
+u32.GetWindowTextW.argtypes = (wt.HWND, wt.LPWSTR, ctypes.c_int)
+u32.IsWindowVisible.argtypes = (wt.HWND,)
+u32.GetWindow.argtypes = (wt.HWND, wt.UINT)
+u32.GetWindow.restype = wt.HWND
+u32.GetWindowLongW.argtypes = (wt.HWND, ctypes.c_int)
+u32.GetWindowThreadProcessId.argtypes = (wt.HWND, ctypes.POINTER(wt.DWORD))
+u32.GetForegroundWindow.restype = wt.HWND
+u32.IsIconic.argtypes = (wt.HWND,)
+u32.ShowWindow.argtypes = (wt.HWND, ctypes.c_int)
+u32.SetForegroundWindow.argtypes = (wt.HWND,)
+u32.PostMessageW.argtypes = (wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+u32.FindWindowW.argtypes = (wt.LPCWSTR, wt.LPCWSTR)
+u32.FindWindowW.restype = wt.HWND
+u32.FindWindowExW.argtypes = (wt.HWND, wt.HWND, wt.LPCWSTR, wt.LPCWSTR)
+u32.FindWindowExW.restype = wt.HWND
+u32.GetClassNameW.argtypes = (wt.HWND, wt.LPWSTR, ctypes.c_int)
+u32.SetWindowPos.argtypes = (wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT)
+u32.ShowWindowAsync.argtypes = (wt.HWND, ctypes.c_int)
+u32.BringWindowToTop.argtypes = (wt.HWND,)
+u32.AttachThreadInput.argtypes = (wt.DWORD, wt.DWORD, wt.BOOL)
+u32.SwitchToThisWindow.argtypes = (wt.HWND, wt.BOOL)
+u32.PrintWindow.argtypes = (wt.HWND, wt.HDC, wt.UINT)
+u32.AllowSetForegroundWindow.argtypes = (wt.DWORD,)
+u32.IsWindow.argtypes = (wt.HWND,)
+u32.GetDpiForSystem.restype = wt.UINT
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+k32.GetCurrentThreadId.restype = wt.DWORD
+dwm.DwmGetWindowAttribute.argtypes = (wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD)
+
+GW_OWNER, GWL_EXSTYLE = 4, -20
+WS_EX_TOOLWINDOW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE = 0x80, 0x40000, 0x08000000
+DWMWA_CLOAKED = 14
+SW_RESTORE, SW_MINIMIZE, SW_HIDE, SW_SHOW = 9, 6, 0, 5
+SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE, SWP_SHOWWINDOW, SWP_HIDEWINDOW = 0x0001, 0x0002, 0x0004, 0x0010, 0x0040, 0x0080
+WM_CLOSE = 0x0010
+SKIP_CLASSES = {"Windows.UI.Core.CoreWindow", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"}
+SKIP_EXES = {"textinputhost.exe", "shellexperiencehost.exe",
+             "startmenuexperiencehost.exe", "searchhost.exe", "lockapp.exe"}
+_IGNORE_BG_EXES = SKIP_EXES | {"wallpaper32.exe", "wallpaper64.exe", "wallpaperui.exe", "lively.exe", "rainmeter.exe"}
+
+_LOG = Path(__file__).resolve().parent.parent / "datos" / "taskbar.log"
+
+
+def _log(msg):
+    try:
+        import time as _t
+        _LOG.parent.mkdir(parents=True, exist_ok=True)
+        prev = _LOG.read_text(encoding="utf-8", errors="ignore").splitlines()[-120:] if _LOG.exists() else []
+        prev.append(f"{_t.strftime('%H:%M:%S')} {msg}")
+        _LOG.write_text("\n".join(prev) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+_exe_cache = {}
+_win_order = {}
+_win_seq = 0
+
+
+def _exe(pid):
+    if pid in _exe_cache:
+        return _exe_cache[pid]
+    try:
+        p = psutil.Process(pid).exe()
+    except Exception:
+        p = ""
+    _exe_cache[pid] = p
+    if len(_exe_cache) > 500:
+        _exe_cache.clear()
+    return p
+
+
+u32.MonitorFromWindow.argtypes = (wt.HWND, wt.DWORD)
+u32.MonitorFromWindow.restype = wt.HMONITOR
+u32.MonitorFromPoint.argtypes = (wt.POINT, wt.DWORD)
+u32.MonitorFromPoint.restype = wt.HMONITOR
+
+
+def _mon_rect(hmon):
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+    mi = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
+    if hmon and u32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+        r = mi.rcMonitor
+        return (int(r.left), int(r.top), int(r.right), int(r.bottom))
+    return (0, 0, u32.GetSystemMetrics(0), u32.GetSystemMetrics(1))
+
+
+_win_list_cache = {"t": 0.0, "key": None, "val": []}
+
+
+def _uwp_child_exe(hwnd, parent_pid):
+    res = [""]
+    def cb(ch, _):
+        cpid = wt.DWORD()
+        u32.GetWindowThreadProcessId(ch, ctypes.byref(cpid))
+        if cpid.value and cpid.value != parent_pid:
+            e = _exe(cpid.value)
+            if e and Path(e).name.lower() != "applicationframehost.exe":
+                res[0] = e
+                return False
+        return True
+    try:
+        u32.EnumChildWindows(hwnd, WNDENUMPROC(cb), 0)
+    except Exception:
+        pass
+    return res[0]
+
+
+def windows(mon_rect=None):
+    """Ventanas que saldrían en la barra de tareas, en orden estable (con caché corta multimonitor)."""
+    global _win_seq
+    import time as _t
+    now = _t.time()
+    ckey = tuple(mon_rect) if mon_rect is not None else None
+    if ckey == _win_list_cache["key"] and now - _win_list_cache["t"] < 0.35:
+        return list(_win_list_cache["val"])
+    out = []
+    fg = u32.GetForegroundWindow()
+
+    def cb(hwnd, _):
+        if not u32.IsWindowVisible(hwnd) or u32.GetWindow(hwnd, GW_OWNER):
+            return True
+        ex = u32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if (ex & WS_EX_TOOLWINDOW or ex & WS_EX_NOACTIVATE) and not ex & WS_EX_APPWINDOW:
+            return True
+        n = u32.GetWindowTextLengthW(hwnd)
+        if n == 0:
+            return True
+        cloaked = wt.DWORD()
+        dwm.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), 4)
+        if cloaked.value:
+            return True
+        cls = ctypes.create_unicode_buffer(128)
+        u32.GetClassNameW(hwnd, cls, 128)
+        if cls.value in SKIP_CLASSES:
+            return True
+        buf = ctypes.create_unicode_buffer(n + 1)
+        u32.GetWindowTextW(hwnd, buf, n + 1)
+        if buf.value.startswith("Nega"):
+            return True
+        pid = wt.DWORD()
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        exe = _exe(pid.value)
+        if Path(exe).name.lower() == "applicationframehost.exe":
+            child_exe = _uwp_child_exe(hwnd, pid.value)
+            if child_exe:
+                exe = child_exe
+        if Path(exe).name.lower() in SKIP_EXES:
+            return True
+        is_min = bool(u32.IsIconic(hwnd))
+        if not is_min:
+            wr = wt.RECT()
+            u32.GetWindowRect(hwnd, ctypes.byref(wr))
+            if (wr.right - wr.left) < 24 or (wr.bottom - wr.top) < 24:
+                return True
+        mr = _mon_rect(u32.MonitorFromWindow(hwnd, 2))
+        if mon_rect is not None:
+            mx, my = mon_rect
+            if not (mr[0] <= mx < mr[2] and mr[1] <= my < mr[3]):
+                return True
+        out.append({"hwnd": int(hwnd), "title": buf.value, "exe": exe, "active": hwnd == fg,
+                    "min": is_min, "mon": mr})
+        return True
+
+    u32.EnumWindows(WNDENUMPROC(cb), 0)
+    alive = {w["hwnd"] for w in out}
+    for old in list(_win_order):
+        if old not in alive:
+            _win_order.pop(old, None)
+    for w in out:
+        if w["hwnd"] not in _win_order:
+            _win_seq += 1
+            _win_order[w["hwnd"]] = _win_seq
+    out.sort(key=lambda w: _win_order[w["hwnd"]])
+    _win_list_cache.update(t=_t.time(), key=ckey, val=list(out))
+    return out
+
+
+from . import tray_native
+
+
+def _expand_known(p):
+    return tray_native.expand_known_path(p)
+
+
+def tray_apps(show_all=False, hidden=None, extras=None, light=False):
+    """Iconos reales de la bandeja de Windows (UIA nativo de Win11 con respaldo completo de NotifyIconSettings)."""
+    return tray_native.list_tray_items(show_all=show_all, hidden=hidden, extras=extras, light=light)
+
+
+def close_tray_app(bn: str, force: bool = True):
+    """Cierra una aplicación en segundo plano de la bandeja (protegiendo procesos críticos)."""
+    name = Path(str(bn or "")).name.lower()
+    if not name or not name.endswith(".exe"):
+        return False
+    protected = {
+        "nega.exe", "electron.exe", "explorer.exe", "csrss.exe",
+        "wininit.exe", "lsass.exe", "svchost.exe", "dwm.exe", "sihost.exe",
+    }
+    if name in protected:
+        return False
+    closed = False
+    for p in psutil.process_iter(["name"]):
+        try:
+            if (p.info.get("name") or "").lower() == name:
+                if force:
+                    p.kill()
+                else:
+                    p.terminate()
+                closed = True
+        except Exception:
+            pass
+    return closed
+
+
+def _unlock_foreground():
+    """Envía un pulso ALT sin efecto real para liberar el bloqueo de SetForegroundWindow en Windows."""
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", wt.WORD), ("wScan", wt.WORD), ("dwFlags", wt.DWORD), ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+    class _U(ctypes.Union):
+        _fields_ = [("ki", KEYBDINPUT), ("_pad", ctypes.c_byte * 24)]
+    class INPUT(ctypes.Structure):
+        _fields_ = [("type", wt.DWORD), ("u", _U)]
+    arr = (INPUT * 2)(
+        INPUT(type=1, u=_U(ki=KEYBDINPUT(wVk=0x12, dwFlags=0x0001))),
+        INPUT(type=1, u=_U(ki=KEYBDINPUT(wVk=0x12, dwFlags=0x0001 | 0x0002))),
+    )
+    u32.SendInput(2, ctypes.byref(arr), ctypes.sizeof(INPUT))
+
+
+def focus(hwnd, toggle=True, force_minimize=False):
+    """Clic en una app abierta: con toggle=True minimiza si está delante; si no, la trae delante de forma fiable."""
+    hwnd = wt.HWND(int(hwnd))
+    if not u32.IsWindow(hwnd):
+        return
+    if force_minimize and toggle and not u32.IsIconic(hwnd):
+        u32.ShowWindowAsync(hwnd, SW_MINIMIZE)
+        return
+    fg = u32.GetForegroundWindow()
+    if fg == hwnd.value and not u32.IsIconic(hwnd):
+        if toggle:
+            u32.ShowWindowAsync(hwnd, SW_MINIMIZE)
+        return
+    try:
+        u32.AllowSetForegroundWindow(0xFFFFFFFF)
+    except Exception:
+        pass
+    if u32.IsIconic(hwnd):
+        u32.ShowWindowAsync(hwnd, SW_RESTORE)
+    fg_tid = u32.GetWindowThreadProcessId(fg, None) if fg else 0
+    tgt_tid = u32.GetWindowThreadProcessId(hwnd, None)
+    cur_tid = k32.GetCurrentThreadId()
+    a1 = bool(fg_tid and fg_tid != cur_tid and u32.AttachThreadInput(cur_tid, fg_tid, True))
+    a2 = bool(tgt_tid and tgt_tid != cur_tid and tgt_tid != fg_tid and u32.AttachThreadInput(cur_tid, tgt_tid, True))
+    try:
+        u32.BringWindowToTop(hwnd)
+        u32.SetForegroundWindow(hwnd)
+        if u32.GetForegroundWindow() != hwnd.value:
+            _unlock_foreground()
+            u32.ShowWindowAsync(hwnd, SW_SHOW if not u32.IsIconic(hwnd) else SW_RESTORE)
+            u32.BringWindowToTop(hwnd)
+            u32.SetForegroundWindow(hwnd)
+        if u32.GetForegroundWindow() != hwnd.value:
+            u32.SetWindowPos(hwnd, wt.HWND(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE)
+            u32.SetWindowPos(hwnd, wt.HWND(-2), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            u32.SetForegroundWindow(hwnd)
+            u32.SwitchToThisWindow(hwnd, True)
+    finally:
+        if a2:
+            u32.AttachThreadInput(cur_tid, tgt_tid, False)
+        if a1:
+            u32.AttachThreadInput(cur_tid, fg_tid, False)
+
+
+def close(hwnd):
+    u32.PostMessageW(wt.HWND(int(hwnd)), WM_CLOSE, 0, 0)
+
+
+_NOTIF_PROTO = {
+    "whatsapp": "whatsapp:",
+    "telegram": "tg:",
+    "discord": "discord:",
+    "spotify": "spotify:",
+    "steam": "steam:",
+}
+
+
+def open_notif(app="", aumid="", title="", body="", pins=None):
+    """Enfoca o abre la ventana/app exacta de una notificación (priorizando coincidencia con título/chat)."""
+    import re
+    import subprocess
+    app_low = str(app or "").strip().lower()
+    aumid_low = str(aumid or "").strip().lower()
+    title_low = str(title or "").strip().lower()
+    tokens = []
+    if app_low:
+        tokens.extend(t for t in re.split(r"[^a-z0-9]+", app_low) if len(t) >= 3)
+    if aumid_low:
+        base_id = aumid_low.split("!", 1)[0]
+        tokens.extend(t for t in re.split(r"[^a-z0-9]+", base_id) if len(t) >= 3 and t not in ("com", "app", "desktop", "squirrel", "exe", "microsoft"))
+    tokens = list(dict.fromkeys(tokens))
+    title_parts = []
+    if len(title_low) >= 3:
+        title_parts.append(title_low)
+        for p in re.split(r"[·:\-–|()]+", title_low):
+            p = p.strip()
+            if len(p) >= 3 and p not in title_parts:
+                title_parts.append(p)
+
+    best_score, best_hwnd = 0, None
+    for w in windows(mon_rect=None):
+        exe_stem = Path(w.get("exe") or "").stem.lower().replace(".root", "")
+        wt_low = (w.get("title") or "").lower()
+        app_hit = 0
+        if app_low and exe_stem and (exe_stem == app_low or app_low in exe_stem or exe_stem in app_low):
+            app_hit = 20
+        elif any(t in exe_stem or t in wt_low for t in tokens):
+            app_hit = 14
+        chat_hit = 0
+        for tp in title_parts:
+            if tp in wt_low:
+                chat_hit = 30 if tp == title_low else 22
+                break
+        score = app_hit + chat_hit
+        if score >= 14 and score > best_score:
+            best_score, best_hwnd = score, w["hwnd"]
+
+    if best_hwnd:
+        focus(best_hwnd, toggle=False)
+        return True
+
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if aumid:
+        try:
+            subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{aumid}"], creationflags=flags)
+            return True
+        except Exception:
+            pass
+    for p in (pins or ()):
+        pn = str(p.get("name") or "").lower()
+        pe = Path(p.get("exe") or "").stem.lower()
+        if (app_low and (app_low in pn or pn in app_low or (pe and (pe in app_low or app_low in pe)))) or any(t in pe or t in pn for t in tokens):
+            pth = p.get("path") or p.get("exe")
+            if pth:
+                try:
+                    os.startfile(pth)
+                    return True
+                except Exception:
+                    pass
+    try:
+        from . import startmenu
+        _, cached = startmenu._read_disk_cache()
+        pool = list(startmenu._cache.get("apps") or cached or ())
+        for it in pool:
+            nm = str(it.get("name") or "").lower()
+            aid = str(it.get("id") or "")
+            if aid and (nm == app_low or (app_low and app_low in nm) or any(t in nm for t in tokens)):
+                subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{aid}"], creationflags=flags)
+                return True
+    except Exception:
+        pass
+    for k, uri in _NOTIF_PROTO.items():
+        if k in app_low or k in aumid_low or k in tokens:
+            try:
+                os.startfile(uri)
+                return True
+            except Exception:
+                pass
+    if any(k in tokens or k in app_low for k in ("terminal", "powershell", "wt")):
+        try:
+            subprocess.Popen(["wt.exe"], creationflags=flags)
+            return True
+        except Exception:
+            pass
+    return False
+
+
+def kill_win(hwnd):
+    """Finalizar tarea de la ventana (sin tocar Explorer ni procesos del sistema)."""
+    pid = wt.DWORD()
+    u32.GetWindowThreadProcessId(wt.HWND(int(hwnd)), ctypes.byref(pid))
+    if not pid.value:
+        return
+    try:
+        p = psutil.Process(pid.value)
+        if p.name().lower() in ("explorer.exe", "csrss.exe", "winlogon.exe", "dwm.exe"):
+            return
+        p.terminate()
+    except Exception:
+        pass
+
+
+_net_cache = {"t": 0.0, "label": "Red", "details": None}
+
+
+def net_details(force=False):
+    import socket
+    import subprocess
+    import time as _t
+    now = _t.time()
+    if not force and _net_cache["details"] and now - _net_cache["t"] < 5:
+        return _net_cache["details"]
+    adapters = []
+    lbl = "Sin red"
+    wifi_ssid = ""
+    try:
+        stats = psutil.net_if_stats()
+        addrs = psutil.net_if_addrs()
+        for name, st in stats.items():
+            low = name.lower()
+            if any(x in low for x in ("loopback", "vethernet", "virtual", "vmware", "wsl", "hyper-v", "bluetooth")):
+                continue
+            kind = "wifi" if any(x in low for x in ("wi-fi", "wifi", "wlan", "wireless")) else ("ethernet" if "ethernet" in low else "other")
+            ip = ""
+            for a in addrs.get(name, []):
+                if a.family == socket.AF_INET and not a.address.startswith("169.254."):
+                    ip = a.address
+                    break
+            if st.isup:
+                if kind == "wifi":
+                    lbl = "Wi-Fi"
+                elif kind == "ethernet" and lbl == "Sin red":
+                    lbl = "Ethernet"
+                adapters.append({"name": name, "kind": kind, "up": True, "speed": int(st.speed or 0), "ip": ip})
+            elif kind in ("wifi", "ethernet"):
+                adapters.append({"name": name, "kind": kind, "up": False, "speed": 0, "ip": ""})
+        if lbl == "Wi-Fi":
+            try:
+                out = subprocess.check_output(
+                    ["netsh", "wlan", "show", "interfaces"],
+                    stderr=subprocess.DEVNULL, timeout=1.5,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                ).decode("utf-8", "ignore")
+                for line in out.splitlines():
+                    if line.strip().lower().startswith("ssid") and "bssid" not in line.lower() and ":" in line:
+                        wifi_ssid = line.split(":", 1)[1].strip()
+                        break
+            except Exception:
+                pass
+    except Exception:
+        lbl = "Red"
+    adapters.sort(key=lambda x: (not x["up"], x["kind"] == "other"))
+    det = {"label": lbl, "wifiSsid": wifi_ssid, "adapters": adapters[:6]}
+    _net_cache.update(t=now, label=lbl, details=det)
+    return det
+
+
+def net_label():
+    import time as _t
+    now = _t.time()
+    if _net_cache["label"] and now - _net_cache["t"] < 5:
+        return _net_cache["label"]
+    lbl = "Sin red"
+    # conexión real: la interfaz que tiene la IP con la que se sale a internet (cable o Wi-Fi)
+    try:
+        import socket as _s
+        sk = _s.socket(_s.AF_INET, _s.SOCK_DGRAM)
+        try:
+            sk.connect(("8.8.8.8", 53))  # UDP: no envía nada, solo elige la ruta
+            my_ip = sk.getsockname()[0]
+        finally:
+            sk.close()
+        for name, addrs in psutil.net_if_addrs().items():
+            if any(getattr(a, "address", "") == my_ip for a in addrs):
+                low = name.lower()
+                lbl = "Wi-Fi" if any(x in low for x in ("wi-fi", "wifi", "wlan", "wireless", "inal")) else "Ethernet"
+                break
+    except Exception:
+        pass
+    try:
+        for name, st in ([] if lbl != "Sin red" else psutil.net_if_stats().items()):
+            low = name.lower()
+            if any(x in low for x in ("loopback", "vethernet", "virtual", "vmware", "wsl", "hyper-v", "bluetooth")):
+                continue
+            if st.isup:
+                if any(x in low for x in ("wi-fi", "wifi", "wlan", "wireless")):
+                    lbl = "Wi-Fi"
+                elif "ethernet" in low and lbl == "Sin red":
+                    lbl = "Ethernet"
+    except Exception:
+        lbl = "Red"
+    _net_cache["label"] = lbl
+    if not _net_cache["details"]:
+        _net_cache["t"] = now
+    return lbl
+
+
+_gdi_inst = None
+
+
+def _gdi():
+    global _gdi_inst
+    if _gdi_inst is not None:
+        return _gdi_inst
+    g = ctypes.WinDLL("gdi32", use_last_error=True)
+    g.CreateCompatibleDC.argtypes = (wt.HDC,)
+    g.CreateCompatibleDC.restype = wt.HDC
+    g.CreateDIBSection.argtypes = (wt.HDC, ctypes.c_void_p, wt.UINT, ctypes.POINTER(ctypes.c_void_p), wt.HANDLE, wt.DWORD)
+    g.CreateDIBSection.restype = wt.HBITMAP
+    g.SelectObject.argtypes = (wt.HDC, wt.HGDIOBJ)
+    g.SelectObject.restype = wt.HGDIOBJ
+    g.DeleteObject.argtypes = (wt.HGDIOBJ,)
+    g.DeleteObject.restype = wt.BOOL
+    g.DeleteDC.argtypes = (wt.HDC,)
+    g.DeleteDC.restype = wt.BOOL
+    u32.GetDC.argtypes = (wt.HWND,)
+    u32.GetDC.restype = wt.HDC
+    u32.ReleaseDC.argtypes = (wt.HWND, wt.HDC)
+    u32.ReleaseDC.restype = ctypes.c_int
+    u32.DestroyIcon.argtypes = (wt.HICON,)
+    u32.DestroyIcon.restype = wt.BOOL
+    u32.PrintWindow.argtypes = (wt.HWND, wt.HDC, wt.UINT)
+    u32.PrintWindow.restype = wt.BOOL
+    u32.DrawIconEx.argtypes = (wt.HDC, ctypes.c_int, ctypes.c_int, wt.HICON, ctypes.c_int, ctypes.c_int, wt.UINT, wt.HBRUSH, wt.UINT)
+    u32.DrawIconEx.restype = wt.BOOL
+    _gdi_inst = g
+    return g
+
+
+def window_thumb(hwnd, max_w=260):
+    """Captura rápida de la miniatura en vivo de una ventana (JPEG) con PrintWindow."""
+    hwnd = wt.HWND(int(hwnd))
+    if not u32.IsWindowVisible(hwnd) or u32.IsIconic(hwnd):
+        return None
+    r = wt.RECT()
+    if not u32.GetWindowRect(hwnd, ctypes.byref(r)):
+        return None
+    w, h = r.right - r.left, r.bottom - r.top
+    if w < 40 or h < 40 or w > 6000 or h > 4000:
+        return None
+    hdc = mem = hbmp = old = None
+    gdi = _gdi()
+    try:
+        import io
+        from PIL import Image
+        hdc = u32.GetDC(None)
+        if not hdc:
+            return None
+        mem = gdi.CreateCompatibleDC(hdc)
+        if not mem:
+            return None
+
+        class BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
+                        ("biBitCount", wt.WORD), ("biCompression", wt.DWORD), ("biSizeImage", wt.DWORD),
+                        ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD),
+                        ("biClrImportant", wt.DWORD)]
+        bih = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+        bits = ctypes.c_void_p()
+        hbmp = gdi.CreateDIBSection(mem, ctypes.byref(bih), 0, ctypes.byref(bits), None, 0)
+        if not hbmp or not bits.value:
+            return None
+        old = gdi.SelectObject(mem, hbmp)
+        ok = u32.PrintWindow(hwnd, mem, 2)  # PW_RENDERFULLCONTENT
+        if not ok:
+            ok = u32.PrintWindow(hwnd, mem, 0)
+        data = None
+        if ok:
+            buf = ctypes.string_at(bits, w * h * 4)
+            img = Image.frombuffer("RGBX", (w, h), buf, "raw", "BGRX", 0, 1).convert("RGB")
+            if img.getextrema() != ((0, 0), (0, 0), (0, 0)):
+                img.thumbnail((max_w, int(max_w * 0.75)), Image.LANCZOS)
+                out = io.BytesIO()
+                img.save(out, "JPEG", quality=78)
+                data = out.getvalue()
+        return data
+    except Exception:
+        return None
+    finally:
+        if mem and old:
+            gdi.SelectObject(mem, old)
+        if hbmp:
+            gdi.DeleteObject(hbmp)
+        if mem:
+            gdi.DeleteDC(mem)
+        if hdc:
+            u32.ReleaseDC(None, hdc)
+
+
+# ---------- apps fijadas: las mismas que tienes en la barra de Windows ----------
+PINNED_DIR = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Internet Explorer" / "Quick Launch" / "User Pinned" / "TaskBar"
+
+
+def _lnk_target(lnk):
+    inited = False
+    try:
+        import comtypes
+        import comtypes.client
+        comtypes.CoInitialize()
+        inited = True
+        sh = comtypes.client.CreateObject("WScript.Shell", dynamic=True)
+        return sh.CreateShortcut(str(lnk)).TargetPath or ""
+    except Exception:
+        return ""
+    finally:
+        if inited:
+            try:
+                comtypes.CoUninitialize()
+            except Exception:
+                pass
+
+
+def windows_pins():
+    out = []
+    if PINNED_DIR.exists():
+        for lnk in sorted(PINNED_DIR.glob("*.lnk")):
+            exe = _lnk_target(lnk)
+            if not exe and "explor" in lnk.stem.lower():
+                exe = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "explorer.exe")
+            out.append({"name": lnk.stem, "path": str(lnk), "exe": exe})
+    return out
+
+
+# ---------- la barra de Windows ----------
+class APPBARDATA(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("hWnd", wt.HWND), ("uCallbackMessage", wt.UINT),
+                ("uEdge", wt.UINT), ("rc", wt.RECT), ("lParam", wt.LPARAM)]
+
+
+ABM_GETSTATE, ABM_SETSTATE = 4, 10
+ABS_AUTOHIDE, ABS_ALWAYSONTOP = 1, 2
+sh32.SHAppBarMessage.argtypes = (wt.DWORD, ctypes.POINTER(APPBARDATA))
+sh32.SHAppBarMessage.restype = ctypes.c_size_t
+
+
+def _trays():
+    out = []
+    main = u32.FindWindowW("Shell_TrayWnd", None)
+    if main:
+        out.append(main)
+    h = None
+    while True:
+        h = u32.FindWindowExW(None, h, "Shell_SecondaryTrayWnd", None)
+        if not h:
+            break
+        out.append(h)
+    return out
+
+
+def get_autohide():
+    h = u32.FindWindowW("Shell_TrayWnd", None)
+    if h:
+        abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=h)
+        return bool(sh32.SHAppBarMessage(ABM_GETSTATE, ctypes.byref(abd)) & ABS_AUTOHIDE)
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3") as k:
+            val, _ = winreg.QueryValueEx(k, "Settings")
+            return bool(val[8] & ABS_AUTOHIDE)
+    except Exception:
+        return False
+
+
+def set_autohide(on):
+    h = u32.FindWindowW("Shell_TrayWnd", None)
+    if h:
+        abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=h)
+        abd.lParam = (ABS_AUTOHIDE | ABS_ALWAYSONTOP) if on else ABS_ALWAYSONTOP
+        sh32.SHAppBarMessage(ABM_SETSTATE, ctypes.byref(abd))
+        return
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3", 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+            val, typ = winreg.QueryValueEx(k, "Settings")
+            buf = bytearray(val)
+            buf[8] = (buf[8] | ABS_AUTOHIDE) if on else (buf[8] & ~ABS_AUTOHIDE)
+            winreg.SetValueEx(k, "Settings", 0, typ, bytes(buf))
+    except Exception:
+        pass
+
+
+DOCK_PX = 52
+
+
+def dock_px():
+    try:
+        dpi = u32.GetDpiForSystem()
+        if dpi and dpi >= 96:
+            return round(DOCK_PX * dpi / 96.0)
+    except Exception:
+        pass
+    return DOCK_PX
+
+
+def _hide_hwnd(h):
+    u32.ShowWindow(h, SW_HIDE)
+    u32.SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW)
+    if u32.IsWindowVisible(h):
+        u32.ShowWindowAsync(h, SW_HIDE)
+
+
+def hide_windows_taskbar():
+    # Mantener siempre activo auto-ocultar en Windows; el hook de Nega evita que Shell_TrayWnd se pinte encima.
+    if not get_autohide():
+        set_autohide(True)
+    trays = _trays()
+    for h in trays:
+        _hide_hwnd(h)
+    if _guard["reserve"]:
+        reserve_bottom(dock_px(), notify=True)
+    try:
+        # versiones anteriores pasaban los iconos fijados a "ocultos" en el registro (Explorer no lo aplica en vivo):
+        # se deja todo como estaba; los iconos fijados ahora se leen directamente de la barra de Windows
+        from . import tray_native
+        tray_native.restore_promoted_icons()
+    except Exception:
+        pass
+    wa = wt.RECT()
+    u32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(wa), 0)
+    _log(f"hide_windows_taskbar trays={trays} vis={[bool(u32.IsWindowVisible(h)) for h in trays]} dock_px={dock_px()} wa={(wa.left, wa.top, wa.right, wa.bottom)}")
+
+
+def show_windows_taskbar(autohide=True):
+    try:
+        appbar_remove()
+    except Exception:
+        pass
+    release_bottom()
+    for h in _trays():
+        u32.ShowWindow(h, SW_SHOW)
+    set_autohide(bool(autohide))
+    try:
+        from . import tray_native
+        tray_native.restore_promoted_icons()
+    except Exception:
+        pass
+    _log(f"show_windows_taskbar autohide={autohide}")
+
+
+SPI_GETWORKAREA, SPI_SETWORKAREA, SPIF_SENDCHANGE = 0x30, 0x2F, 0x2
+u32.SystemParametersInfoW.argtypes = (wt.UINT, wt.UINT, ctypes.c_void_p, wt.UINT)
+
+
+def reserve_bottom(px, notify=False):
+    """Quita 'px' píxeles de abajo al área de trabajo del monitor principal."""
+    w, h = u32.GetSystemMetrics(0), u32.GetSystemMetrics(1)
+    rc = wt.RECT(0, 0, w, h - int(px))
+    cur = wt.RECT()
+    u32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(cur), 0)
+    if (cur.left, cur.top, cur.right, cur.bottom) != (rc.left, rc.top, rc.right, rc.bottom):
+        # Evitamos SPIF_SENDCHANGE en comprobaciones periódicas para no despertar Shell_TrayWnd
+        u32.SystemParametersInfoW(SPI_SETWORKAREA, 0, ctypes.byref(rc), SPIF_SENDCHANGE if notify else 0)
+
+
+def release_bottom():
+    w, h = u32.GetSystemMetrics(0), u32.GetSystemMetrics(1)
+    rc = wt.RECT(0, 0, w, h)
+    cur = wt.RECT()
+    u32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(cur), 0)
+    if (cur.left, cur.top, cur.right, cur.bottom) != (rc.left, rc.top, rc.right, rc.bottom):
+        u32.SystemParametersInfoW(SPI_SETWORKAREA, 0, ctypes.byref(rc), SPIF_SENDCHANGE)
+
+
+def _overflow_hwnd():
+    for cls in ("TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow"):
+        h = u32.FindWindowW(cls, None)
+        if not h or not u32.IsWindowVisible(h):
+            continue
+        cloaked = wt.DWORD()
+        if dwm.DwmGetWindowAttribute(h, DWMWA_CLOAKED, ctypes.byref(cloaked), 4) == 0 and cloaked.value:
+            continue
+        rc = wt.RECT()
+        if u32.GetWindowRect(h, ctypes.byref(rc)) and (rc.right - rc.left) > 10 and (rc.bottom - rc.top) > 10:
+            return h
+    return 0
+
+
+def peek_windows_taskbar(show):
+    """Enseña la barra de Windows un momento (para los iconos ocultos de la bandeja)."""
+    for h in _trays():
+        if show:
+            u32.ShowWindow(h, SW_SHOW)
+            u32.SetWindowPos(h, wt.HWND(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+        else:
+            _hide_hwnd(h)
+
+
+def open_win_tray():
+    """Abre (o cierra) el panel nativo de iconos ocultos de Windows junto al botón ^."""
+    import time as _t
+    from . import winput
+    ov = _overflow_hwnd()
+    if ov:
+        _log(f"open_win_tray close ov={ov}")
+        winput.combo("esc")
+        guard_peek(0)
+        peek_windows_taskbar(False)
+        return
+    pt = wt.POINT()
+    has_pt = bool(u32.GetCursorPos(ctypes.byref(pt)))
+    guard_peek(10)
+    peek_windows_taskbar(True)
+    main = u32.FindWindowW("Shell_TrayWnd", None)
+    if main:
+        try:
+            u32.SetForegroundWindow(main)
+        except Exception:
+            pass
+    _t.sleep(0.10)
+    winput.combo("win+b")
+    _t.sleep(0.12)
+    winput.combo("space")
+    ov = 0
+    for _ in range(12):
+        _t.sleep(0.03)
+        ov = _overflow_hwnd()
+        if ov:
+            break
+    if not ov:
+        winput.combo("win+b")
+        _t.sleep(0.12)
+        winput.combo("enter")
+        for _ in range(12):
+            _t.sleep(0.03)
+            ov = _overflow_hwnd()
+            if ov:
+                break
+    if ov and has_pt:
+        try:
+            orc = wt.RECT()
+            if u32.GetWindowRect(ov, ctypes.byref(orc)):
+                ow = max(40, orc.right - orc.left)
+                oh = max(40, orc.bottom - orc.top)
+                # antes estas dos constantes no existían: el NameError se tragaba y el panel de
+                # iconos ocultos de Windows nunca se colocaba junto al botón de la barra
+                class _MONITORINFO(ctypes.Structure):
+                    _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+                hmon = u32.MonitorFromPoint(pt, 2)  # MONITOR_DEFAULTTONEAREST
+                mi = _MONITORINFO()
+                mi.cbSize = ctypes.sizeof(mi)
+                if hmon and u32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                    mb = mi.rcMonitor
+                else:
+                    mb = wt.RECT(0, 0, u32.GetSystemMetrics(0), u32.GetSystemMetrics(1))
+                tx = max(mb.left + 8, min(mb.right - ow - 8, pt.x - ow // 2))
+                ty = max(mb.top + 8, min(mb.bottom - oh - 8, pt.y - oh - 18))
+                if ty < mb.top + 8:
+                    ty = min(mb.bottom - oh - 8, pt.y + 18)
+                u32.SetWindowPos(ov, wt.HWND(-1), int(tx), int(ty), 0, 0, 0x0001 | 0x0010 | SWP_SHOWWINDOW)
+        except Exception:
+            pass
+    _log(f"open_win_tray opened ov={ov}")
+
+
+# ---------- iconos de apps (PNG) ----------
+_icon_cache = {}
+
+
+class _SHFILEINFO(ctypes.Structure):
+    _fields_ = [("hIcon", wt.HICON), ("iIcon", ctypes.c_int), ("dwAttributes", wt.DWORD),
+                ("szDisplayName", wt.WCHAR * 260), ("szTypeName", wt.WCHAR * 80)]
+
+
+def _uwp_icon_bytes(path, size=64):
+    """Extrae el PNG real del manifiesto AppxManifest.xml para apps Store/WindowsApps (p. ej. WhatsApp)."""
+    try:
+        from PIL import Image
+        import io
+        from . import startmenu
+        p = Path(path)
+        for par in (p.parent, p.parent.parent, p.parent.parent.parent):
+            if (par / "AppxManifest.xml").is_file():
+                logo = startmenu._uwp_logo(str(par), "")
+                if logo and Path(logo).is_file():
+                    with Image.open(logo) as im:
+                        im = im.convert("RGBA").resize((size, size), Image.LANCZOS)
+                        out = io.BytesIO()
+                        im.save(out, "PNG")
+                        return out.getvalue()
+                break
+    except Exception:
+        pass
+    return None
+
+
+def icon_png(path, size=64):
+    """PNG del icono de un .exe o acceso directo (con la API de Windows, sin dependencias nuevas)."""
+    if not path or str(path).startswith("\\\\"):
+        return None
+    if path in _icon_cache:
+        return _icon_cache[path]
+    low = path.lower()
+    if not low.endswith(".lnk") and (
+        "windowsapps" in low or "systemapps" in low or "immersivecontrolpanel" in low
+        or (Path(path).parent / "AppxManifest.xml").is_file()
+    ):
+        uwp_data = _uwp_icon_bytes(path, size)
+        if uwp_data:
+            if len(_icon_cache) > 256:
+                _icon_cache.clear()
+            _icon_cache[path] = uwp_data
+            return uwp_data
+    data = None
+    hicon = wt.HICON()
+    hdc = mem = hbmp = old = None
+    gdi = _gdi()
+    try:
+        import io
+        from PIL import Image
+        # icono grande (256) si existe; si no, el de 32
+        u32.PrivateExtractIconsW.argtypes = (wt.LPCWSTR, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(wt.HICON), ctypes.c_void_p, wt.UINT, wt.UINT)
+        n = u32.PrivateExtractIconsW(path, 0, 256, 256, ctypes.byref(hicon), None, 1, 0) if not path.lower().endswith(".lnk") else 0
+        if not n or not hicon:
+            uwp_data = _uwp_icon_bytes(path, size)
+            if uwp_data:
+                if len(_icon_cache) > 256:
+                    _icon_cache.clear()
+                _icon_cache[path] = uwp_data
+                return uwp_data
+            info = _SHFILEINFO()
+            sh32.SHGetFileInfoW.argtypes = (wt.LPCWSTR, wt.DWORD, ctypes.POINTER(_SHFILEINFO), wt.UINT, wt.UINT)
+            sh32.SHGetFileInfoW(path, 0, ctypes.byref(info), ctypes.sizeof(info), 0x100)  # SHGFI_ICON (grande)
+            hicon = info.hIcon
+        if hicon:
+            S = 256 if n else 32
+            hdc = u32.GetDC(None)
+            mem = gdi.CreateCompatibleDC(hdc) if hdc else None
+            if mem:
+                class BITMAPINFOHEADER(ctypes.Structure):
+                    _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
+                                ("biBitCount", wt.WORD), ("biCompression", wt.DWORD), ("biSizeImage", wt.DWORD),
+                                ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD),
+                                ("biClrImportant", wt.DWORD)]
+                bih = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), S, -S, 1, 32, 0, 0, 0, 0, 0, 0)
+                bits = ctypes.c_void_p()
+                hbmp = gdi.CreateDIBSection(mem, ctypes.byref(bih), 0, ctypes.byref(bits), None, 0)
+                if hbmp and bits.value:
+                    old = gdi.SelectObject(mem, hbmp)
+                    u32.DrawIconEx(mem, 0, 0, hicon, S, S, 0, None, 3)  # DI_NORMAL
+                    buf = ctypes.string_at(bits, S * S * 4)
+                    img = Image.frombuffer("RGBA", (S, S), buf, "raw", "BGRA", 0, 1)
+                    if img.getextrema()[3][1] == 0:  # iconos sin alfa
+                        img = Image.frombuffer("RGBX", (S, S), buf, "raw", "BGRX", 0, 1).convert("RGBA")
+                    img = img.resize((size, size), Image.LANCZOS)
+                    out = io.BytesIO()
+                    img.save(out, "PNG")
+                    data = out.getvalue()
+    except Exception:
+        data = None
+    finally:
+        if mem and old:
+            gdi.SelectObject(mem, old)
+        if hbmp:
+            gdi.DeleteObject(hbmp)
+        if mem:
+            gdi.DeleteDC(mem)
+        if hdc:
+            u32.ReleaseDC(None, hdc)
+        if hicon:
+            u32.DestroyIcon(hicon)
+    if data:
+        if len(_icon_cache) > 256:
+            _icon_cache.clear()
+        _icon_cache[path] = data
+    return data
+
+
+# ---------- vigilante: la barra de Windows no vuelve a salir mientras la de Nega esté puesta ----------
+_guard = {"on": False, "peek_until": 0, "peek_show": True, "reserve": DOCK_PX}
+
+
+def guard_set(on, reserve_px=None):
+    _guard["on"] = bool(on)
+    if reserve_px is not None:
+        _guard["reserve"] = int(reserve_px)
+
+
+def guard_peek(seconds, auto_show=True):
+    import time as _t
+    _guard["peek_until"] = _t.time() + seconds
+    _guard["peek_show"] = bool(auto_show)
+
+
+def start_guard():
+    import threading
+    import time as _t
+
+    def loop():
+        n = 0
+        last_rehide_log = 0.0
+        was_ov = False
+        while True:
+            try:
+                if _guard["on"]:
+                    now_t = _t.time()
+                    ov_now = bool(_overflow_hwnd())
+                    if now_t < _guard["peek_until"] and _guard.get("peek_show", True) and ov_now:
+                        was_ov = True
+                        _guard["peek_until"] = max(_guard["peek_until"], now_t + 1.2)
+                    elif was_ov and not ov_now:
+                        was_ov = False
+                        _guard["peek_until"] = min(_guard["peek_until"], now_t + 0.5)
+                    peeking = now_t < _guard["peek_until"]
+                    for h in _trays():
+                        vis = bool(u32.IsWindowVisible(h))
+                        if peeking and not vis:
+                            if _guard.get("peek_show", True):
+                                u32.ShowWindow(h, SW_SHOW)
+                        elif not peeking and vis:
+                            _hide_hwnd(h)
+                            if _t.time() - last_rehide_log > 2.0:
+                                last_rehide_log = _t.time()
+                                _log(f"guard_rehid hwnd={h} still_vis={bool(u32.IsWindowVisible(h))}")
+                    if n % 40 == 0:
+                        if not get_autohide():
+                            set_autohide(True)
+                        if _appbar["hwnd"]:
+                            appbar_remove()
+                        if _guard["reserve"]:
+                            reserve_bottom(dock_px(), notify=False)
+                elif _appbar["hwnd"]:
+                    appbar_remove()
+                n += 1
+            except Exception as e:
+                _log(f"guard_err {e}")
+            _t.sleep(0.15)
+
+    threading.Thread(target=loop, daemon=True, name="taskbar-guard").start()
+    threading.Thread(target=_hook_loop, daemon=True, name="taskbar-hook").start()
+
+
+# Windows avisa al instante cuando su barra intenta aparecer (al llevar el ratón abajo, al pulsar la tecla
+# Windows, al llegar un aviso…). La escondemos en ese mismo momento, antes de que se pinte encima.
+EVENT_OBJECT_SHOW, EVENT_OBJECT_LOCATIONCHANGE, WINEVENT_OUTOFCONTEXT = 0x8002, 0x800B, 0
+WinEventProc = ctypes.WINFUNCTYPE(None, wt.HANDLE, wt.DWORD, wt.HWND, wt.LONG, wt.LONG, wt.DWORD, wt.DWORD)
+u32.SetWinEventHook.argtypes = (wt.DWORD, wt.DWORD, wt.HMODULE, WinEventProc, wt.DWORD, wt.DWORD, wt.DWORD)
+u32.SetWinEventHook.restype = wt.HANDLE
+
+
+def _hook_loop():
+    import time as _t
+    trays = set()
+    refreshed = 0.0
+
+    def refresh_trays(force=False):
+        nonlocal refreshed
+        now = _t.time()
+        if force or not trays or now - refreshed > 2.0:
+            trays.clear()
+            trays.update(int(h) for h in _trays())
+            refreshed = now
+
+    def cb(hook, event, hwnd, id_obj, id_child, thread, ms):
+        if id_obj != 0 or not hwnd or not _guard["on"] or _t.time() < _guard["peek_until"]:
+            return
+        refresh_trays()
+        if int(hwnd) in trays and u32.IsWindowVisible(hwnd):
+            _hide_hwnd(hwnd)
+            _log(f"hook_rehid hwnd={int(hwnd)} event={hex(event)}")
+
+    proc = WinEventProc(cb)
+    _hook_loop.proc = proc  # que no lo borre el recolector
+    refresh_trays(force=True)
+    exp_pid = 0
+    main = u32.FindWindowW("Shell_TrayWnd", None)
+    if main:
+        p = wt.DWORD()
+        u32.GetWindowThreadProcessId(main, ctypes.byref(p))
+        exp_pid = p.value
+    u32.SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, proc, exp_pid, 0, WINEVENT_OUTOFCONTEXT)
+    u32.SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, proc, exp_pid, 0, WINEVENT_OUTOFCONTEXT)
+    _log(f"hook_started exp_pid={exp_pid} trays={list(trays)}")
+    msg = wt.MSG()
+    while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        u32.TranslateMessage(ctypes.byref(msg))
+        u32.DispatchMessageW(ctypes.byref(msg))
+
+
+# ---------- ventana delante maximizada o a pantalla completa ----------
+u32.IsZoomed.argtypes = (wt.HWND,)
+u32.GetWindowRect.argtypes = (wt.HWND, ctypes.POINTER(wt.RECT))
+
+
+def _quns_fullscreen():
+    try:
+        st = wt.DWORD()
+        if sh32.SHQueryUserNotificationState(ctypes.byref(st)) == 0:
+            return int(st.value) in (2, 3, 4)  # QUNS_BUSY, RUNNING_D3D_FULL_SCREEN, PRESENTATION_MODE
+    except Exception:
+        pass
+    return False
+
+
+_max_win_cache = {}
+_fg_info_cache = {}
+WS_EX_TRANSPARENT = 0x20
+
+
+def _inspect_window_candidate(hwnd, hmon, mr, h_fg):
+    cls = ctypes.create_unicode_buffer(64)
+    u32.GetClassNameW(hwnd, cls, 64)
+    if cls.value == "Progman" and u32.IsWindowVisible(hwnd):
+        return ("stop", False, False, "")
+    if not u32.IsWindowVisible(hwnd) or u32.IsIconic(hwnd) or u32.GetWindow(hwnd, GW_OWNER):
+        return ("skip", False, False, "")
+    if cls.value in SKIP_CLASSES:
+        return ("skip", False, False, "")
+    ex = u32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+    if ex & WS_EX_TRANSPARENT:
+        return ("skip", False, False, "")
+    if (ex & WS_EX_TOOLWINDOW or ex & WS_EX_NOACTIVATE) and not (ex & WS_EX_APPWINDOW):
+        return ("skip", False, False, "")
+    n = u32.GetWindowTextLengthW(hwnd)
+    if n == 0:
+        return ("skip", False, False, "")
+    cloaked = wt.DWORD()
+    dwm.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), 4)
+    if cloaked.value:
+        return ("skip", False, False, "")
+    buf = ctypes.create_unicode_buffer(n + 1)
+    u32.GetWindowTextW(hwnd, buf, n + 1)
+    if buf.value.startswith("Nega"):
+        return ("skip", False, False, "")
+    pid = wt.DWORD()
+    u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    exe_path = _exe(pid.value) or ""
+    exe_name = Path(exe_path).name
+    if exe_name.lower() in _IGNORE_BG_EXES:
+        return ("skip", False, False, "")
+    r = wt.RECT()
+    u32.GetWindowRect(hwnd, ctypes.byref(r))
+    if (r.right - r.left) < 120 or (r.bottom - r.top) < 80:
+        return ("skip", False, False, "")
+    if hmon and u32.MonitorFromWindow(hwnd, 2) != hmon:
+        return ("skip", False, False, "")
+    zoomed = bool(u32.IsZoomed(hwnd))
+    covers = (r.left <= mr[0] + 2 and r.top <= mr[1] + 2
+              and r.right >= mr[2] - 2 and r.bottom >= mr[3] - 2)
+    style = u32.GetWindowLongW(hwnd, -16)
+    is_max = zoomed or (covers and (hwnd == h_fg or not (style & 0x00C00000)))
+    is_full = covers and not zoomed and not (style & 0x00C00000) and not (style & 0x00040000)
+    return ("ok", is_max, is_full, exe_name)
+
+
+def _is_real_maximized_candidate(hwnd, hmon, mr, h_fg):
+    st, is_max, _, _ = _inspect_window_candidate(hwnd, hmon, mr, h_fg)
+    if st == "stop":
+        return "stop"
+    return "max" if (st == "ok" and is_max) else "skip"
+
+
+def has_maximized_window(mon_pt=None):
+    """True si existe alguna ventana real maximizada o a pantalla completa en el monitor dado (por defecto, el principal)."""
+    import time as _t
+    hmon = u32.MonitorFromPoint(wt.POINT(int(mon_pt[0]), int(mon_pt[1])), 2) if mon_pt else u32.MonitorFromPoint(wt.POINT(0, 0), 1)
+    now = _t.monotonic()
+    key = int(hmon or 0)
+    cached = _max_win_cache.get(key)
+    if cached and (now - cached[0]) < 0.14:
+        return cached[1]
+    mr = _mon_rect(hmon)
+    h_fg = u32.GetForegroundWindow()
+    res = [False]
+
+    def cb(hwnd, _):
+        st = _is_real_maximized_candidate(hwnd, hmon, mr, h_fg)
+        if st == "stop":
+            return False
+        if st == "max":
+            res[0] = True
+            return False
+        return True
+
+    u32.EnumWindows(WNDENUMPROC(cb), 0)
+    if len(_max_win_cache) > 8:
+        _max_win_cache.clear()
+    _max_win_cache[key] = (now, res[0])
+    return res[0]
+
+
+def _top_non_nega_big():
+    """Inspecciona si hay una ventana real maximizada en el monitor principal cuando el foco está en Nega."""
+    return has_maximized_window()
+
+
+def foreground_info(mon_pt=None):
+    """Devuelve (has_max_on_monitor, is_fullscreen, exe_name) por monitor de forma independiente y determinista."""
+    import time as _t
+    if mon_pt is not None:
+        hmon = u32.MonitorFromPoint(wt.POINT(int(mon_pt[0]), int(mon_pt[1])), 2)
+        now = _t.monotonic()
+        key = int(hmon or 0)
+        cached = _fg_info_cache.get(key)
+        if cached and (now - cached[0]) < 0.15:
+            return cached[1]
+        mr = _mon_rect(hmon)
+        h_fg = u32.GetForegroundWindow()
+        big = False
+        full = bool(h_fg and u32.MonitorFromWindow(h_fg, 2) == hmon and _quns_fullscreen())
+        top_exe = ""
+        fg_exe = ""
+
+        def cb(hwnd, _):
+            nonlocal big, full, top_exe, fg_exe
+            st, is_max, is_full, exe_name = _inspect_window_candidate(hwnd, hmon, mr, h_fg)
+            if st == "stop":
+                return False
+            if st == "ok":
+                if is_max:
+                    big = True
+                if is_full:
+                    full = True
+                if not top_exe and exe_name:
+                    top_exe = exe_name
+                if hwnd == h_fg and exe_name:
+                    fg_exe = exe_name
+            return True
+
+        u32.EnumWindows(WNDENUMPROC(cb), 0)
+        val = (big, full, fg_exe or top_exe)
+        if len(_fg_info_cache) > 8:
+            _fg_info_cache.clear()
+        _fg_info_cache[key] = (now, val)
+        if len(_max_win_cache) > 8:
+            _max_win_cache.clear()
+        _max_win_cache[key] = (now, big)
+        return val
+
+    big = has_maximized_window(None)
+    h = u32.GetForegroundWindow()
+    if not h:
+        return big, False, ""
+    cls = ctypes.create_unicode_buffer(64)
+    u32.GetClassNameW(h, cls, 64)
+    if cls.value in SKIP_CLASSES or (cls.value.startswith("Chrome_WidgetWin") and _is_nega(h)):
+        return big, _quns_fullscreen(), ""
+    pid = wt.DWORD()
+    u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    exe = Path(_exe(pid.value) or "").name
+    if exe.lower() in _IGNORE_BG_EXES:
+        return big, _quns_fullscreen(), ""
+    r = wt.RECT()
+    u32.GetWindowRect(h, ctypes.byref(r))
+    mr = _mon_rect(u32.MonitorFromWindow(h, 2))
+    covers = (r.left <= mr[0] + 2 and r.top <= mr[1] + 2
+              and r.right >= mr[2] - 2 and r.bottom >= mr[3] - 2)
+    style = u32.GetWindowLongW(h, -16)
+    zoomed = bool(u32.IsZoomed(h))
+    # Solo ocultar por fullscreen en D3D exclusivo o ventana real sin barra de título ni marco redimensionable
+    full = _quns_fullscreen() or (covers and not zoomed and not (style & 0x00C00000) and not (style & 0x00040000))
+    return big, full, exe
+
+
+def foreground_big():
+    """True si la ventana de delante está maximizada o a pantalla completa (para encoger la isla)."""
+    return foreground_info()[0]
+
+
+def _is_nega(h):
+    n = u32.GetWindowTextLengthW(h)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    u32.GetWindowTextW(h, buf, n + 1)
+    v = buf.value
+    return v in ("Nega", "Nega — Ajustes") or v.startswith(("Nega ·", "Nega -"))
+
+
+# ---------- la barra de Nega como "AppBar": Windows le reserva su hueco de verdad ----------
+ABM_NEW, ABM_REMOVE, ABM_QUERYPOS, ABM_SETPOS, ABE_BOTTOM = 0, 1, 2, 3, 3
+_appbar = {"hwnd": None}
+
+
+def _dock_hwnd():
+    return u32.FindWindowW(None, "Nega · barra")
+
+
+def appbar_register():
+    h = _dock_hwnd()
+    if not h:
+        return False
+    if _appbar["hwnd"] != h:
+        abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=h, uCallbackMessage=0x0400 + 77)
+        sh32.SHAppBarMessage(ABM_NEW, ctypes.byref(abd))
+        _appbar["hwnd"] = h
+    w, hh = u32.GetSystemMetrics(0), u32.GetSystemMetrics(1)
+    abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=h, uEdge=ABE_BOTTOM)
+    abd.rc = wt.RECT(0, hh - DOCK_PX, w, hh)
+    sh32.SHAppBarMessage(ABM_QUERYPOS, ctypes.byref(abd))
+    abd.rc.top = abd.rc.bottom - DOCK_PX
+    sh32.SHAppBarMessage(ABM_SETPOS, ctypes.byref(abd))
+    return True
+
+
+def appbar_remove():
+    h = _appbar["hwnd"] or _dock_hwnd()
+    if h:
+        abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=h)
+        sh32.SHAppBarMessage(ABM_REMOVE, ctypes.byref(abd))
+    _appbar["hwnd"] = None
+
+
+_conflict_cache = {"t": 0.0, "list": []}
+
+
+def detect_conflicts():
+    """Detecta si otra app de isla/barra (OpenPixel/NotchPixel) está abierta compitiendo."""
+    import time as _t
+    now = _t.time()
+    if now - _conflict_cache["t"] < 5:
+        return _conflict_cache["list"]
+    found = []
+    for p in psutil.process_iter(["name"]):
+        try:
+            n = (p.info["name"] or "").lower()
+            if "openpixel" in n or "notchpixel" in n:
+                label = "OpenPixel" if "openpixel" in n else "NotchPixel"
+                if label not in found:
+                    found.append(label)
+        except Exception:
+            pass
+    _conflict_cache.update(t=now, list=found)
+    return found

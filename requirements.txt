@@ -1,0 +1,16 @@
+aiohttp>=3.9
+segno>=1.6
+psutil>=5.9
+pillow>=10
+winrt-runtime
+winrt-Windows.Foundation
+winrt-Windows.Media.Control
+winrt-Windows.Storage.Streams
+pycaw>=20240210
+comtypes>=1.4
+winrt-Windows.UI.Notifications.Management
+winrt-Windows.UI.Notifications
+winrt-Windows.ApplicationModel
+numpy>=1.26
+pyvirtualcam>=0.10
+cryptography>=42

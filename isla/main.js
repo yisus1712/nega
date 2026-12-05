@@ -1,0 +1,556 @@
+// Nega · isla, barra de tareas e icono en la bandeja.
+const { app, BrowserWindow, ipcMain, screen, nativeImage, Tray, Menu, session } = require("electron");
+const fs = require("fs");
+const path = require("path");
+
+const arg = (name, def) => {
+  const a = process.argv.find((x) => x.startsWith(`--${name}=`));
+  return a ? a.split("=")[1] : def;
+};
+const PORT = arg("port", "8765");
+const BASE = `http://127.0.0.1:${PORT}`;
+if (process.argv.includes("--cpu")) app.disableHardwareAcceleration();
+app.commandLine.appendSwitch("js-flags", "--max-old-space-size=512");
+app.commandLine.appendSwitch("disable-features", "BackForwardCache,Translate,OptimizationHints,MediaRouter");
+// Si ya hay otra isla abierta (p. ej. de una copia anterior que se quedó huérfana), salimos con código 3
+// para que Nega sepa que no es un cierre normal.
+if (!app.requestSingleInstanceLock()) app.exit(3);
+// Si Nega (Python) se cierra de golpe, la isla y la barra se cierran también: nada de ventanas huérfanas.
+const PPID = Number(arg("ppid", "0"));
+if (PPID) setInterval(() => { try { process.kill(PPID, 0); } catch { app.exit(0); } }, 2000);
+
+const ICON = path.join(__dirname, "..", "web", "phone", "icon-192.png");
+const W = 680, H = 400, DOCK_H = 260, DOCK_W_SIDE = 320;
+const bootDock = arg("dock", "");
+const bootDockPos = arg("dock-pos", "abajo");
+const bootSidePct = Number(arg("side-pct", "50"));
+let win = null, islandWins = [], docks = [], tray = null;
+let pos = arg("island-pos", "centro");
+let islandMonitor = arg("island-mon", "primary");
+let sideHeightPct = Number.isFinite(bootSidePct) ? Math.max(10, Math.min(90, bootSidePct)) : 50;
+let islandVisible = arg("island", "1") !== "0";
+let dockOn = false;
+let dockAllScreens = arg("dock-all", "1") !== "0";
+let dockPos = (bootDockPos === "izquierda" || bootDockPos === "derecha") ? bootDockPos : "abajo";
+let dockBelow = arg("dock-below", "0") === "1";
+let dockAuto = arg("dock-auto", "1") === "1";
+let updateAvail = false, contentProt = false;
+const ESTANTE_ROOT = path.resolve(__dirname, "..", "datos", "Estante");
+
+const act = (body) => fetch(`${BASE}/api/local/action`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
+const state = () => fetch(`${BASE}/api/local/state?lite=1`).then((r) => r.json()).catch(() => null);
+
+/* ---------- isla ---------- */
+function targetDisplays() {
+  const all = screen.getAllDisplays();
+  if (islandMonitor === "all") return all.length ? all : [screen.getPrimaryDisplay()];
+  if (typeof islandMonitor === "string" && islandMonitor.startsWith("disp:")) {
+    const idx = parseInt(islandMonitor.slice(5), 10);
+    if (!Number.isNaN(idx) && all[idx]) return [all[idx]];
+  }
+  return [screen.getPrimaryDisplay()];
+}
+function dispScreenCenter(disp) {
+  const b = (disp || screen.getPrimaryDisplay()).bounds;
+  const dipCenter = { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) };
+  try { return screen.dipToScreenPoint(dipCenter); } catch { return dipCenter; }
+}
+function placeWinOn(w, disp) {
+  if (!w || !disp) return;
+  const d = disp.bounds;
+  let x = d.x + Math.round((d.width - W) / 2);
+  let y = d.y;
+  if (pos === "izquierda") x = d.x;
+  else if (pos === "derecha") x = d.x + d.width - W;
+  else if (pos === "centro-izq") x = d.x + Math.round(d.width * 0.25 - W / 2);
+  else if (pos === "centro-der") x = d.x + Math.round(d.width * 0.75 - W / 2);
+  else if (pos === "borde_izq") {
+    x = d.x;
+    y = Math.max(d.y, Math.min(d.y + d.height - H, Math.round(d.y + (d.height * sideHeightPct / 100) - H / 2)));
+  } else if (pos === "borde_der") {
+    x = d.x + d.width - W;
+    y = Math.max(d.y, Math.min(d.y + d.height - H, Math.round(d.y + (d.height * sideHeightPct / 100) - H / 2)));
+  }
+  w.setBounds({ x, y, width: W, height: H });
+  const scPt = dispScreenCenter(disp);
+  const monKey = `${scPt.x},${scPt.y}`;
+  if (w._monKey !== monKey) {
+    w._monKey = monKey;
+    try { w.webContents.executeJavaScript(`window.__setMonPt && window.__setMonPt(${scPt.x}, ${scPt.y})`).catch(() => {}); } catch {}
+  }
+}
+function place() {
+  const targets = targetDisplays();
+  islandWins.forEach((w, i) => {
+    try { placeWinOn(w, targets[i] || targets[0]); } catch {}
+  });
+}
+function makeIslandWindow(disp) {
+  const w = new BrowserWindow({
+    width: W, height: H, transparent: true, frame: false, resizable: false, movable: false,
+    minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false,
+    alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega",
+    webPreferences: { preload: path.join(__dirname, "preload.js"), backgroundThrottling: false },
+  });
+  w.setAlwaysOnTop(true, "screen-saver");
+  w.setVisibleOnAllWorkspaces(true);
+  if (contentProt) w.setContentProtection(true);
+  w.setShape([{ x: Math.round((W - 260) / 2), y: 0, width: 260, height: 70 }]);
+  const scPt = dispScreenCenter(disp);
+  w._monKey = `${scPt.x},${scPt.y}`;
+  placeWinOn(w, disp);
+  w.loadURL(`${BASE}/island?mx=${scPt.x}&my=${scPt.y}`);
+  w.once("ready-to-show", () => { if (islandVisible) w.showInactive(); });
+  w.webContents.on("did-fail-load", () => setTimeout(() => {
+    try {
+      const [mx, my] = String(w._monKey || "").split(",");
+      const qs = mx && my ? `?mx=${encodeURIComponent(mx)}&my=${encodeURIComponent(my)}` : "";
+      w.loadURL(`${BASE}/island${qs}`);
+    } catch {}
+  }, 1500));
+  w.on("closed", () => { islandWins = islandWins.filter((x) => x !== w); if (win === w) win = islandWins[0] || null; });
+  return w;
+}
+function syncIslands() {
+  const targets = targetDisplays();
+  while (islandWins.length > targets.length) {
+    const extra = islandWins.pop();
+    try { if (extra && !extra.isDestroyed()) extra.destroy(); } catch {}
+  }
+  while (islandWins.length < targets.length) {
+    const w = makeIslandWindow(targets[islandWins.length]);
+    islandWins.push(w);
+  }
+  win = islandWins[0] || null;
+  place();
+}
+function createIsland() {
+  syncIslands();
+}
+
+/* ---------- barra de tareas ---------- */
+function dockGeom(i) {
+  const disps = dockAllScreens ? screen.getAllDisplays() : [screen.getPrimaryDisplay()];
+  const b = (disps[i] || screen.getPrimaryDisplay()).bounds;
+  return dockPos === "izquierda"
+    ? { x: b.x, y: b.y, width: DOCK_W_SIDE, height: b.height }
+    : dockPos === "derecha"
+    ? { x: b.x + b.width - DOCK_W_SIDE, y: b.y, width: DOCK_W_SIDE, height: b.height }
+    : { x: b.x, y: b.y + b.height - DOCK_H, width: b.width, height: DOCK_H };
+}
+function placeDocks() {
+  const disps = dockAllScreens ? screen.getAllDisplays() : [screen.getPrimaryDisplay()];
+  docks.forEach((d, i) => {
+    const disp = disps[i] || screen.getPrimaryDisplay();
+    d.setBounds(dockGeom(i));
+    const scPt = dispScreenCenter(disp);
+    const monKey = `${scPt.x},${scPt.y}`;
+    if (d._monKey !== monKey) {
+      d._monKey = monKey;
+      try { d.webContents.executeJavaScript(`window.__setMonPt && window.__setMonPt(${scPt.x}, ${scPt.y})`).catch(() => {}); } catch {}
+    }
+  });
+}
+// Windows mueve las ventanas para que quepan en el área de trabajo cuando la barra reserva su hueco:
+// la barra de Nega vuelve siempre a su sitio, pegada al borde de la pantalla.
+setInterval(() => {
+  if (!dockOn) return;
+  docks.forEach((d, i) => {
+    try {
+      const g = dockGeom(i), c = d.getBounds();
+      if (c.x !== g.x || c.y !== g.y || c.width !== g.width || c.height !== g.height) d.setBounds(g);
+    } catch {}
+  });
+}, 2500);
+function createDocks() {
+  if (docks.length) return;
+  const targets = dockAllScreens ? screen.getAllDisplays() : [screen.getPrimaryDisplay()];
+  for (const disp of targets) {
+    const b = disp.bounds;
+    const scPt = dispScreenCenter(disp);
+    const geom = dockPos === "izquierda"
+      ? { x: b.x, y: b.y, width: DOCK_W_SIDE, height: b.height }
+      : dockPos === "derecha"
+      ? { x: b.x + b.width - DOCK_W_SIDE, y: b.y, width: DOCK_W_SIDE, height: b.height }
+      : { x: b.x, y: b.y + b.height - DOCK_H, width: b.width, height: DOCK_H };
+    const d = new BrowserWindow({
+      ...geom,
+      transparent: true, frame: false, resizable: false, movable: false,
+      minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false,
+      alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · barra",
+      webPreferences: { preload: path.join(__dirname, "preload.js"), backgroundThrottling: false },
+    });
+    d._monKey = `${scPt.x},${scPt.y}`;
+    d.setAlwaysOnTop(!dockBelow, dockBelow ? "normal" : "screen-saver");
+    if (contentProt) d.setContentProtection(true);
+    d.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);
+    const dockUrl = `${BASE}/dock?mx=${scPt.x}&my=${scPt.y}&pos=${encodeURIComponent(dockPos)}`;
+    d.loadURL(dockUrl);
+    d.once("ready-to-show", () => d.showInactive());
+    d.webContents.on("did-fail-load", () => setTimeout(() => {
+      try { if (dockOn && !d.isDestroyed()) d.loadURL(dockUrl); } catch {}
+    }, 1200));
+    d.on("closed", () => { docks = docks.filter((x) => x !== d); });
+    docks.push(d);
+  }
+}
+function setDock(on) {
+  dockOn = on;
+  if (on) createDocks();
+  else {
+    for (const d of docks) { try { d.destroy(); } catch {} }
+    docks = [];
+  }
+  refreshTray();
+}
+
+/* ---------- mensajes de las páginas ---------- */
+ipcMain.on("shape", (e, r) => {
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (!w || !r) return;
+  try { w.setShape(Array.isArray(r) ? r : [r]); } catch {}
+});
+ipcMain.on("mouse", () => {});
+ipcMain.on("focus", (e, on) => {
+  const w = BrowserWindow.fromWebContents(e.sender) || win;
+  if (!w) return;
+  if (on) w.focus(); else w.blur();
+});
+ipcMain.on("pos", (_e, p) => { pos = p; place(); });
+ipcMain.on("island-config", (_e, cfg) => {
+  if (!cfg || typeof cfg !== "object") return;
+  const nextPos = cfg.pos || pos;
+  const nextMon = cfg.monitor || islandMonitor;
+  const nextSh = Number.isFinite(+cfg.sideHeightPct) ? Math.max(10, Math.min(90, +cfg.sideHeightPct)) : sideHeightPct;
+  const monChanged = nextMon !== islandMonitor;
+  const posChanged = nextPos !== pos || nextSh !== sideHeightPct;
+  pos = nextPos; islandMonitor = nextMon; sideHeightPct = nextSh;
+  if (monChanged) syncIslands();
+  else if (posChanged) place();
+});
+ipcMain.on("visible", (e, v) => {
+  const senderWin = BrowserWindow.fromWebContents(e.sender);
+  if (senderWin && !senderWin.isDestroyed()) {
+    try {
+      if (v && !senderWin.isVisible()) senderWin.showInactive();
+      if (!v && senderWin.isVisible()) senderWin.hide();
+    } catch {}
+    islandVisible = islandWins.some((w) => { try { return !w.isDestroyed() && w.isVisible(); } catch { return false; } });
+    refreshTray();
+    return;
+  }
+  islandVisible = !!v;
+  for (const w of islandWins) {
+    try {
+      if (v && !w.isVisible()) w.showInactive();
+      if (!v && w.isVisible()) w.hide();
+    } catch {}
+  }
+  refreshTray();
+});
+ipcMain.on("dock-state", (_e, on, allScreens, dPos, dBelow, dAuto) => {
+  const all = allScreens !== false;
+  const nextPos = (dPos === "izquierda" || dPos === "derecha") ? dPos : "abajo";
+  const nextBelow = !!dBelow;
+  dockAuto = !!dAuto;
+  if (nextBelow !== dockBelow) {
+    dockBelow = nextBelow;
+    for (const d of docks) { try { d.setAlwaysOnTop(!dockBelow, dockBelow ? "normal" : "screen-saver"); } catch {} }
+  }
+  if (on !== dockOn || (on && (all !== dockAllScreens || nextPos !== dockPos))) {
+    dockAllScreens = all;
+    dockPos = nextPos;
+    if (dockOn && on) { setDock(false); setDock(true); }
+    else setDock(on);
+  }
+});
+ipcMain.on("drag-out", (e, file) => {
+  try {
+    const raw = String(file || "").trim();
+    if (!raw) return;
+    const rp = fs.realpathSync(raw);
+    const estReal = fs.existsSync(ESTANTE_ROOT) ? fs.realpathSync(ESTANTE_ROOT) : ESTANTE_ROOT;
+    if (!rp.toLowerCase().startsWith(estReal.toLowerCase() + path.sep)) return;
+    if (!fs.statSync(rp).isFile()) return;
+    const icon = nativeImage.createFromPath(ICON).resize({ width: 48 });
+    e.sender.startDrag({ file: rp, icon });
+  } catch {}
+});
+ipcMain.handle("icon", async (_e, p) => {
+  try { return (await app.getFileIcon(p, { size: "large" })).toDataURL(); } catch { return null; }
+});
+ipcMain.on("app-menu", (e, item) => {
+  const tpl = [];
+  if (item.hwnd) tpl.push({ label: "Cerrar ventana", click: () => act({ a: "closewin", hwnd: item.hwnd }) });
+  if (item.launch) tpl.push({ label: "Abrir otra ventana", click: () => act({ a: "launch", path: item.launch }) });
+  if (item.pinned) tpl.push({ label: "Quitar de la barra", click: () => act({ a: "unpin", path: item.pinned }) });
+  else if (item.exe) tpl.push({ label: "Fijar en la barra", click: () => act({ a: "pin", path: item.exe, exe: item.exe, name: item.name }) });
+  if (!tpl.length) return;
+  Menu.buildFromTemplate(tpl).popup({ window: BrowserWindow.fromWebContents(e.sender) });
+});
+ipcMain.on("quit", () => act({ a: "quit" }));
+
+/* ---------- ventana de ajustes ---------- */
+let settings = null;
+function openSettings() {
+  if (settings) { settings.show(); settings.focus(); return; }
+  settings = new BrowserWindow({
+    width: 980, height: 680, minWidth: 820, minHeight: 520, frame: false, backgroundColor: "#0a0a0b", title: "Nega · Ajustes",
+    icon: ICON, show: false, webPreferences: { preload: path.join(__dirname, "preload.js") },
+  });
+  settings.loadURL(`${BASE}/ajustes`);
+  settings.once("ready-to-show", () => settings.show());
+  settings.on("closed", () => { settings = null; });
+}
+ipcMain.on("open-settings", openSettings);
+let agentWin = null;
+function openAgent() {
+  toggleNotch();
+}
+let notchWin = null;
+function placeNotchWin(anchor) {
+  if (!notchWin || notchWin.isDestroyed()) return;
+  const targets = targetDisplays();
+  const disp = targets[0] || screen.getPrimaryDisplay();
+  const d = disp.bounds;
+  const nw = 348, nh = 440;
+  let x, y = d.y + 6;
+  if (anchor && Number.isFinite(anchor.right)) {
+    const iw = win && !win.isDestroyed() ? win.getBounds() : { x: d.x, y: d.y };
+    const absRight = iw.x + anchor.right;
+    const absTop = iw.y + Math.max(4, anchor.top || 6);
+    x = absRight + 12;
+    y = Math.max(d.y + 4, Math.min(d.y + d.height - nh, absTop));
+    if (x + nw > d.x + d.width - 8) {
+      x = Math.max(d.x + 8, iw.x + (anchor.left || 0) - nw - 12);
+    }
+  } else {
+    x = Math.min(d.x + d.width - nw - 12, d.x + Math.round(d.width / 2) + 224);
+  }
+  notchWin.setBounds({ x: Math.round(x), y: Math.round(y), width: nw, height: nh });
+}
+function toggleNotch(anchor) {
+  if (notchWin && !notchWin.isDestroyed()) {
+    try { notchWin.webContents.executeJavaScript("window.__notchExit && window.__notchExit()").catch(() => {}); } catch {}
+    setTimeout(() => { try { if (notchWin && !notchWin.isDestroyed()) { notchWin.destroy(); notchWin = null; } } catch {} }, 220);
+    return;
+  }
+  notchWin = new BrowserWindow({
+    width: 348, height: 440, transparent: true, frame: false, resizable: false, movable: false,
+    skipTaskbar: true, alwaysOnTop: true, show: false, hasShadow: false, backgroundColor: "#00000000",
+    title: "Nega",
+    webPreferences: { preload: path.join(__dirname, "preload.js"), backgroundThrottling: false },
+  });
+  notchWin.setAlwaysOnTop(true, "screen-saver");
+  notchWin.setVisibleOnAllWorkspaces(true);
+  if (contentProt) notchWin.setContentProtection(true);
+  notchWin.setShape([{ x: 0, y: 0, width: 348, height: 440 }]);
+  placeNotchWin(anchor);
+  notchWin.loadURL(`${BASE}/agent-ui`);
+  notchWin.once("ready-to-show", () => { try { notchWin.show(); notchWin.focus(); } catch {} });
+  notchWin.on("closed", () => { notchWin = null; });
+}
+ipcMain.on("open-agent", () => toggleNotch());
+ipcMain.on("open-island-tab", (_e, tab) => {
+  const t = JSON.stringify(String(tab || "notifs"));
+  const w = islandWins[0];
+  if (w && !w.isDestroyed()) {
+    try { w.show(); w.focus(); } catch {}
+    w.webContents.executeJavaScript(`window.__openTab && window.__openTab(${t})`).catch(() => {});
+  }
+});
+ipcMain.on("toggle-notch", (_e, anchor) => toggleNotch(anchor));
+ipcMain.on("close-notch", () => {
+  if (notchWin && !notchWin.isDestroyed()) {
+    try { notchWin.destroy(); } catch {}
+    notchWin = null;
+  }
+});
+ipcMain.on("notch-shape", (_e, rects) => {
+  if (!notchWin || notchWin.isDestroyed()) return;
+  try {
+    const arr = (Array.isArray(rects) ? rects : [rects]).filter((r) => r && r.width > 0 && r.height > 0);
+    if (arr.length) notchWin.setShape(arr.map((r) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) })));
+  } catch {}
+});
+ipcMain.on("content-protection", (_e, on) => {
+  contentProt = !!on;
+  for (const w of islandWins) { try { if (!w.isDestroyed()) w.setContentProtection(contentProt); } catch {} }
+  for (const d of docks) { try { if (!d.isDestroyed()) d.setContentProtection(contentProt); } catch {} }
+  try { if (notchWin && !notchWin.isDestroyed()) notchWin.setContentProtection(contentProt); } catch {}
+  try { if (start && !start.isDestroyed()) start.setContentProtection(contentProt); } catch {}
+});
+
+/* ---------- menú de Inicio de Nega (creación perezosa para ahorrar RAM/GPU) ---------- */
+let start = null, startHiddenAt = 0, startShownAt = 0, startDestroyTimer = null;
+function scheduleStartCleanup() {
+  clearTimeout(startDestroyTimer);
+  startDestroyTimer = setTimeout(() => {
+    try { if (start && !start.isVisible()) { start.destroy(); start = null; } } catch {}
+  }, 90000);
+}
+function createStart() {
+  start = new BrowserWindow({
+    width: 660, height: 700, transparent: true, frame: false, resizable: true, maximizable: false, movable: false, skipTaskbar: true,
+    alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · Inicio", hasShadow: false,
+    webPreferences: { preload: path.join(__dirname, "preload.js") },
+  });
+  start._ready = false;
+  start._wantShow = false;
+  start.once("ready-to-show", () => { if (start) start._ready = true; });
+  start.setAlwaysOnTop(true, "screen-saver", 1);
+  if (contentProt) start.setContentProtection(true);
+  start.loadURL(`${BASE}/start`);
+  start.on("blur", () => {
+    if (Date.now() - startShownAt < 350) return;
+    if (start && start.isVisible()) { start.hide(); startHiddenAt = Date.now(); scheduleStartCleanup(); }
+  });
+  start.on("closed", () => { clearTimeout(startDestroyTimer); start = null; });
+}
+function toggleStart(e) {
+  clearTimeout(startDestroyTimer);
+  const isNew = !start || start.isDestroyed();
+  if (isNew) createStart();
+  if (start.isVisible()) { start._wantShow = false; start.hide(); startHiddenAt = Date.now(); scheduleStartCleanup(); return; }
+  if (Date.now() - startHiddenAt < 300) return; // el clic que lo cerró al perder el foco
+  let srcWin = null;
+  try { srcWin = e && e.sender ? BrowserWindow.fromWebContents(e.sender) : null; } catch {}
+  const d = srcWin ? screen.getDisplayMatching(srcWin.getBounds()) : screen.getPrimaryDisplay();
+  // el menú se apoya ENCIMA de la barra de Nega (nunca debajo ni tapado por ella)
+  const dockReserve = dockOn && !dockBelow && dockPos === "abajo" ? 62 : 0;
+  const bottom = Math.min(d.workArea.y + d.workArea.height, d.bounds.y + d.bounds.height - dockReserve);
+  const avail = bottom - d.workArea.y;
+  const h = Math.min(700, Math.max(360, avail - 4));
+  const w = Math.min(660, Math.max(340, d.workArea.width - 16));
+  const x = d.bounds.x + Math.round((d.bounds.width - w) / 2);
+  const y = Math.max(d.workArea.y, bottom - h);
+  const showIt = () => {
+    if (!start || start.isDestroyed()) return;
+    start._wantShow = false;
+    try { start.setBounds({ x, y, width: w, height: h }); } catch {}
+    startShownAt = Date.now();
+    try { start.setAlwaysOnTop(true, "screen-saver", 1); } catch {}
+    start.show();
+    try { start.moveTop(); } catch {}
+    start.focus();
+    start.webContents.executeJavaScript("window.dispatchEvent(new Event('focus'))").catch(() => {});
+  };
+  if (!start._ready) {
+    if (!start._wantShow) {
+      start._wantShow = true;
+      start.once("ready-to-show", showIt);
+    }
+  } else {
+    showIt();
+  }
+}
+ipcMain.on("toggle-start", toggleStart);
+ipcMain.on("hide-start", () => { if (start) { start.hide(); startHiddenAt = Date.now(); scheduleStartCleanup(); } });
+
+/* ---------- icono en la bandeja (iconos ocultos) ---------- */
+function refreshTray() {
+  if (!tray) return;
+  tray.setToolTip(updateAvail ? "Nega · Actualización lista" : "Nega");
+  const items = [{ label: "Nega", enabled: false }];
+  if (updateAvail) items.push({ label: "Actualización lista · Actualizar en Ajustes", click: openSettings });
+  items.push(
+    { type: "separator" },
+    { label: "Nega (Asistente)", click: () => toggleNotch() },
+    { label: "Ajustes", click: openSettings },
+    { label: "Panel web (vincular, archivos)", click: () => act({ a: "openpanel" }) },
+    { label: "Mostrar la isla", type: "checkbox", checked: islandVisible, click: (m) => act({ a: "island", on: m.checked }) },
+    { label: "Barra de tareas de Nega", type: "checkbox", checked: dockOn, click: (m) => { act({ a: "dock", on: m.checked }); setDock(m.checked); } },
+    { type: "separator" },
+    { label: "Salir de Nega", click: () => act({ a: "quit" }) }
+  );
+  tray.setContextMenu(Menu.buildFromTemplate(items));
+}
+function createTray() {
+  tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
+  tray.setToolTip("Nega");
+  tray.on("click", openSettings);
+  refreshTray();
+}
+
+app.whenReady().then(async () => {
+  createIsland();
+  if (bootDock === "1") setDock(true);
+  createTray();
+  session.defaultSession.clearCache().catch(() => {});
+  state().then((s) => {
+    if (s && bootDock === "" && s.dock) setDock(true);
+    if (s && s.update && !!s.update.available !== updateAvail) { updateAvail = !!s.update.available; refreshTray(); }
+  }).catch(() => {});
+  if (process.argv.includes("--open-settings")) openSettings();
+  for (const ev of ["display-metrics-changed", "display-added", "display-removed"]) screen.on(ev, () => {
+    syncIslands();
+    if (dockOn) {
+      const want = (dockAllScreens ? screen.getAllDisplays() : [screen.getPrimaryDisplay()]).length;
+      if (want !== docks.length) { setDock(false); setDock(true); }
+      else {
+        placeDocks();
+        docks.forEach((d) => { try { d.webContents.reloadIgnoringCache(); } catch {} });
+      }
+    }
+  });
+  setInterval(async () => {
+    const cur = await state();
+    if (cur && cur.dock && !docks.length) setDock(true);
+    const next = !!(cur && cur.update && cur.update.available);
+    if (next !== updateAvail) { updateAvail = next; refreshTray(); }
+  }, 15000);
+  // que la isla y la barra sigan encima aunque otra app se ponga "siempre encima"
+  setInterval(() => {
+    for (const w of islandWins) { try { if (w.isVisible()) w.setAlwaysOnTop(true, "screen-saver"); } catch {} }
+    for (const d of docks) { try { if (!dockBelow && d.isVisible()) d.setAlwaysOnTop(true, "screen-saver"); } catch {} }
+    try { if (notchWin && !notchWin.isDestroyed() && notchWin.isVisible()) notchWin.setAlwaysOnTop(true, "screen-saver"); } catch {}
+    try { if (start && !start.isDestroyed() && start.isVisible()) { start.setAlwaysOnTop(true, "screen-saver", 1); start.moveTop(); } } catch {}
+  }, 3000);
+  // Sensor continuo en el borde de pantalla (24 ms) para desplegar y recoger la barra sin retardo ni bloqueos
+  const lastEdgePing = new WeakMap();
+  const dockRevealed = new WeakMap();
+  setInterval(() => {
+    if (!dockOn || !dockAuto || !docks.length) return;
+    let pt;
+    try { pt = screen.getCursorScreenPoint(); } catch { return; }
+    const now = Date.now();
+    const disps = dockAllScreens ? screen.getAllDisplays() : [screen.getPrimaryDisplay()];
+    docks.forEach((d, i) => {
+      try {
+        const b = (disps[i] || screen.getPrimaryDisplay()).bounds;
+        const onEdge = dockPos === "izquierda"
+          ? (pt.y >= b.y && pt.y <= b.y + b.height && pt.x >= b.x && pt.x <= b.x + 8)
+          : dockPos === "derecha"
+          ? (pt.y >= b.y && pt.y <= b.y + b.height && pt.x >= b.x + b.width - 8 && pt.x <= b.x + b.width)
+          : (pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y + b.height - 8 && pt.y <= b.y + b.height);
+        const inBand = dockPos === "izquierda"
+          ? (pt.y >= b.y && pt.y <= b.y + b.height && pt.x >= b.x && pt.x <= b.x + 84)
+          : dockPos === "derecha"
+          ? (pt.y >= b.y && pt.y <= b.y + b.height && pt.x >= b.x + b.width - 84 && pt.x <= b.x + b.width)
+          : (pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y + b.height - 84 && pt.y <= b.y + b.height);
+        if (onEdge) {
+          dockRevealed.set(d, true);
+          const prevPing = lastEdgePing.get(d) || 0;
+          if (now - prevPing > 80) {
+            lastEdgePing.set(d, now);
+            d.webContents.send("dock-edge", true);
+          }
+        } else if (inBand) {
+          dockRevealed.set(d, true);
+        } else if (dockRevealed.get(d)) {
+          dockRevealed.set(d, false);
+          d.webContents.send("dock-edge", false);
+        }
+      } catch {}
+    });
+  }, 24);
+});
+app.on("render-process-gone", (_e, wc, details) => {
+  try {
+    const bw = BrowserWindow.fromWebContents(wc);
+    if (bw && !bw.isDestroyed() && details && details.reason !== "clean-exit") {
+      setTimeout(() => { try { if (!bw.isDestroyed()) bw.reloadIgnoringCache(); } catch {} }, 400);
+    }
+  } catch {}
+});
+app.on("window-all-closed", () => {});

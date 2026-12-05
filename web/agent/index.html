@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Nega</title>
+<style>
+  :root {
+    --acc: #eef3f8; --acc-fg: #090b0e; --lg-rgb: 255, 255, 255; --lg-alpha: .88; --lg-glow: .36;
+    --spring: cubic-bezier(.22, 1.24, .36, 1); --line: rgba(255,255,255,.13);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body {
+    background: transparent; overflow: hidden; width: 100%; height: 100%; user-select: none;
+    font: 12.5px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; color: #f4f6f8; -webkit-font-smoothing: antialiased;
+  }
+  .stage {
+    position: relative; padding: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; width: 348px; height: 100%; max-height: 100%;
+  }
+  .stage.emerge { animation: emergeFromLeft .36s var(--spring) both; }
+  .stage.retreat { animation: retreatToLeft .2s ease both; }
+  @keyframes emergeFromLeft {
+    0% { opacity: 0; transform: translateX(-28px) scale(.86); }
+    100% { opacity: 1; transform: translateX(0) scale(1); }
+  }
+  @keyframes retreatToLeft {
+    to { opacity: 0; transform: translateX(-24px) scale(.88); }
+  }
+
+  .pet-bar { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+  .pet {
+    position: relative; height: 36px; padding: 0 12px 0 9px; border-radius: 999px;
+    background: linear-gradient(180deg, rgba(22,25,31,var(--lg-alpha)), rgba(11,13,17,var(--lg-alpha)));
+    cursor: pointer; border: 1px solid rgba(255,255,255,.15);
+    box-shadow: 0 2px 8px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.18);
+    display: inline-flex; align-items: center; gap: 7px; color: #f5f6f7;
+    transition: transform .25s var(--spring), border-color .2s;
+  }
+  .pet:hover { transform: scale(1.03); border-color: rgba(var(--lg-rgb),.38); }
+  .pet.pop { animation: petPop .38s var(--spring); }
+  @keyframes petPop { 0% { transform: scale(.94); } 50% { transform: translateY(-2px) scale(1.08); } 100% { transform: scale(1); } }
+  .pet svg { width: 30px; height: 20px; display: block; flex: none; }
+  .pet .eye { fill: var(--acc); transform-origin: center; animation: blink 4.8s infinite; filter: drop-shadow(0 0 4px rgba(var(--lg-rgb),.55)); }
+  @keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.12); } }
+  .pet b { font-size: 12.5px; font-weight: 700; letter-spacing: .01em; }
+  .ai-tag { font-size: 9.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: rgba(var(--lg-rgb),.15); color: var(--acc); display: none; }
+  .ai-tag.on { display: inline-block; }
+
+  .icon-btn {
+    position: relative; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line);
+    background: linear-gradient(180deg, rgba(22,25,31,var(--lg-alpha)), rgba(11,13,17,var(--lg-alpha)));
+    box-shadow: 0 2px 6px rgba(0,0,0,.30), inset 0 1px 0 rgba(255,255,255,.16);
+    color: rgba(235,238,242,.78); cursor: pointer;
+    display: grid; place-items: center; transition: background .15s, color .15s, border-color .15s;
+  }
+  .icon-btn svg { width: 13px; height: 13px; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+  .icon-btn:hover { background: rgba(255,255,255,.12); color: #fff; }
+  .icon-btn.on { border-color: rgba(var(--lg-rgb),.48); color: var(--acc); }
+  .icon-btn.close:hover { background: rgba(255,95,95,.22); border-color: rgba(255,95,95,.45); color: #fff; }
+
+  .bubble {
+    display: none; width: 320px; flex: 0 1 auto; min-height: 0; max-height: calc(100% - 46px); overflow: hidden;
+    background: linear-gradient(180deg, rgba(18,21,27,var(--lg-alpha)), rgba(10,12,16,var(--lg-alpha)));
+    border: 1px solid var(--line);
+    border-radius: 20px; padding: 12px;
+    box-shadow: 0 4px 12px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.16);
+    flex-direction: column; gap: 9px; position: relative; animation: popBubble .24s var(--spring);
+  }
+  .bubble.on { display: flex; }
+  .bubble::before {
+    content: ""; position: absolute; top: -6px; left: 26px; width: 10px; height: 10px;
+    background: rgba(12,14,18,.85); border-left: 1px solid var(--line); border-top: 1px solid var(--line);
+    transform: rotate(45deg);
+  }
+  body.glass-mouse .pet::after,
+  body.glass-mouse .icon-btn::after,
+  body.glass-mouse .bubble::after,
+  body.glass-mouse .chip::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+    background: radial-gradient(88px circle at var(--mx, -99px) var(--my, -99px), rgba(var(--lg-rgb), var(--lg-glow)), transparent 75%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude; opacity: 0; transition: opacity .38s ease;
+  }
+  body.glass-mouse .pet:hover::after,
+  body.glass-mouse .icon-btn:hover::after,
+  body.glass-mouse .bubble:hover::after,
+  body.glass-mouse .chip:hover::after { opacity: 1; }
+  @keyframes popBubble { from { opacity: 0; transform: translateY(-4px) scale(.97); } to { opacity: 1; transform: none; } }
+
+  .ai-cfg { display: none; flex: none; flex-direction: column; gap: 7px; max-height: 158px; overflow-y: auto; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); border-radius: 13px; padding: 9px; }
+  .cfg-rng { display: flex; align-items: center; gap: 8px; font-size: 11px; color: rgba(235,238,242,.72); }
+  .cfg-rng span:first-child { width: 64px; flex: none; }
+  .cfg-rng input[type="range"] { flex: 1; padding: 0; border: 0; background: transparent; accent-color: var(--acc); height: 14px; }
+  .cfg-rng b { width: 34px; text-align: right; font-variant-numeric: tabular-nums; color: var(--acc); }
+  .ai-cfg.on { display: flex; }
+  .seg { display: flex; gap: 4px; background: rgba(0,0,0,.35); padding: 3px; border-radius: 10px; }
+  .seg button { flex: 1; border: 0; background: none; color: rgba(235,238,242,.68); font: inherit; font-size: 11px; padding: 4px 6px; border-radius: 7px; cursor: pointer; }
+  .seg button.on { background: var(--acc); color: var(--acc-fg); font-weight: 700; }
+  .ai-hint { font-size: 10.8px; color: rgba(235,238,242,.62); line-height: 1.3; }
+  .ai-hint b { color: var(--acc); }
+
+  .chips { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; flex: none; }
+  .chip {
+    position: relative; display: flex; align-items: center; gap: 7px; padding: 6px 10px;
+    background: rgba(255,255,255,.055); color: #e8ecf1; border: 1px solid rgba(255,255,255,.09);
+    border-radius: 11px; font-size: 11.5px; font-weight: 500; cursor: pointer; text-align: left;
+    transition: background .15s, border-color .15s, transform .12s;
+  }
+  .chip:hover { background: rgba(255,255,255,.11); border-color: rgba(var(--lg-rgb),.32); }
+  .chip:active { transform: scale(.97); }
+  .chip svg { width: 14px; height: 14px; stroke: var(--acc); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; fill: none; flex: none; }
+  .chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .reply {
+    flex: 1 1 auto; min-height: 44px; max-height: 165px;
+    background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.06);
+    border-left: 2.5px solid var(--acc); border-radius: 12px;
+    padding: 8px 10px; font-size: 12px; line-height: 1.42; overflow-y: auto;
+    white-space: pre-wrap; word-break: break-word; color: rgba(244,246,248,.92);
+  }
+  .reply::-webkit-scrollbar { width: 4px; }
+  .reply::-webkit-scrollbar-thumb { background: rgba(255,255,255,.15); border-radius: 4px; }
+
+  .confirm {
+    display: none; flex: none; align-items: center; gap: 6px; background: rgba(255,200,87,.12);
+    border: 1px solid rgba(255,200,87,.32); border-radius: 11px; padding: 6px 9px; font-size: 11.5px;
+  }
+  .confirm.on { display: flex; }
+  .confirm span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .job-box {
+    display: none; flex: none; flex-direction: column; gap: 7px; background: rgba(var(--lg-rgb),.07);
+    border: 1px solid rgba(var(--lg-rgb),.24); border-radius: 12px; padding: 8px 10px;
+  }
+  .job-box.on { display: flex; }
+  .job-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; }
+  .job-top b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .job-top span { font-variant-numeric: tabular-nums; color: var(--acc); font-weight: 700; flex: none; }
+  .job-track { height: 6px; border-radius: 999px; background: rgba(255,255,255,.1); overflow: hidden; }
+  .job-fill {
+    height: 100%; width: 0%; border-radius: 999px;
+    background: linear-gradient(90deg, var(--acc), rgba(var(--lg-rgb),.95), var(--acc)); background-size: 200% 100%;
+    transition: width .16s ease; animation: jobShimmer 1.2s linear infinite;
+  }
+  @keyframes jobShimmer { from { background-position: 0% 0; } to { background-position: 200% 0; } }
+
+  .conflict {
+    display: none; flex-direction: column; gap: 6px; background: rgba(255,95,95,.12);
+    border: 1px solid rgba(255,95,95,.34); border-radius: 11px; padding: 7px 9px;
+  }
+  .conflict.on { display: flex; }
+  .conflict b { font-size: 11.5px; color: #ffd4d4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .conflict small { font-size: 10.5px; color: rgba(255,220,220,.78); }
+  .c-btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  .c-btns button { border: 0; border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 600; cursor: pointer; background: rgba(255,255,255,.12); color: #fff; }
+  .c-btns button.prim { background: var(--acc); color: var(--acc-fg); }
+  .c-btns button.danger { background: rgba(255,95,95,.25); color: #ffd0d0; }
+
+  .inrow { display: flex; gap: 6px; align-items: center; flex: none; }
+  input {
+    flex: 1; min-width: 0; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1);
+    color: #fff; border-radius: 12px; padding: 7px 10px; font: inherit; outline: none;
+  }
+  input:focus { border-color: rgba(var(--lg-rgb),.55); background: rgba(255,255,255,.08); }
+  .send {
+    width: 34px; height: 34px; border-radius: 11px; background: var(--acc); color: var(--acc-fg); border: 0;
+    cursor: pointer; display: grid; place-items: center; flex: none; transition: transform .12s, filter .15s;
+  }
+  .send:hover { filter: brightness(1.08); }
+  .send:active { transform: scale(.93); }
+  .send svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+  .btn-y { background: var(--acc); color: var(--acc-fg); font-weight: 700; border: 0; border-radius: 8px; padding: 5px 10px; cursor: pointer; font-size: 11px; }
+  .btn-n { background: rgba(255,255,255,.1); color: #fff; border: 0; border-radius: 8px; padding: 5px 10px; cursor: pointer; font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="stage emerge" id="stage">
+  <div class="pet-bar" id="pet-bar">
+    <button class="pet" id="pet" type="button" title="Haz clic para abrir o plegar">
+      <svg viewBox="0 0 34 22"><rect x="1" y="1" width="32" height="20" rx="10" fill="#0d0d10" stroke="rgba(255,255,255,.16)"/><rect class="eye" x="10.2" y="7.5" width="3.8" height="6" rx="1.9"/><rect class="eye" x="20" y="7.5" width="3.8" height="6" rx="1.9"/></svg>
+      <b>Nega</b>
+      <span class="ai-tag" id="ai-tag">IA</span>
+    </button>
+    <button class="icon-btn" id="cfg-btn" type="button" title="Configurar IA gratuita (Gemini / Groq)">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+    <button class="icon-btn close" id="close-btn" type="button" title="Guardar en la isla">
+      <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+
+  <div class="bubble on" id="bubble">
+    <div class="ai-cfg" id="ai-cfg">
+      <div class="seg" id="prov-seg">
+        <button type="button" data-p="gemini" class="on">Gemini</button>
+        <button type="button" data-p="groq">Groq</button>
+        <button type="button" data-p="local">Solo local</button>
+      </div>
+      <div class="ai-hint" id="ai-hint">Obtén tu clave gratis en <b>aistudio.google.com/apikey</b> (0 MB en tu PC).</div>
+      <div class="inrow">
+        <input id="ai-key" type="password" placeholder="Pega tu API key gratuita…">
+        <button class="btn-y" id="ai-save" type="button">Guardar</button>
+      </div>
+      <div class="cfg-rng"><span>Opacidad</span><input id="n-op" type="range" min="20" max="100" value="88"><b id="n-opv">88%</b></div>
+      <div class="cfg-rng"><span>Brillo</span><input id="n-gl" type="range" min="0" max="100" value="22"><b id="n-glv">22%</b></div>
+    </div>
+
+    <div class="chips" id="chips">
+      <button class="chip" type="button" data-q="Créame un txt con el nombre de cada archivo de Descargas">
+        <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+        <span>TXT Descargas</span>
+      </button>
+      <button class="chip" type="button" data-q="Qué hay en Escritorio">
+        <svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2"/></svg>
+        <span>Ver Escritorio</span>
+      </button>
+      <button class="chip" type="button" data-q="Limpiar archivos temporales de Temp">
+        <svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+        <span>Limpiar Temp</span>
+      </button>
+      <button class="chip" type="button" data-q="Organiza Descargas por tipo">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><path d="m14 17 2.5 2.5L21 15"/></svg>
+        <span>Organizar</span>
+      </button>
+    </div>
+
+    <div class="reply" id="reply">Hola, soy Nega. Pídeme limpiar Temp, crear un archivo rápido o gestionar tus carpetas.</div>
+
+    <div class="job-box" id="job-box">
+      <div class="job-top"><b id="job-cur">Limpiando…</b><span id="job-cnt">0/0 · 0%</span></div>
+      <div class="job-track"><div class="job-fill" id="job-fill"></div></div>
+      <div class="conflict" id="conflict">
+        <b id="cf-name">En uso</b>
+        <small id="cf-reason"></small>
+        <div class="c-btns">
+          <button type="button" class="prim" data-jch="retry">Reintentar</button>
+          <button type="button" data-jch="skip">Omitir</button>
+          <button type="button" data-jch="skip_all">Omitir todos</button>
+          <button type="button" class="danger" data-jch="cancel">Cancelar</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="confirm" id="confirm">
+      <span id="c-txt"></span>
+      <button class="btn-n" id="c-no" type="button">No</button>
+      <button class="btn-y" id="c-yes" type="button">Confirmar</button>
+    </div>
+
+    <div class="inrow">
+      <input id="inp" placeholder="Ej: crea notas.txt en Escritorio con…">
+      <button class="send" id="send" type="button" title="Enviar">
+        <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </button>
+    </div>
+  </div>
+</div>
+<script>
+const $ = (s) => document.querySelector(s);
+const host = window.isla || {};
+let curProv = "gemini", jobPoll = null;
+
+function layoutBox(el, pad = 10) {
+  let x = 0, y = 0, cur = el;
+  while (cur && cur !== document.body) { x += cur.offsetLeft || 0; y += cur.offsetTop || 0; cur = cur.offsetParent; }
+  return {
+    x: Math.max(0, Math.floor(x - pad)),
+    y: Math.max(0, Math.floor(y - pad)),
+    width: Math.ceil(el.offsetWidth + pad * 2),
+    height: Math.ceil(el.offsetHeight + pad * 2),
+  };
+}
+function updateShape() {
+  if (!host.notchShape) return;
+  const rects = [layoutBox($("#pet-bar"), 10)];
+  if ($("#bubble").classList.contains("on")) rects.push(layoutBox($("#bubble"), 14));
+  host.notchShape(rects);
+}
+new ResizeObserver(updateShape).observe($("#stage"));
+$("#stage").addEventListener("animationend", updateShape);
+
+function syncProvUI() {
+  document.querySelectorAll("#prov-seg button").forEach((b) => b.classList.toggle("on", b.dataset.p === curProv));
+  const keyIn = $("#ai-key"), hint = $("#ai-hint");
+  if (curProv === "gemini") {
+    keyIn.style.display = ""; hint.innerHTML = "Clave gratis en <b>aistudio.google.com/apikey</b> (Gemini 3.5 Flash Lite).";
+  } else if (curProv === "groq") {
+    keyIn.style.display = ""; hint.innerHTML = "Clave gratis en <b>console.groq.com/keys</b> (Llama 3.3 70B).";
+  } else {
+    keyIn.style.display = "none"; hint.textContent = "Modo local sin internet (limpiar Temp, crear archivos, listas .txt).";
+  }
+}
+
+function stopJobPoll() {
+  if (jobPoll) { clearInterval(jobPoll); jobPoll = null; }
+}
+function ensureJobPoll() {
+  if (jobPoll) return;
+  jobPoll = setInterval(async () => {
+    try {
+      const r = await fetch("/api/local/agent_state");
+      const d = await r.json();
+      renderState(d.state);
+      if (!d.state || !d.state.job || !d.state.job.running) stopJobPoll();
+    } catch { stopJobPoll(); }
+  }, 160);
+}
+
+function renderState(st) {
+  if (!st) return;
+  if (st.ai) {
+    curProv = st.ai.provider || "gemini";
+    $("#ai-tag").classList.toggle("on", !!st.ai.hasKey && curProv !== "local");
+    if (st.ai.keyMask && !$("#ai-key").value) $("#ai-key").value = st.ai.keyMask;
+    syncProvUI();
+  }
+  const msgs = st.messages || [];
+  const last = [...msgs].reverse().find((m) => m.role === "assistant");
+  if (last) $("#reply").textContent = last.text;
+
+  const p = st.pending;
+  $("#confirm").classList.toggle("on", !!p);
+  if (p) {
+    $("#c-txt").textContent = `${p.title} · ${p.summary}`;
+    $("#c-yes").disabled = false; $("#c-yes").textContent = "Confirmar";
+  }
+
+  const j = st.job;
+  const showJob = !!(j && j.running);
+  $("#job-box").classList.toggle("on", showJob);
+  if (showJob) {
+    $("#job-cur").textContent = j.current ? `Procesando: ${j.current}` : "Limpiando archivos…";
+    $("#job-cnt").textContent = `${j.index}/${j.total} · ${j.pct}%`;
+    $("#job-fill").style.width = `${Math.max(4, j.pct || 0)}%`;
+    const cf = j.conflict;
+    $("#conflict").classList.toggle("on", !!cf);
+    if (cf) {
+      $("#cf-name").textContent = `No se puede borrar: ${cf.name}`;
+      $("#cf-reason").textContent = cf.reason || "Está en ejecución o bloqueado.";
+      ensureJobPoll();
+    } else {
+      ensureJobPoll();
+    }
+  } else {
+    $("#conflict").classList.remove("on");
+    stopJobPoll();
+  }
+  setTimeout(updateShape, 30);
+}
+
+async function cmd(body) {
+  const r = await fetch("/api/local/agent_cmd", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+async function ask(q) {
+  const txt = (q ?? $("#inp").value).trim();
+  if (!txt) return;
+  $("#inp").value = "";
+  const pet = $("#pet"); pet.classList.remove("pop"); void pet.offsetWidth; pet.classList.add("pop");
+  $("#reply").textContent = "Pensando…";
+  try {
+    const d = await cmd({ a: "ask", prompt: txt });
+    renderState(d.state);
+  } catch (e) {
+    $("#reply").textContent = "Error: " + (e.message || "no se pudo ejecutar.");
+  }
+}
+$("#pet").onclick = () => {
+  const pet = $("#pet"); pet.classList.remove("pop"); void pet.offsetWidth; pet.classList.add("pop");
+  const on = $("#bubble").classList.toggle("on");
+  updateShape();
+  if (on) setTimeout(() => $("#inp").focus(), 40);
+};
+$("#cfg-btn").onclick = () => {
+  const on = $("#ai-cfg").classList.toggle("on");
+  $("#cfg-btn").classList.toggle("on", on);
+  if (on && !$("#bubble").classList.contains("on")) $("#bubble").classList.add("on");
+  updateShape();
+};
+document.querySelectorAll("#prov-seg button").forEach((b) => (b.onclick = () => { curProv = b.dataset.p; syncProvUI(); updateShape(); }));
+$("#ai-save").onclick = async () => {
+  const d = await cmd({ a: "save_ai", provider: curProv, key: $("#ai-key").value.trim() });
+  renderState(d.state);
+  $("#ai-cfg").classList.remove("on");
+  $("#cfg-btn").classList.remove("on");
+  $("#reply").textContent = curProv === "local" ? "Modo local activado." : `IA (${curProv}) guardada. Ya puedes pedirme cualquier tarea.`;
+  updateShape();
+};
+$("#close-btn").onclick = () => {
+  stopJobPoll();
+  $("#stage").classList.remove("emerge");
+  $("#stage").classList.add("retreat");
+  setTimeout(() => { if (host.closeNotch) host.closeNotch(); else window.close(); }, 180);
+};
+window.__notchExit = () => { stopJobPoll(); $("#stage").classList.remove("emerge"); $("#stage").classList.add("retreat"); };
+$("#send").onclick = () => ask();
+$("#inp").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ask(); } });
+document.querySelectorAll("#chips button").forEach((b) => (b.onclick = () => ask(b.dataset.q)));
+$("#c-yes").onclick = async () => {
+  $("#c-yes").disabled = true; $("#c-yes").textContent = "Iniciando…";
+  try {
+    const d = await cmd({ a: "approve", decision: "approve" });
+    renderState(d.state);
+  } catch (e) {
+    $("#reply").textContent = "Error: " + (e.message || "falló la confirmación.");
+    $("#c-yes").disabled = false; $("#c-yes").textContent = "Confirmar";
+  }
+};
+$("#c-no").onclick = async () => { renderState((await cmd({ a: "approve", decision: "deny" })).state); };
+document.querySelectorAll("[data-jch]").forEach((b) => (b.onclick = async () => {
+  const d = await cmd({ a: "job_resolve", choice: b.dataset.jch });
+  renderState(d.state);
+}));
+function hexToRgb(hex) {
+  const h = String(hex || "#ffffff").replace("#", "");
+  if (h.length !== 6) return [255, 255, 255];
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+function applyGlassTheme(st) {
+  if (!st) return;
+  const acc = st.accent || "#eef3f8";
+  const [ar, ag, ab] = hexToRgb(acc);
+  const lum = (0.299 * ar + 0.587 * ag + 0.114 * ab) / 255;
+  const lgOn = st.liquidGlass !== false;
+  const glowOn = st.glassMouseGlow !== false;
+  const inten = Math.max(0, Math.min(100, Number(st.glassIntensity ?? 22))) / 100;
+  const op = Math.max(0.20, Math.min(1.0, Number(st.glassOpacity ?? 88) / 100));
+  const [r, g, b] = hexToRgb(st.glassColor || "#ffffff");
+  const root = document.documentElement.style;
+  root.setProperty("--acc", acc);
+  root.setProperty("--acc-fg", lum > 0.62 ? "#090b0e" : "#ffffff");
+  root.setProperty("--lg-rgb", `${r}, ${g}, ${b}`);
+  root.setProperty("--lg-alpha", lgOn ? op.toFixed(2) : "1");
+  root.setProperty("--lg-glow", (lgOn && glowOn) ? (0.18 + inten * 0.65).toFixed(3) : "0");
+  document.body.classList.toggle("glass-mouse", lgOn && glowOn);
+  const nop = $("#n-op"), ngl = $("#n-gl");
+  if (nop && document.activeElement !== nop) { nop.value = Math.round(op * 100); $("#n-opv").textContent = Math.round(op * 100) + "%"; }
+  if (ngl && document.activeElement !== ngl) { ngl.value = Math.round(inten * 100); $("#n-glv").textContent = Math.round(inten * 100) + "%"; }
+}
+function bindNotchGlass(id, key, lbl, cssFn) {
+  const el = $(id);
+  if (!el) return;
+  el.addEventListener("input", (e) => {
+    const v = +e.target.value;
+    $(lbl).textContent = v + "%";
+    cssFn(v);
+    clearTimeout(el._t);
+    el._t = setTimeout(() => fetch("/api/local/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ a: "set", key, value: v }) }), 100);
+  });
+}
+bindNotchGlass("#n-op", "glass_opacity", "#n-opv", (v) => document.documentElement.style.setProperty("--lg-alpha", (v / 100).toFixed(2)));
+bindNotchGlass("#n-gl", "glass_intensity", "#n-glv", (v) => document.documentElement.style.setProperty("--lg-glow", (0.18 + (v / 100) * 0.65).toFixed(3)));
+document.addEventListener("pointermove", (e) => {
+  const trg = e.target.closest(".pet, .icon-btn, .bubble, .chip");
+  if (!trg) return;
+  const r = trg.getBoundingClientRect();
+  trg.style.setProperty("--mx", `${Math.round(e.clientX - r.left)}px`);
+  trg.style.setProperty("--my", `${Math.round(e.clientY - r.top)}px`);
+}, { passive: true });
+fetch("/api/local/state?lite=1").then((r) => r.json()).then(applyGlassTheme).catch(() => {});
+fetch("/api/local/agent_state").then((r) => r.json()).then((d) => renderState(d.state)).catch(() => {});
+setTimeout(updateShape, 80);
+</script>
+</body>
+</html>

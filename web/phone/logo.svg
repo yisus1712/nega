@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Nega">
+  <defs>
+    <linearGradient id="cuerpo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1A1E24"/>
+      <stop offset=".55" stop-color="#0D0F13"/>
+      <stop offset="1" stop-color="#08090B"/>
+    </linearGradient>
+    <linearGradient id="brillo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".13"/>
+      <stop offset=".5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="borde" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".24"/>
+      <stop offset=".55" stop-color="#ffffff" stop-opacity=".05"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity=".12"/>
+    </linearGradient>
+    <filter id="halo" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <clipPath id="cuerpoClip">
+      <rect x="48" y="48" width="416" height="416" rx="140"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#cuerpoClip)">
+    <rect x="48" y="48" width="416" height="416" rx="140" fill="url(#cuerpo)"/>
+    <rect x="48" y="48" width="416" height="416" fill="url(#brillo)"/>
+    <ellipse cx="214" cy="58" rx="186" ry="56" fill="#ffffff" opacity=".05" filter="url(#halo)"/>
+  </g>
+  <rect x="51" y="51" width="410" height="410" rx="137" fill="none" stroke="url(#borde)" stroke-width="6"/>
+
+  <g fill="#ffffff">
+    <g opacity=".34" filter="url(#halo)">
+      <rect x="186" y="214" width="52" height="84" rx="26"/>
+      <rect x="274" y="214" width="52" height="84" rx="26"/>
+    </g>
+    <rect x="186" y="214" width="52" height="84" rx="26"/>
+    <rect x="274" y="214" width="52" height="84" rx="26"/>
+  </g>
+</svg>

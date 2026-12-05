@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Marca">
+  <defs>
+    <mask id="muesca" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="#fff"/>
+      <rect x="204" y="164" width="104" height="106" rx="52" fill="#000"/>
+    </mask>
+  </defs>
+  <rect x="46" y="170" width="420" height="172" rx="86" fill="currentColor" mask="url(#muesca)"/>
+</svg>

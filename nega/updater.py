@@ -1,0 +1,413 @@
+"""Actualizaciones automáticas desde GitHub.
+
+Nega mira su propio repositorio: si en `main` hay un commit nuevo (o una release
+con etiqueta mayor), avisa en la isla y —si `auto_update` está activo— descarga
+el código, lo cambia en caliente y se reinicia sola. La carpeta `datos/` no se
+toca nunca.
+
+El repositorio se deduce del remoto `origin` del propio proyecto, así que basta
+con subirlo a GitHub: no hay que configurar nada.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+from . import __version__ as VERSION
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+STATE_FILE = APP_ROOT / "datos" / "update.json"
+TMP_DIR = Path(tempfile.gettempdir()) / "nega-update"
+
+API = "https://api.github.com"
+UA = "Nega-Updater"
+BRANCH = "main"
+_TRACKED_DIRS = ("nega", "web", "scripts")
+_ISLA_FILES = ("main.js", "preload.js", "index.html", "island.js", "island.css", "package.json")
+_ROOT_FILES = ("Nega.exe", "nega.ico", "LEEME.md", "README.md", "requirements.txt")
+
+_lock = threading.Lock()
+_cache = None
+_cache_ts = 0.0
+_cache_repo = None
+_applying = False
+_last_error = ""
+
+
+# ---------------------------------------------------------------- utilidades
+def _now():
+    return time.time()
+
+
+def _api(path, timeout=8):
+    req = urllib.request.Request(API + path, headers={
+        "User-Agent": UA, "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 404, 409):   # sin permiso, no existe o límite de peticiones
+            return None
+        raise
+    except Exception:
+        return None
+
+
+def _ver(text):
+    """'v1.2.3' o '1.2.3-beta' -> (1, 2, 3)."""
+    nums = re.findall(r"\d+", str(text or "")[:24])
+    return tuple(int(n) for n in nums[:3]) or (0,)
+
+
+def _load_state():
+    try:
+        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_state(**kw):
+    st = _load_state()
+    st.update(kw)
+    try:
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        STATE_FILE.write_text(json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def repo_slug(cfg=None):
+    """'usuario/repo' desde la config o desde el remoto git del proyecto."""
+    global _cache_repo
+    custom = str((cfg or {}).get("update_repo") or "").strip()
+    if re.fullmatch(r"[\w.-]+/[\w.-]+", custom):
+        return custom
+    if _cache_repo:
+        return _cache_repo
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(APP_ROOT), "remote", "get-url", "origin"],
+            capture_output=True, text=True, timeout=5,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        url = (out.stdout or "").strip()
+        m = re.search(r"github\.com[:/]+([\w.-]+/[\w.-]+?)(?:\.git)?$", url)
+        if m:
+            _cache_repo = m.group(1)
+    except Exception:
+        pass
+    return _cache_repo
+
+
+def _git_head(root=None):
+    """SHA del checkout local, si el proyecto se abrió como repositorio git."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root or APP_ROOT), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=4,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return (out.stdout or "").strip() if out.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def _head(repo, cfg=None):
+    # sin ?sha=, GitHub devuelve la rama por defecto (main, master o la que sea)
+    branch = str((cfg or {}).get("update_branch") or "").strip()
+    q = f"?sha={branch}&per_page=1" if branch else "?per_page=1"
+    data = _api(f"/repos/{repo}/commits{q}")
+    if isinstance(data, list) and data:
+        c = data[0]
+        return {
+            "sha": c.get("sha") or "",
+            "message": ((c.get("commit") or {}).get("message") or "").splitlines()[0][:120],
+            "date": ((c.get("commit") or {}).get("committer") or {}).get("date") or "",
+        }
+    return {}
+
+
+def _status(**kw):
+    base = {
+        "configured": bool(kw.pop("configured", True)),
+        "available": False, "count": 0, "files": [], "kind": "", "latest": "",
+        "notes": "", "sha": "", "url": "", "repo": repo_slug(),
+        "appRoot": str(APP_ROOT), "sameRoot": False,
+        "auto": True, "autoDelay": 60, "version": VERSION,
+        "checkedAt": _now(), "applying": _applying, "lastError": _last_error,
+    }
+    base.update(kw)
+    return base
+
+
+def cached_status():
+    with _lock:
+        if _cache is not None:
+            out = dict(_cache)
+            out["applying"] = _applying
+            return out
+    return _status(configured=False, checkedAt=0)
+
+
+def init(cfg=None):
+    """Primera comprobación del arranque (en segundo plano)."""
+    return check(cfg, force=True)
+
+
+# ---------------------------------------------------------------- comprobar
+def check(cfg=None, force=False, max_age=900):
+    """Mira si hay algo nuevo en GitHub. Cachea el resultado 15 minutos."""
+    global _cache, _cache_ts, _last_error
+    now = _now()
+    with _lock:
+        if not force and _cache is not None and (now - _cache_ts) < max_age:
+            out = dict(_cache)
+            out["applying"] = _applying
+            return out
+
+    cfg = cfg or {}
+    auto = bool(cfg.get("auto_update", True))
+    delay = int(cfg.get("auto_update_delay", 60) or 60)
+    repo = repo_slug(cfg)
+    if not repo:
+        st = _status(configured=False, available=False, auto=auto, autoDelay=delay,
+                     lastError="Sin repositorio: sube el proyecto a GitHub (git remote add origin …)")
+        st["files"] = ["Configura el remoto 'origin' de git o 'update_repo' en los ajustes"]
+    else:
+        st = _status(repo=repo, auto=auto, autoDelay=delay)
+        try:
+            rel = _api(f"/repos/{repo}/releases/latest")
+            tag = (rel or {}).get("tag_name") if isinstance(rel, dict) else ""
+            head = _head(repo, cfg)
+            saved = _load_state()
+            new_by_tag = bool(tag) and _ver(tag) > _ver(VERSION)
+            new_by_sha = bool(head.get("sha")) and head["sha"] != (saved.get("sha") or "")
+            local = _git_head()
+            if local and head.get("sha") and head["sha"] == local:
+                # ya estamos en ese mismo commit (una copia de trabajo del repo)
+                new_by_sha = False
+                _save_state(sha=local)
+            if head.get("sha") and not saved.get("sha"):
+                # primera vez: lo instalado es la referencia, no hay nada que bajar
+                _save_state(sha=head["sha"], tag=tag or "", checked=_now())
+                new_by_sha = False
+            if new_by_tag or new_by_sha:
+                st.update({
+                    "available": True, "count": 1,
+                    "kind": "release" if new_by_tag else "commit",
+                    "latest": tag if new_by_tag else (head.get("message") or head["sha"][:7]),
+                    "sha": head.get("sha") or "",
+                    "notes": ((rel or {}).get("body") or "")[:400] if new_by_tag else (head.get("message") or ""),
+                    "url": (f"https://github.com/{repo}/releases/tag/{tag}" if new_by_tag
+                            else f"https://github.com/{repo}/commit/{head['sha'][:12]}"),
+                })
+                st["files"] = [st["notes"] or st["url"]]
+            else:
+                st["latest"] = tag or (head.get("message") or "")
+            _last_error = ""
+        except Exception as e:
+            _last_error = str(e)[:200]
+            st["lastError"] = _last_error
+
+    with _lock:
+        _cache = st
+        _cache_ts = now
+    return dict(st)
+
+
+# ---------------------------------------------------------------- descargar y aplicar
+_PS_SCRIPT = r'''param(
+  [Parameter(Mandatory=$true)][string]$Stage,
+  [Parameter(Mandatory=$true)][string]$AppRoot,
+  [Parameter(Mandatory=$true)][int]$MainPid,
+  [Parameter(Mandatory=$true)][int]$Port,
+  [Parameter(Mandatory=$true)][string]$Sha,
+  [Parameter(Mandatory=$true)][string]$Tag,
+  [int]$ReopenSettings = 1
+)
+$ErrorActionPreference = "Continue"
+$log = Join-Path $env:TEMP "nega-update.log"
+"$(Get-Date -Format o) | inicio stage=$Stage app=$AppRoot sha=$Sha" | Set-Content -Path $log -Encoding UTF8
+
+function Log($m) { "$(Get-Date -Format o) | $m" | Add-Content -Path $log -Encoding UTF8 }
+
+# 1. Esperar a que el proceso principal termine (así devuelve la barra de Windows)
+for ($i = 0; $i -lt 40; $i++) {
+  if (-not (Get-Process -Id $MainPid -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 250
+}
+
+# 2. Cerrar restos que puedan bloquear archivos de la app
+$prefix = ($AppRoot.TrimEnd('\') + '\').ToLowerInvariant()
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | ForEach-Object {
+  $exe = $_.ExecutablePath
+  $cl = $_.CommandLine
+  if (($exe -and $exe.ToLowerInvariant().StartsWith($prefix)) -or ($cl -and $cl.ToLowerInvariant().Contains($prefix))) {
+    if ($_.ProcessId -ne $PID) { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }
+  }
+}
+
+# 3. Esperar a que el puerto quede libre
+for ($i = 0; $i -lt 40; $i++) {
+  $busy = $false
+  try {
+    $c = New-Object System.Net.Sockets.TcpClient
+    $ar = $c.BeginConnect("127.0.0.1", $Port, $null, $null)
+    if ($ar.AsyncWaitHandle.WaitOne(120, $false)) { $busy = $c.Connected }
+    $c.Close()
+  } catch {}
+  if (-not $busy) { break }
+  Start-Sleep -Milliseconds 250
+}
+Start-Sleep -Milliseconds 400
+
+# 4. Copiar el código nuevo (datos\ se queda como está)
+$reqHash = ""
+if (Test-Path (Join-Path $AppRoot "requirements.txt")) {
+  $reqHash = (Get-FileHash (Join-Path $AppRoot "requirements.txt") -Algorithm SHA256).Hash
+}
+foreach ($dir in @("nega", "web", "scripts")) {
+  $s = Join-Path $Stage $dir
+  $d = Join-Path $AppRoot $dir
+  if (Test-Path $s) {
+    robocopy $s $d /MIR /NFL /NDL /NJH /NJS /NP /R:4 /W:1 /XD __pycache__ /XF *.pyc *.pyo | Out-Null
+    Log "copiado $dir ($LASTEXITCODE)"
+  }
+}
+$pyCache = Join-Path $AppRoot "nega\__pycache__"
+if (Test-Path $pyCache) { Remove-Item -Recurse -Force $pyCache -ErrorAction SilentlyContinue }
+
+$islaDst = Join-Path $AppRoot "isla"
+New-Item -ItemType Directory -Force -Path $islaDst | Out-Null
+Get-ChildItem -Path (Join-Path $Stage "isla") -File -ErrorAction SilentlyContinue | ForEach-Object {
+  Copy-Item -Force $_.FullName (Join-Path $islaDst $_.Name)
+}
+foreach ($f in @("Nega.exe", "nega.ico", "LEEME.md", "README.md", "requirements.txt")) {
+  $sf = Join-Path $Stage $f
+  if (Test-Path $sf) { Copy-Item -Force $sf (Join-Path $AppRoot $f) }
+}
+
+# 5. Dependencias nuevas, solo si cambió requirements.txt
+$newReq = Join-Path $AppRoot "requirements.txt"
+if (Test-Path $newReq) {
+  $newHash = (Get-FileHash $newReq -Algorithm SHA256).Hash
+  if ($newHash -ne $reqHash) {
+    $py = Join-Path $AppRoot ".venv\Scripts\python.exe"
+    if (Test-Path $py) {
+      Log "pip install"
+      & $py -m pip install --disable-pip-version-check -q -r $newReq 2>&1 | Add-Content -Path $log -Encoding UTF8
+    }
+  }
+}
+
+# 6. Guardar la versión aplicada (si no, volvería a actualizarse en bucle)
+$stateFile = Join-Path $AppRoot "datos\update.json"
+try {
+  New-Item -ItemType Directory -Force -Path (Split-Path $stateFile) | Out-Null
+  @{ sha = $Sha; tag = $Tag; applied = (Get-Date -Format o) } | ConvertTo-Json | Set-Content -Path $stateFile -Encoding UTF8
+} catch { Log "no pude guardar update.json" }
+
+# 7. Abrir Nega otra vez
+$exePath = Join-Path $AppRoot "Nega.exe"
+$argsList = @("--sin-panel")
+if ($ReopenSettings -eq 1) { $argsList += "--abrir-ajustes" }
+if (Test-Path $exePath) {
+  Start-Process -FilePath $exePath -ArgumentList $argsList -WorkingDirectory $AppRoot
+  Log "relanzado exe"
+} else {
+  $pyw = Join-Path $AppRoot ".venv\Scripts\pythonw.exe"
+  if (-not (Test-Path $pyw)) { $pyw = Join-Path $AppRoot ".venv\Scripts\python.exe" }
+  Start-Process -FilePath $pyw -ArgumentList (@("-m", "nega") + $argsList) -WorkingDirectory $AppRoot -WindowStyle Hidden
+  Log "relanzado python"
+}
+
+# 8. Limpieza
+Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
+Remove-Item -Force $PSCommandPath -ErrorAction SilentlyContinue
+'''
+
+
+def _download(url, dest, timeout=120):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r, open(dest, "wb") as f:
+        shutil.copyfileobj(r, f)
+
+
+def _stage(zip_path):
+    """Extrae el zip y devuelve la carpeta raíz del proyecto dentro de él."""
+    out = TMP_DIR / "stage"
+    if out.exists():
+        shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path) as z:
+        for member in z.namelist():
+            if member.startswith("/") or ".." in member.replace("\\", "/").split("/"):
+                raise RuntimeError("Zip no válido")
+        z.extractall(out)
+    roots = [p for p in out.iterdir() if p.is_dir()]
+    root = roots[0] if len(roots) == 1 else out
+    if not (root / "nega" / "__init__.py").is_file() or not (root / "web" / "phone" / "index.html").is_file():
+        raise RuntimeError("El zip no parece Nega (falta nega/ o web/)")
+    return root
+
+
+def apply(port, cfg=None, reopen_settings=True):
+    """Descarga la versión nueva y lanza el asistente que la instala y reinicia."""
+    global _applying, _last_error
+    with _lock:
+        if _applying:
+            return {"ok": True, "updating": True}
+    cfg = cfg or {}
+    st = check(cfg, force=True)
+    if not st.get("available"):
+        return {"ok": False, "error": st.get("lastError") or "No hay ninguna actualización disponible"}
+    repo = st.get("repo")
+    sha = st.get("sha") or ""
+    if st.get("kind") == "release":
+        rel = _api(f"/repos/{repo}/releases/latest") or {}
+        url = rel.get("zipball_url") or f"https://codeload.github.com/{repo}/zip/{sha or 'refs/heads/' + BRANCH}"
+    else:
+        url = f"https://codeload.github.com/{repo}/zip/{sha}" if sha else ""
+    if not url:
+        return {"ok": False, "error": "No sé de dónde descargar la actualización"}
+
+    try:
+        TMP_DIR.mkdir(parents=True, exist_ok=True)
+        zip_path = TMP_DIR / "nega.zip"
+        _download(url, zip_path)
+        stage = _stage(zip_path)
+        ps_path = TMP_DIR / "apply.ps1"
+        ps_path.write_text(_PS_SCRIPT, encoding="utf-8")
+        cmd = [
+            "powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
+            "-File", str(ps_path),
+            "-Stage", str(stage),
+            "-AppRoot", str(APP_ROOT),
+            "-MainPid", str(os.getpid()),
+            "-Port", str(int(port)),
+            "-Sha", sha,
+            "-Tag", st.get("latest") if st.get("kind") == "release" else "",
+            "-ReopenSettings", "1" if reopen_settings else "0",
+        ]
+        flags = 0x08000000 | 0x00000200 | 0x01000000  # NO_WINDOW | NEW_GROUP | BREAKAWAY
+        devnull = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        try:
+            subprocess.Popen(cmd, cwd=str(TMP_DIR), creationflags=flags, close_fds=True, **devnull)
+        except OSError:
+            subprocess.Popen(cmd, cwd=str(TMP_DIR), creationflags=0x08000000 | 0x00000200,
+                             close_fds=True, **devnull)
+        with _lock:
+            _applying = True
+            _last_error = ""
+        return {"ok": True, "updating": True, "sha": sha, "kind": st.get("kind")}
+    except Exception as e:
+        _last_error = str(e)[:200]
+        with _lock:
+            _applying = False
+        return {"ok": False, "error": _last_error}

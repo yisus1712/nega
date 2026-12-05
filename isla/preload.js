@@ -1,0 +1,26 @@
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
+
+contextBridge.exposeInMainWorld("isla", {
+  mouse: (inside) => ipcRenderer.send("mouse", inside),
+  focus: (on) => ipcRenderer.send("focus", on),
+  pos: (p) => ipcRenderer.send("pos", p),
+  islandConfig: (cfg) => ipcRenderer.send("island-config", cfg),
+  visible: (v) => ipcRenderer.send("visible", v),
+  dragOut: (file) => ipcRenderer.send("drag-out", file),
+  quit: () => ipcRenderer.send("quit"),
+  shape: (r) => ipcRenderer.send("shape", r),
+  pathOf: (file) => webUtils.getPathForFile(file),
+  dockState: (on, allScreens, dPos, dBelow, dAuto) => ipcRenderer.send("dock-state", on, allScreens, dPos, dBelow, dAuto),
+  onDockEdge: (cb) => ipcRenderer.on("dock-edge", (_e, inside) => cb(!!inside)),
+  icon: (p) => ipcRenderer.invoke("icon", p),
+  appMenu: (item) => ipcRenderer.send("app-menu", item),
+  openSettings: () => ipcRenderer.send("open-settings"),
+  openIslandTab: (tab) => ipcRenderer.send("open-island-tab", tab),
+  openAgent: () => ipcRenderer.send("open-agent"),
+  toggleNotch: (anchor) => ipcRenderer.send("toggle-notch", anchor),
+  notchShape: (rects) => ipcRenderer.send("notch-shape", rects),
+  closeNotch: () => ipcRenderer.send("close-notch"),
+  toggleStart: () => ipcRenderer.send("toggle-start"),
+  hideStart: () => ipcRenderer.send("hide-start"),
+  contentProtection: (on) => ipcRenderer.send("content-protection", on),
+});

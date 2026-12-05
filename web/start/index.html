@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Nega · Inicio</title>
+<style>
+  :root { --text: #f2f3f5; --muted: rgba(235,238,242,.5); --line: rgba(255,255,255,.10); --accent: #eef3f8; --accent-fg: #090b0e; --lg-rgb: 255,255,255; --lg-glow: .34; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; background: transparent; overflow: hidden; color: var(--text); user-select: none;
+    font: 13px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  body[data-theme="blanco"] { --text: #14161a; --muted: rgba(20,22,26,.58); --line: rgba(0,0,0,.12); }
+  body[data-theme="blanco"] #menu { box-shadow: 0 4px 14px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.7), inset 0 0 0 1px rgba(0,0,0,.12); }
+  body[data-theme="blanco"] .search input { background: rgba(0,0,0,.06); }
+  body[data-theme="blanco"] .tile:hover, body[data-theme="blanco"] .tile.sel,
+  body[data-theme="blanco"] .row:hover, body[data-theme="blanco"] .row.sel,
+  body[data-theme="blanco"] .hd button, body[data-theme="blanco"] .ic.ph,
+  body[data-theme="blanco"] .user:hover, body[data-theme="blanco"] .pw:hover { background: rgba(0,0,0,.07); color: #14161a; }
+  body[data-theme="blanco"] .pmenu { background: #f4f6fa; color: #14161a; }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: default; }
+  #menu { position: absolute; left: 0; right: 0; bottom: 0; top: 0; margin: 12px; border-radius: 22px;
+    background: linear-gradient(180deg, rgba(18,21,27,.90), rgba(10,12,16,.90));
+    box-shadow: 0 4px 10px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.16), inset 0 0 0 1px rgba(255,255,255,.10); display: flex; flex-direction: column; overflow: hidden;
+    animation: up .22s cubic-bezier(.2,.9,.3,1.1); }
+  body.glass-mouse #menu::after,
+  body.glass-mouse .tile::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+    background: radial-gradient(120px circle at var(--mx, -99px) var(--my, -99px), rgba(var(--lg-rgb), var(--lg-glow)), transparent 75%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude; opacity: 0; transition: opacity .38s ease;
+  }
+  body.glass-mouse #menu:hover::after,
+  body.glass-mouse .tile:hover::after { opacity: 1; }
+  .tile { position: relative; }
+  @keyframes up { from { transform: translateY(24px); opacity: 0; } }
+  .search { margin: 18px 18px 6px; position: relative; }
+  .search input { width: 100%; height: 40px; border-radius: 999px; border: 0; outline: none; padding: 0 16px 0 40px; color: var(--text);
+    background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 1px var(--line); font: inherit; font-size: 13.5px; }
+  .search input:focus { box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.35); }
+  .search svg { position: absolute; left: 14px; top: 12px; color: var(--muted); }
+  .body { flex: 1; overflow: auto; padding: 6px 18px 12px; }
+  .hd { display: flex; align-items: center; justify-content: space-between; margin: 14px 4px 10px; }
+  .hd b { font-size: 13.5px; }
+  .hd button { font-size: 12px; color: var(--muted); padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.06); }
+  .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+  .tile { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 12px 4px 10px; border-radius: 14px; transition: background .12s; min-width: 0; }
+  .tile:hover, .tile.sel { background: rgba(255,255,255,.08); }
+  .tile .nm { width: 100%; text-align: center; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ic { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; flex: none; }
+  .ic img { width: 100%; height: 100%; object-fit: contain; }
+  .ic.ph { background: rgba(255,255,255,.08); font-weight: 700; font-size: 14px; color: rgba(255,255,255,.7); }
+  .row { display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: 10px; width: 100%; text-align: left; }
+  .row:hover, .row.sel { background: rgba(255,255,255,.08); }
+  .row .ic { width: 26px; height: 26px; border-radius: 7px; }
+  .row .sub { color: var(--accent); font-size: 11px; display: block; }
+  .letter { margin: 12px 10px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+  .foot { display: flex; align-items: center; gap: 10px; padding: 12px 22px; border-top: 1px solid var(--line); background: rgba(255,255,255,.02); }
+  .user { display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 6px; border-radius: 999px; }
+  .user:hover { background: rgba(255,255,255,.06); }
+  .av { width: 30px; height: 30px; border-radius: 50%; background: linear-gradient(135deg, var(--accent), rgba(var(--lg-rgb),.55)); display: grid; place-items: center; font-weight: 700; color: var(--accent-fg); }
+  .sp { flex: 1; }
+  .pw { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; }
+  .pw:hover { background: rgba(255,255,255,.08); }
+  .pmenu { position: absolute; right: 18px; bottom: 64px; background: #141416; border-radius: 14px; padding: 6px; box-shadow: 0 12px 30px rgba(0,0,0,.5), inset 0 0 0 1px var(--line); display: none; min-width: 180px; }
+  .pmenu.on { display: block; }
+  .pmenu button { display: flex; gap: 10px; align-items: center; width: 100%; padding: 8px 10px; border-radius: 9px; text-align: left; }
+  .pmenu button:hover { background: rgba(255,255,255,.08); }
+  .empty { color: var(--muted); text-align: center; padding: 30px; }
+  ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 3px; }
+  .rgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; }
+  .rgrid .row { min-width: 0; }
+</style>
+</head>
+<body>
+<div id="menu">
+  <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" placeholder="Busca apps, ajustes o archivos" autofocus></div>
+  <div class="body" id="body"></div>
+  <div class="foot">
+    <button class="user" id="user"><span class="av" id="av"></span><span id="uname"></span></button>
+    <span class="sp"></span>
+    <button class="pw" id="agentui" title="Nega · IA Local"><svg viewBox="0 0 24 24"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/><path d="M5 17l.9 2.1L8 20l-2.1.9L5 23l-.9-2.1L2 20l2.1-.9z"/></svg></button>
+    <button class="pw" id="settings" title="Configuración de Windows"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    <button class="pw" id="files" title="Explorador de archivos"><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2"/></svg></button>
+    <button class="pw" id="power" title="Apagar o reiniciar"><svg viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg></button>
+  </div>
+  <div class="pmenu" id="pmenu">
+    <button data-p="lock"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Bloquear</button>
+    <button data-p="sleep"><svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></svg>Suspender</button>
+    <button data-p="signout"><svg viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h12"/></svg>Cerrar sesión</button>
+    <button data-p="restart"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Reiniciar</button>
+    <button data-p="shutdown"><svg viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>Apagar</button>
+  </div>
+</div>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const act = (b) => fetch("/api/local/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) });
+const host = window.isla || { hideStart() {} };
+let D = { apps: [], pinned: [], recent: [], user: "" }, view = "home", sel = 0, flat = [], kbdNav = false;
+
+const ic = (a, cls = "") => a.icon ? `<span class="ic ${cls}" data-fb="${esc((a.name || "?")[0].toUpperCase())}"><img src="/api/appicon?p=${encodeURIComponent(a.icon)}"></span>`
+  : `<span class="ic ph ${cls}">${esc((a.name || "?")[0].toUpperCase())}</span>`;
+function tile(a, i) { return `<button class="tile" data-i="${i}">${ic(a)}<span class="nm">${esc(a.name)}</span></button>`; }
+function row(a, i, sub) { return `<button class="row" data-i="${i}">${ic(a)}<span>${esc(a.name)}${sub ? `<span class="sub">${sub}</span>` : ""}</span></button>`; }
+$("#body").addEventListener("error", (e) => {
+  const im = e.target;
+  if (im && im.tagName === "IMG" && im.parentNode && im.parentNode.dataset.fb !== undefined) {
+    im.parentNode.classList.add("ph");
+    im.parentNode.textContent = im.parentNode.dataset.fb;
+  }
+}, true);
+
+function render() {
+  const q = $("#q").value.trim().toLowerCase();
+  const body = $("#body");
+  flat = [];
+  const add = (a) => (flat.push(a), flat.length - 1);
+  if (q) {
+    const hits = D.apps.filter((a) => a.name.toLowerCase().includes(q))
+      .sort((a, b) => (a.name.toLowerCase().startsWith(q) ? 0 : 1) - (b.name.toLowerCase().startsWith(q) ? 0 : 1));
+    body.innerHTML = `<div class="hd"><b>Mejor resultado</b></div>` + (hits.length ? hits.slice(0, 40).map((a) => row(a, add(a))).join("")
+      : `<div class="empty">No hay apps con “${esc(q)}”.<br><br><button class="hd" id="web">Buscar “${esc(q)}” en Windows</button></div>`);
+    if ($("#web")) $("#web").onclick = () => { act({ a: "key", k: "win+s" }); host.hideStart(); };
+  } else if (view === "all") {
+    let html = `<div class="hd"><b>Todas las apps</b><button id="back">‹ Volver</button></div>`, last = "";
+    for (const a of D.apps) {
+      const ch = (a.name[0] || "#").toUpperCase();
+      const chNorm = ch === "Ñ" ? "Ñ" : ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      const L = /^[A-ZÑ]$/.test(chNorm) ? chNorm : "#";
+      if (L !== last) { html += `<div class="letter">${L}</div>`; last = L; }
+      html += row(a, add(a));
+    }
+    body.innerHTML = html;
+    $("#back").onclick = () => { view = "home"; render(); };
+  } else {
+    const pinned = (D.pinned || []).slice(0, 18), recent = (D.recent || []).slice(0, 6);
+    body.innerHTML = `<div class="hd"><b>Ancladas</b><button id="all">Todas las apps ›</button></div><div class="grid">${pinned.map((a) => tile(a, add(a))).join("")}</div>`
+      + (recent.length ? `<div class="hd"><b>Más usadas</b></div><div class="rgrid">` + recent.map((a) => row(a, add(a))).join("") + `</div>` : "");
+    $("#all").onclick = () => { view = "all"; render(); };
+  }
+  sel = 0; kbdNav = !!q; mark();
+  $$("[data-i]").forEach((b) => {
+    b.onclick = () => open(flat[+b.dataset.i]);
+    b.oncontextmenu = (e) => { e.preventDefault(); togglePin(flat[+b.dataset.i]); };
+  });
+}
+function mark() {
+  let active = null;
+  $$("[data-i]").forEach((b) => {
+    const on = +b.dataset.i === sel && kbdNav;
+    b.classList.toggle("sel", on);
+    if (on) active = b;
+  });
+  if (active && kbdNav) active.scrollIntoView({ block: "nearest" });
+}
+async function open(a) { if (!a) return; host.hideStart(); await act({ a: "startapp", id: a.id }); load(); }
+async function togglePin(a) { await act({ a: "startpin", id: a.id }); load(); }
+$("#q").addEventListener("input", () => { kbdNav = true; render(); });
+$("#q").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { if ($("#q").value) { $("#q").value = ""; kbdNav = false; render(); } else host.hideStart(); }
+  else if (e.key === "Enter" && flat[sel]) open(flat[sel]);
+  else if (e.key === "ArrowDown") { kbdNav = true; sel = Math.min(flat.length - 1, sel + 1); mark(); e.preventDefault(); }
+  else if (e.key === "ArrowUp") { kbdNav = true; sel = Math.max(0, sel - 1); mark(); e.preventDefault(); }
+});
+$("#power").onclick = (e) => { e.stopPropagation(); $("#pmenu").classList.toggle("on"); };
+document.addEventListener("click", () => { $("#pmenu").classList.remove("on"); });
+$$("[data-p]").forEach((b) => (b.onclick = (e) => {
+  e.stopPropagation();
+  const actP = b.dataset.p;
+  $("#pmenu").classList.remove("on");
+  host.hideStart();
+  // como en Windows: se ejecuta al momento (desde el PC no hay cuenta atrás de 10 s)
+  setTimeout(() => act({ a: "power", v: actP, now: true }), 120);
+}));
+$("#settings").onclick = () => { host.hideStart(); act({ a: "key", k: "win+i" }); };
+$("#agentui").onclick = () => { host.hideStart(); if (host.openAgent) host.openAgent(); };
+$("#files").onclick = () => { host.hideStart(); act({ a: "key", k: "win+e" }); };
+$("#user").onclick = () => { host.hideStart(); act({ a: "key", k: "win+i" }); };
+async function load(retries = 2) {
+  try { D = await fetch("/api/local/startapps").then((r) => r.json()); } catch {}
+  $("#uname").textContent = D.user || ""; $("#av").textContent = (D.user || "?")[0].toUpperCase();
+  render();
+  if ((!D.apps || !D.apps.length) && retries > 0) setTimeout(() => load(retries - 1), 1200);
+}
+function hexToRgb(hex) {
+  const h = String(hex || "#ffffff").replace("#", "");
+  if (h.length !== 6) return [255, 255, 255];
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+function syncGlass() {
+  fetch("/api/local/state?lite=1").then((r) => r.json()).then((st) => {
+    const acc = st.accent || "#eef3f8";
+    const [ar, ag, ab] = hexToRgb(acc);
+    const lum = (0.299 * ar + 0.587 * ag + 0.114 * ab) / 255;
+    const lgOn = st.liquidGlass !== false;
+    const glowOn = st.glassMouseGlow !== false;
+    const inten = Math.max(0, Math.min(100, Number(st.glassIntensity ?? 22))) / 100;
+    const op = Math.max(0.20, Math.min(1.0, Number(st.glassOpacity ?? 88) / 100));
+    const [r, g, b] = hexToRgb(st.glassColor || "#ffffff");
+    const root = document.documentElement.style;
+    const START_FONTS = {
+      segoe: '"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif',
+      inter: 'Inter,"Segoe UI Variable Text","Segoe UI",sans-serif',
+      bahnschrift: 'Bahnschrift,"Segoe UI",sans-serif',
+      cascadia: '"Cascadia Code","Cascadia Mono",Consolas,monospace',
+      georgia: 'Georgia,serif',
+      calibri: 'Calibri,"Segoe UI",sans-serif',
+      rounded: '"Trebuchet MS","Segoe UI",sans-serif',
+    };
+    const isLight = st.theme === "blanco";
+    document.body.dataset.theme = st.theme || "negro";
+    document.body.style.fontFamily = START_FONTS[st.font] || "";
+    root.setProperty("--accent", acc);
+    root.setProperty("--accent-fg", lum > 0.62 ? "#090b0e" : "#ffffff");
+    root.setProperty("--lg-rgb", `${r},${g},${b}`);
+    root.setProperty("--lg-glow", (lgOn && glowOn) ? (0.18 + inten * 0.65).toFixed(3) : "0");
+    if ($("#menu")) $("#menu").style.background = isLight
+      ? `rgba(242,244,248,${lgOn ? op.toFixed(2) : "0.97"})`
+      : `rgba(12,14,18,${lgOn ? op.toFixed(2) : "0.97"})`;
+    document.body.classList.toggle("glass-mouse", lgOn && glowOn);
+  }).catch(() => {});
+}
+document.addEventListener("pointermove", (e) => {
+  for (const trg of [$("#menu"), e.target.closest(".tile")].filter(Boolean)) {
+    const r = trg.getBoundingClientRect();
+    trg.style.setProperty("--mx", `${Math.round(e.clientX - r.left)}px`);
+    trg.style.setProperty("--my", `${Math.round(e.clientY - r.top)}px`);
+  }
+}, { passive: true });
+window.addEventListener("focus", () => { $("#q").value = ""; view = "home"; $("#q").focus(); syncGlass(); load(); });
+syncGlass();
+load();
+</script>
+</body>
+</html>

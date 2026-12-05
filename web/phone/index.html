@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0B0D10">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-title" content="Nega">
+<meta name="application-name" content="Nega">
+<meta name="description" content="Controla tu PC desde el móvil y pasa archivos entre los dos, por tu Wi-Fi.">
+<meta name="format-detection" content="telephone=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Nega</title>
+<link rel="manifest" id="manifest" href="/app.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" sizes="180x180" href="/static/icon-180.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<!-- Arranque: conectando -->
+<div id="splash" class="hidden">
+  <img class="splash-logo" src="/static/logo.svg" alt="">
+  <p id="splash-text" data-i18n="connecting">Conectando con tu PC</p>
+  <div id="splash-fail" class="pills hidden">
+    <p class="warn" data-i18n="noPC">No encuentro tu PC. Comprueba que Nega está abierto en el PC y que los dos estáis en la misma Wi-Fi.</p>
+    <button class="pill light" id="splash-retry"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span data-i18n="retry">Reintentar</span></button>
+    <button class="pill" id="splash-repair"><span data-i18n="repair">Vincular de nuevo</span></button>
+  </div>
+</div>
+
+<!-- Vincular -->
+<div id="pair" class="hidden">
+  <img class="pair-logo" src="/static/logo.svg" alt="">
+  <h1>Nega</h1>
+  <p class="sub" data-i18n="pairHelp">Escribe el código de 6 cifras que ves en tu PC: en la isla, pestaña Móvil, o en el panel.</p>
+  <div class="otp" id="otp">
+    <input id="pair-code" type="tel" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6" placeholder="— — — — — —" aria-label="Código">
+  </div>
+  <div id="pair-error" role="alert"></div>
+  <div class="pills">
+    <button class="pill light" id="pair-btn"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span data-i18n="connect">Conectar</span></button>
+    <button class="pill" id="pair-scan"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></svg><span data-i18n="howScan">Escanear el código del PC</span></button>
+  </div>
+  <label class="namefield"><span data-i18n="phoneName">Nombre de este móvil</span><input id="pair-name" maxlength="40"></label>
+  <p class="foot"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span data-i18n="pairFoot">El código solo aparece en tu PC y sirve una vez.</span></p>
+</div>
+
+<!-- Añadir a la pantalla de inicio (primera vez) -->
+<div id="install" class="hidden">
+  <img class="pair-logo" src="/static/logo.svg" alt="">
+  <h1>Nega</h1>
+  <div id="install-body"></div>
+  <div class="pills">
+    <button class="pill light" id="install-native"><svg viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span id="install-native-txt">Instalar Nega</span></button>
+    <button class="pill" id="install-done"><span id="install-done-txt">Ya la he añadido</span></button>
+  </div>
+  <p class="foot" id="install-foot"></p>
+</div>
+
+<!-- Hoja: cómo escanear / instalar -->
+<div id="sheet" class="sheet hidden" role="dialog" aria-modal="true">
+  <div class="sheet-card">
+    <div class="grab"></div>
+    <div id="sheet-body"></div>
+    <button class="pill light" id="sheet-ok" data-i18n="gotIt">Entendido</button>
+  </div>
+</div>
+
+<!-- Cámara: este móvil como webcam del PC -->
+<div id="cam" class="hidden">
+  <video id="cam-video" playsinline muted autoplay></video>
+  <div class="cam-top">
+    <button id="cam-close" class="cam-ico" aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    <span id="cam-badge" class="cam-badge">720p</span>
+  </div>
+  <div id="cam-note" class="cam-note hidden"></div>
+  <div class="cam-bottom">
+    <div id="cam-stats" class="cam-stats"></div>
+    <div class="cam-row">
+      <button id="cam-flip" class="cam-ico" aria-label="Cambiar cámara"><svg viewBox="0 0 24 24"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></svg></button>
+      <button id="cam-torch" class="cam-ico hidden" aria-label="Linterna"><svg viewBox="0 0 24 24"><path d="M9 2h6v4l-1.5 2v14h-3V8L9 6z"/></svg></button>
+      <select id="cam-q" class="cam-sel" aria-label="Calidad">
+        <option value="1280x720x30">720p · 30</option>
+        <option value="1920x1080x30">1080p · 30</option>
+        <option value="960x540x30">540p · 30</option>
+        <option value="640x360x24">360p · 24</option>
+      </select>
+      <button id="cam-live" class="cam-ico light" aria-label="Emitir"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" class="fill"/></svg></button>
+    </div>
+  </div>
+</div>
+
+<!-- App -->
+<div id="app" class="hidden">
+  <header>
+    <span class="hdr-sp"></span>
+    <div class="pcpill"><span id="dot" class="dot" aria-hidden="true"></span><span class="title" id="host">PC</span></div>
+    <span class="hdr-sp right"><button id="lang" aria-label="Idioma / Language">EN</button></span>
+  </header>
+  <main>
+    <!-- Ahora (música) -->
+    <section class="tab" id="tab-media">
+      <div class="np">
+        <div id="art"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
+        <div id="np-title" data-i18n="nothing">No suena nada</div>
+        <div id="np-artist" class="muted"></div>
+        <input id="seek" type="range" min="0" max="100" value="0" step="1" aria-label="Posición">
+        <div class="times"><span id="t-pos">0:00</span><span id="t-dur">0:00</span></div>
+        <div class="ctrl">
+          <button data-media="prev" class="ring-btn" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M18 19 9 12l9-7z" class="fill"/><path d="M6 18V6"/></svg></button>
+          <button data-media="toggle" class="big" id="play" aria-label="Play/pausa"></button>
+          <button data-media="next" class="ring-btn" aria-label="Siguiente"><svg viewBox="0 0 24 24"><path d="m6 5 9 7-9 7z" class="fill"/><path d="M18 6v12"/></svg></button>
+        </div>
+        <div class="volrow">
+          <button id="mute-btn" class="icon-only" aria-label="Silenciar"></button>
+          <input id="vol" type="range" min="0" max="100" step="1" aria-label="Volumen del PC">
+          <span id="vol-v" class="muted">–</span>
+        </div>
+        <div class="tiles4" id="np-stats"></div>
+        <button id="mic-btn" class="micbtn"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg><span data-i18n="micOn">Micrófono activo</span></button>
+        <div id="lyrics" class="lyrics hidden" aria-live="polite"></div>
+        <p class="muted small" id="np-app"></p>
+      </div>
+    </section>
+
+    <!-- Ratón (trackpad) -->
+    <section class="tab" id="tab-mouse">
+      <div class="seg" role="tablist"><button class="on" data-sub="mouse" data-i18n="trackpad">Trackpad</button><button data-sub="screen" data-i18n="tScreen">Pantalla</button></div>
+      <div class="padwrap">
+        <div id="pad" aria-label="Trackpad"><canvas id="dots"></canvas><i class="glow"></i><span class="hint" data-i18n="padHint">Desliza para mover · toca para clic · dos dedos: clic derecho y scroll · toca dos veces y arrastra para seleccionar</span></div>
+        <div id="scrollbar" aria-label="Scroll"><svg viewBox="0 0 24 24"><path d="m8 9 4-4 4 4M8 15l4 4 4-4"/></svg></div>
+      </div>
+      <div class="keys hidden" id="keys"></div>
+      <div class="mbar">
+        <button data-click="left" data-i18n="left">Izquierdo</button>
+        <button data-click="right" data-i18n="right">Derecho</button>
+        <button id="kb-btn" class="sq" aria-label="Teclado"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="13" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 15h10"/></svg></button>
+        <button id="text-btn" class="sq" aria-label="Enviar texto"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m14 6 4 4"/></svg></button>
+      </div>
+      <textarea id="kb" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Teclado"></textarea>
+    </section>
+
+    <!-- Pantalla (sub-vista de Ratón) -->
+    <section class="tab" id="tab-screen">
+      <div class="seg" role="tablist"><button data-sub="mouse" data-i18n="trackpad">Trackpad</button><button class="on" data-sub="screen" data-i18n="tScreen">Pantalla</button></div>
+      <div id="screen-box"><img id="screen-img" alt="" draggable="false"></div>
+      <button id="scr-exit" class="hidden" aria-label="Cerrar pantalla completa">✕</button>
+      <div class="mbar">
+        <button id="scr-toggle" class="light" data-i18n="watch">Ver pantalla</button>
+        <button id="scr-full" class="sq" aria-label="Pantalla completa"><svg viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/></svg></button>
+        <button id="scr-zoom" class="sq" aria-label="Zoom"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M11 8v6M8 11h6"/></svg></button>
+        <select id="scr-mode" aria-label="Modo de toque">
+          <option value="click" data-i18n="tapClick">Toque = clic</option>
+          <option value="move" data-i18n="tapMove">Toque = mover</option>
+        </select>
+      </div>
+      <p class="muted small" data-i18n="screenHelp">Toca para hacer clic donde toques. Mantén pulsado para clic derecho. Doble toque: zoom; en pantalla completa arrastra para moverte. Solo se ve mientras esta pestaña está abierta.</p>
+    </section>
+
+    <!-- Apps del PC -->
+    <section class="tab" id="tab-apps">
+      <div class="ttl-row"><h1 class="ttl" data-i18n="tApps">Apps</h1></div>
+      <div class="appgrid" id="appgrid"></div>
+      <p class="muted small center" data-i18n="appsHelp">Son las apps fijadas en la barra de tareas de tu PC. Toca una para abrirla.</p>
+    </section>
+
+    <!-- Archivos -->
+    <section class="tab" id="tab-files">
+      <h1 class="ttl" data-i18n="tFiles">Archivos</h1>
+      <button class="bigdrop" id="file-btn"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg><b data-i18n="toPC">Enviar al PC</b><span class="muted" data-i18n="choose">Fotos, vídeos o cualquier archivo</span></button>
+      <input type="file" id="file-in" multiple class="hidden">
+      <div id="up-status" class="muted small"></div>
+      <div class="progress hidden" id="up-prog"><div></div></div>
+      <h2 data-i18n="fromPC">Desde el PC (Estante)</h2>
+      <div class="list" id="shelf"></div>
+      <h2 data-i18n="clipboard">Portapapeles</h2>
+      <div class="card clipcard">
+        <textarea id="clip-in" rows="2" data-i18n-ph="clipPh" placeholder="Escribe o pega aquí para mandarlo al portapapeles del PC"></textarea>
+        <div class="row"><button id="clip-send" data-i18n="copyPC">Copiar en el PC</button><button id="clip-paste" class="light" data-i18n="pastePC">Pegar en el PC</button></div>
+      </div>
+      <div class="list" id="clips"></div>
+      <h2 data-i18n="received">Recibidos en el PC</h2>
+      <div class="list" id="received"></div>
+    </section>
+
+    <!-- Modos -->
+    <section class="tab" id="tab-macros">
+      <div class="seg scroll" id="groups"></div>
+      <div class="grid" id="macros"></div>
+      <div class="row" style="margin-top:12px">
+        <button id="m-add"><span data-i18n="addBtn">Nuevo botón</span></button>
+        <button id="m-edit" data-i18n="edit">Editar</button>
+      </div>
+    </section>
+
+    <!-- PC -->
+    <section class="tab" id="tab-pc">
+      <h1 class="ttl" id="pc-name">PC</h1>
+      <div class="tiles4" id="stats"></div>
+      <div class="power">
+        <button data-power="lock"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span data-i18n="lock">Bloquear</span><span class="fill"></span></button>
+        <button data-power="sleep"><svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></svg><span data-i18n="sleep">Suspender</span><span class="fill"></span></button>
+        <button data-power="restart"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span data-i18n="restart">Reiniciar</span><span class="fill"></span></button>
+        <button data-power="shutdown"><svg viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg><span data-i18n="shutdown">Apagar</span><span class="fill"></span></button>
+      </div>
+      <div class="row small2">
+        <button data-power="screenoff"><span data-i18n="screenoff">Apagar pantalla</span><span class="fill"></span></button>
+        <button data-power="cancel"><span data-i18n="cancel">Cancelar apagado</span><span class="fill"></span></button>
+      </div>
+      <div class="row small2" style="margin-top:8px">
+        <button id="wol-btn" class="light"><span>⚡ Wake-on-LAN</span></button>
+        <span id="wol-meta" class="muted small" style="align-self:center;text-align:right;overflow:hidden;text-overflow:ellipsis"></span>
+      </div>
+      <p class="muted small center" data-i18n="powerHelp">Mantén pulsado. Reiniciar y Apagar esperan 10 segundos.</p>
+      <h2 data-i18n="camTitle">Cámara del móvil</h2>
+      <div class="card">
+        <div class="lbl" data-i18n="camLead">Usa este móvil como webcam del PC</div>
+        <p class="muted small" id="cam-desc" data-i18n="camHelp">En el PC aparece como cámara «OBS Virtual Camera»: elígela en Zoom, Meet o Teams. El vídeo no sale de tu Wi-Fi.</p>
+        <button id="cam-open" class="light" style="margin-top:10px" data-i18n="camOpen">Encender cámara</button>
+      </div>
+      <h2 data-i18n="timers">Temporizador y recordatorios</h2>
+      <div class="card">
+        <input id="tm-text" maxlength="80" data-i18n-ph="timerPh" placeholder="¿Qué te recuerdo?">
+        <div class="row" style="margin-top:8px">
+          <button data-tmq="5">5</button><button data-tmq="15">15</button><button data-tmq="30">30</button>
+          <input id="tm-min" type="number" min="1" max="1440" value="10" inputmode="numeric" aria-label="Minutos">
+          <button id="tm-go" class="light" data-i18n="start">Empezar</button>
+        </div>
+        <div class="list" id="timers" style="margin-top:8px"></div>
+      </div>
+      <h2 data-i18n="thisPhone">Este móvil</h2>
+      <div class="card">
+        <div class="lbl" data-i18n="padSpeed">Velocidad del trackpad</div>
+        <div class="seg" id="seg-speed"><button data-v="1">Lento</button><button data-v="1.6">Normal</button><button data-v="2.4">Rápido</button><button data-v="3.3">Muy rápido</button></div>
+        <div class="lbl" data-i18n="scrollSpeed">Velocidad del scroll</div>
+        <div class="seg" id="seg-scroll"><button data-v="0.6">Lento</button><button data-v="1">Normal</button><button data-v="1.7">Rápido</button></div>
+        <div class="lbl" data-i18n="look">Aspecto</div>
+        <div class="seg" id="seg-look"><button data-v="frost">Esmerilado</button><button data-v="dark">Negro</button></div>
+        <div class="row" style="margin-top:12px"><span class="muted" data-i18n="natural">Scroll natural</span><input id="natural" type="checkbox" checked style="width:auto;flex:none"></div>
+        <input id="sens" type="hidden"><input id="accel" type="hidden">
+        <button id="unpair" class="forget" data-i18n="unpair">Olvidar este PC en este móvil</button>
+      </div>
+      <p class="muted small center" id="ver"></p>
+    </section>
+  </main>
+  <nav>
+    <button data-tab="media" class="active"><span class="ic"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span><span data-i18n="tNow">Ahora</span></button>
+    <button data-tab="mouse"><span class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 15h18M12 15v5"/></svg></span><span data-i18n="tMouse">Ratón</span></button>
+    <button data-tab="apps"><span class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/><path d="M17.5 14v7M14 17.5h7"/></svg></span><span data-i18n="tApps">Apps</span></button>
+    <button data-tab="files"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2"/></svg></span><span data-i18n="tFiles">Archivos</span></button>
+    <button data-tab="macros"><span class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></span><span data-i18n="tMacros">Modos</span></button>
+    <button data-tab="pc"><span class="ic"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><span data-i18n="tPC">PC</span></button>
+  </nav>
+</div>
+
+<!-- Editor de botón -->
+<dialog id="m-dialog">
+  <form method="dialog" id="m-form">
+    <label for="m-label" data-i18n="name">Nombre</label>
+    <input id="m-label" maxlength="40" required>
+    <div class="row">
+      <div><label for="m-icon" data-i18n="icon">Icono</label><input id="m-icon" maxlength="4" value="★"></div>
+      <div><label for="m-group" data-i18n="group">Grupo</label><select id="m-group"></select></div>
+    </div>
+    <label for="m-type" data-i18n="does">Qué hace</label>
+    <select id="m-type">
+      <option value="keys" data-i18n="aKeys">Pulsar teclas (ej. ctrl+shift+t)</option>
+      <option value="text" data-i18n="aText">Escribir un texto</option>
+      <option value="open" data-i18n="aOpen">Abrir programa o archivo del PC</option>
+      <option value="url" data-i18n="aUrl">Abrir una web</option>
+    </select>
+    <label for="m-value" data-i18n="value">Valor</label>
+    <input id="m-value" required>
+    <p class="muted" data-i18n="chainHelp">Para encadenar pasos, sepáralos con " ; ". Ejemplo: win+r ; wait 300 ; texto: notepad ; enter</p>
+    <div class="row" style="margin-top:12px">
+      <button value="delete" id="m-del" class="danger" type="submit" data-i18n="delete">Borrar</button>
+      <button value="cancel" type="submit" data-i18n="cancelBtn">Cancelar</button>
+      <button value="save" class="primary" type="submit" data-i18n="save">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="t-dialog">
+  <form method="dialog">
+    <label for="t-text" data-i18n="typeOnPC">Escribir en el PC</label>
+    <textarea id="t-text" rows="5"></textarea>
+    <div class="row" style="margin-top:12px">
+      <button value="cancel" data-i18n="cancelBtn">Cancelar</button>
+      <button value="send" class="primary" data-i18n="send">Escribir</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

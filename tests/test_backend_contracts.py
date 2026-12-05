@@ -1,0 +1,312 @@
+"""Pruebas de contratos backend, concurrencia y lógica de negocio en Nega."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from aiohttp.test_utils import AioHTTPTestCase
+
+from nega import activity, local_agent, lyrics, server, store, widgets_data
+
+
+class BackendLogicTests(unittest.TestCase):
+    def test_widgets_city_parts_handles_all_formats(self):
+        self.assertEqual(widgets_data._city_parts(None), ("", None, None))
+        self.assertEqual(widgets_data._city_parts({"name": "Madrid", "lat": 40.4, "lon": -3.7}), ("Madrid", 40.4, -3.7))
+        self.assertEqual(widgets_data._city_parts("Bilbao"), ("Bilbao", None, None))
+
+    def test_widgets_ping_rejects_flag_injection(self):
+        res = widgets_data.ping_host("1.1.1.1 -n 100")
+        self.assertFalse(res["ok"])
+        self.assertIsNone(res["ms"])
+        res_flag = widgets_data.ping_host("-t")
+        self.assertFalse(res_flag["ok"])
+        self.assertIsNone(res_flag["ms"])
+
+    def test_lrc_multitimestamp_parser(self):
+        lrc = "[00:10.50][00:40.00]Coro principal\n[00:15.2]Segunda linea"
+        parsed = lyrics.parse(lrc)
+        self.assertEqual(len(parsed), 3)
+        self.assertAlmostEqual(parsed[0][0], 10.5, places=1)
+        self.assertAlmostEqual(parsed[1][0], 15.2, places=1)
+        self.assertAlmostEqual(parsed[2][0], 40.0, places=1)
+        self.assertEqual(parsed[0][1], "Coro principal")
+        self.assertEqual(parsed[2][1], "Coro principal")
+
+    def test_store_device_lifecycle_isolated(self):
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            with patch.object(store, "APPDATA", tp), \
+                 patch.object(store, "CONFIG_FILE", tp / "config.json"), \
+                 patch.object(store, "DEVICES_FILE", tp / "devices.json"):
+                st = store.Store()
+                st.config["shelf_dir"] = str(tp / "Estante")
+                st.config["received_dir"] = str(tp / "Recibidos")
+                tok = st.add_device("iPhone Test")
+                self.assertTrue(isinstance(tok, str) and len(tok) >= 20)
+                dev = st.check(tok)
+                self.assertIsNotNone(dev)
+                self.assertEqual(dev["name"], "iPhone Test")
+                st.revoke(dev["id"])
+                self.assertIsNone(st.check(tok))
+
+    def test_activity_pop_done_exports(self):
+        with activity._EXPORT_LOCK:
+            activity._PENDING_EXPORTS.clear()
+            activity._PENDING_EXPORTS.extend(["video1.mp4", "video2.mp4"])
+        got = activity.pop_done_exports()
+        self.assertEqual(got, ["video1.mp4", "video2.mp4"])
+        self.assertEqual(activity.pop_done_exports(), [])
+
+    def test_store_migrates_legacy_always_autohide_once(self):
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            cfg_p = tp / "config.json"
+            cfg_p.write_text('{"dock_autohide": true, "dock_autohide_mode": "always"}', encoding="utf-8")
+            with patch.object(store, "APPDATA", tp), \
+                 patch.object(store, "CONFIG_FILE", cfg_p), \
+                 patch.object(store, "DEVICES_FILE", tp / "devices.json"):
+                st1 = store.Store()
+                self.assertEqual(st1.config["dock_autohide_mode"], "max")
+                self.assertTrue(st1.config["dock_autohide_migrated_max"])
+                st1.config["dock_autohide_mode"] = "always"
+                st1.save_config()
+                st2 = store.Store()
+                self.assertEqual(st2.config["dock_autohide_mode"], "always")
+
+
+class AgentLockAndApproveTests(unittest.IsolatedAsyncioTestCase):
+    async def test_write_confirmation_and_lock(self):
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            with patch.object(store, "APPDATA", tp), \
+                 patch.object(store, "CONFIG_FILE", tp / "config.json"), \
+                 patch.object(store, "DEVICES_FILE", tp / "devices.json"), \
+                 patch.object(local_agent, "DATA_DIR", tp), \
+                 patch.object(local_agent, "HISTORY_FILE", tp / "mascot_history.json"):
+                st = store.Store()
+                st.config["shelf_dir"] = str(tp / "Estante")
+                st.shelf = Path(st.config["shelf_dir"])
+                st.shelf.mkdir(parents=True, exist_ok=True)
+                mgr = local_agent.LocalAgentManager(st)
+                target = st.shelf / "script.bat"
+                res, pend = mgr._run_tool("fs_write", {"path": str(target), "content": "@echo off\n"})
+                self.assertTrue(res.get("pending_confirm"))
+                mgr.pending = pend
+                self.assertFalse(target.exists())
+
+                out = await mgr.approve(True)
+                self.assertIn("guardado", out["reply"].lower())
+                self.assertTrue(target.exists())
+                self.assertEqual(target.read_text("utf-8"), "@echo off\n")
+
+
+class ServerContractsTests(AioHTTPTestCase):
+    async def get_application(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        tp = Path(self._tmp.name)
+        self._patches = [
+            patch.object(store, "APPDATA", tp),
+            patch.object(store, "CONFIG_FILE", tp / "config.json"),
+            patch.object(store, "DEVICES_FILE", tp / "devices.json"),
+            patch.object(local_agent, "DATA_DIR", tp),
+            patch.object(local_agent, "HISTORY_FILE", tp / "mascot_history.json"),
+            patch("nega.clip.History.start"),
+        ]
+        for p in self._patches:
+            p.start()
+        self.srv = server.Server()
+        return self.srv.app()
+
+    async def tearDownAsync(self):
+        try:
+            await super().tearDownAsync()
+        finally:
+            for p in reversed(self._patches):
+                p.stop()
+            self._tmp.cleanup()
+
+    async def test_timer_persistence_and_untimer(self):
+        r1 = await self.client.post("/api/local/action", json={"a": "timer", "min": 5, "text": "Café"})
+        self.assertEqual(r1.status, 200)
+        d1 = await r1.json()
+        self.assertTrue(d1.get("ok"))
+        self.assertEqual(len(self.srv.store.config["timers"]), 1)
+        tid = self.srv.timers[0]["id"]
+
+        r2 = await self.client.post("/api/local/action", json={"a": "untimer", "id": tid})
+        self.assertEqual(r2.status, 200)
+        self.assertEqual(len(self.srv.timers), 0)
+        self.assertEqual(len(self.srv.store.config["timers"]), 0)
+
+    async def test_config_set_and_api_info(self):
+        r_info = await self.client.get("/api/info")
+        self.assertEqual(r_info.status, 200)
+        info = await r_info.json()
+        self.assertIn("version", info)
+        self.assertIn("macros", info)
+        self.assertIn("wol", info)
+
+        r_set = await self.client.post("/api/local/action", json={"a": "set", "key": "shape_idle", "value": "muesca"})
+        self.assertEqual(r_set.status, 200)
+        r_dop = await self.client.post("/api/local/action", json={"a": "set", "key": "dock_opacity", "value": 65})
+        self.assertEqual(r_dop.status, 200)
+        r_st = await self.client.get("/api/local/state?lite=1")
+        data = await r_st.json()
+        self.assertEqual(data["shapeIdle"], "muesca")
+        self.assertEqual(data["dockOpacity"], 65)
+
+        r_dock = await self.client.get("/api/local/dock")
+        self.assertEqual(r_dock.status, 200)
+        dd = await r_dock.json()
+        self.assertEqual(dd["dockOpacity"], 65)
+        self.assertIn("theme", dd)
+
+    async def test_ws_revoked_closes_remote_client(self):
+        import asyncio
+        tok = self.srv.store.add_device("PhoneWS")
+        dev = self.srv.store.check(tok)
+        orig_is_local = server._is_local
+        with patch.object(server, "_is_local", side_effect=lambda req: False if req.path == "/ws" else orig_is_local(req)):
+            async with self.client.ws_connect(f"/ws?t={tok}") as ws:
+                msg = await asyncio.wait_for(ws.receive_json(), timeout=2.0)
+                self.assertEqual(msg["t"], "state")
+                r = await self.client.post("/api/local/action", json={"a": "revoke", "id": dev["id"]})
+                self.assertEqual(r.status, 200)
+                msg2 = await asyncio.wait_for(ws.receive_json(), timeout=2.0)
+                self.assertEqual(msg2["t"], "revoked")
+
+    async def test_reset_config_restores_defaults(self):
+        self.srv.store.config["theme"] = "medianoche"
+        self.srv.store.config["dock_autohide_mode"] = "always"
+        self.srv.store.config["island_scale"] = 75
+        self.srv.store.config["custom_agents"] = ["Custom"]
+        with patch.object(self.srv, "set_dock", return_value=None):
+            r = await self.client.post("/api/local/action", json={"a": "reset_config"})
+        self.assertEqual(r.status, 200)
+        d = await r.json()
+        self.assertTrue(d.get("ok"))
+        self.assertEqual(self.srv.store.config["theme"], store.DEFAULTS["theme"])
+        self.assertEqual(self.srv.store.config["dock_autohide_mode"], "max")
+        self.assertEqual(self.srv.store.config["island_scale"], 100)
+        self.assertEqual(self.srv.store.config["custom_agents"], ["Orca"])
+
+    async def test_focuswin_passes_minimize_flag(self):
+        with patch.object(server.taskbar, "focus") as m_focus:
+            r1 = await self.client.post("/api/local/action", json={"a": "focuswin", "hwnd": 12345, "minimize": True})
+            self.assertEqual(r1.status, 200)
+            r2 = await self.client.post("/api/local/action", json={"a": "focuswin", "hwnd": 54321})
+            self.assertEqual(r2.status, 200)
+        self.assertEqual(m_focus.call_args_list[0][0], (12345, True, True))
+        self.assertEqual(m_focus.call_args_list[1][0], (54321, True, False))
+
+    async def test_dock_clickable_and_shadow_clean(self):
+        root = Path(__file__).resolve().parents[1]
+        main_js = (root / "isla" / "main.js").read_text(encoding="utf-8")
+        self.assertNotIn('title: "Nega · barra", focusable: false', main_js)
+        dock_html = (root / "web" / "dock" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("#dock:not(.autohide) ~ #dock-edge { pointer-events: none; }", dock_html)
+        self.assertIn("z-index: 20", dock_html)
+        self.assertIn(".traypop { width: 196px;", dock_html)
+        self.assertNotIn("0 14px 36px", dock_html)
+        self.assertNotIn("0 16px 42px", dock_html)
+        self.assertNotIn("tray-cfg", dock_html)
+
+    async def test_local_trayapps_trayicon_and_tray_click(self):
+        from nega import tray_native
+        sample_png = b"\x89PNG\r\n\x1a\n" + b"0" * 24
+        tray_native._ICON_PNG_CACHE["uia_disc"] = sample_png
+        self.srv.unread = {"Discord": 3}
+        try:
+            with patch.object(server.taskbar, "tray_apps", return_value=[
+                {"id": "uia_disc", "name": "Discord", "exe": r"C:\Discord.exe", "bn": "discord.exe", "native": True, "hasLiveIcon": False},
+                {"id": "sys_nega", "name": "Nega", "exe": "", "bn": "nega.exe", "native": False, "systemTarget": "nega"},
+            ]):
+                r = await self.client.get("/api/local/trayapps")
+                self.assertEqual(r.status, 200)
+                items = await r.json()
+            self.assertEqual(items[0]["badge"], 3)
+            r_ic = await self.client.get("/api/local/trayicon?id=uia_disc")
+            self.assertEqual(r_ic.status, 200)
+            self.assertEqual(await r_ic.read(), sample_png)
+            r_pic = await self.client.get("/api/local/trayicon?bn=nega.exe&sys=nega")
+            self.assertEqual(r_pic.status, 200)
+            self.assertTrue((await r_pic.read()).startswith(b"\x89PNG"))
+            with patch.object(tray_native, "interact_tray_item", return_value=(True, True)) as m_int:
+                r_clk = await self.client.post("/api/local/action", json={
+                    "a": "tray_click", "id": "uia_disc", "name": "Discord", "native": True, "button": "right", "sx": 900, "sy": 800
+                })
+                self.assertEqual(r_clk.status, 200)
+                res_clk = await r_clk.json()
+            self.assertTrue(res_clk["ok"])
+            self.assertTrue(res_clk["nativeMenu"])
+            m_int.assert_called_once_with("uia_disc", "Discord", "right", 900, 800)
+        finally:
+            tray_native._ICON_PNG_CACHE.pop("uia_disc", None)
+
+    async def test_bt_hud_ignores_hid_dongle_sleep_and_debounces_bt(self):
+        msgs = []
+        self.srv._last_bt = None
+        with patch.object(self.srv, "notify", side_effect=lambda txt, *_a: msgs.append(txt)):
+            self.srv._update_bt_hud([
+                {"name": "Logitech G305", "pct": 90, "bus": "hid"},
+                {"name": "Teclado BT", "pct": 80, "bus": "bt"},
+            ], now=10.0)
+            self.assertEqual(msgs, [])
+            # G305 entra en reposo (desaparece del HID) -> 0 notificaciones Bluetooth
+            self.srv._update_bt_hud([{"name": "Teclado BT", "pct": 80, "bus": "bt"}], now=20.0)
+            self.srv._update_bt_hud([{"name": "Logitech G305", "pct": 90, "bus": "hid"}, {"name": "Teclado BT", "pct": 80, "bus": "bt"}], now=30.0)
+            self.assertEqual(msgs, [])
+            # Bluetooth real ausente 1-2 ciclos no avisa; al 3er ciclo sí
+            self.srv._update_bt_hud([], now=40.0)
+            self.srv._update_bt_hud([], now=50.0)
+            self.assertEqual(msgs, [])
+            self.srv._update_bt_hud([], now=60.0)
+            self.assertEqual(msgs, ["Bluetooth desconectado · Teclado BT"])
+
+    async def test_http_self_heal_and_dock_did_fail_load_retry(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        root = Path(__file__).resolve().parents[1]
+        main_js = (root / "isla" / "main.js").read_text(encoding="utf-8")
+        self.assertIn('d.webContents.on("did-fail-load"', main_js)
+        self.assertIn('SelectorEventLoop', (root / "nega" / "__main__.py").read_text(encoding="utf-8"))
+        # Simular site con sockets cerrados y verificar que _ensure_http_listening reabre
+        new_site = SimpleNamespace(_server=SimpleNamespace(sockets=[1], is_serving=lambda: True), start=AsyncMock())
+        dead_site = SimpleNamespace(_server=SimpleNamespace(sockets=[], is_serving=lambda: False), stop=AsyncMock())
+        self.srv._runner = SimpleNamespace(setup=AsyncMock())
+        self.srv._site = dead_site
+        self.srv.port = 18777
+        with patch("nega.server.web.TCPSite", return_value=new_site) as m_tcp:
+            await self.srv._ensure_http_listening()
+        m_tcp.assert_called_once_with(self.srv._runner, "0.0.0.0", 18777)
+        new_site.start.assert_awaited_once()
+        self.assertIs(self.srv._site, new_site)
+
+    async def test_mediavol_and_monochrome_album_palette(self):
+        root = Path(__file__).resolve().parents[1]
+        island_js = (root / "web" / "island" / "island.js").read_text(encoding="utf-8")
+        island_css = (root / "web" / "island" / "island.css").read_text(encoding="utf-8")
+        self.assertNotIn("#e88a5a", island_js)
+        self.assertIn('a: "mediavol"', island_js)
+        self.assertIn("m.position = curPos();\n    mediaAt = performance.now();", island_js)
+        self.assertIn(".m-lyrics .l.browse { color: #ffffff;", island_css)
+        self.srv.state["media"] = {"title": "MSG", "app": "Spotify", "exe": r"C:\Spotify\Spotify.exe"}
+        with patch.object(server.audio, "set_media_volume", return_value={"pid": 202, "name": "Spotify", "volume": 35}) as m_smv, \
+             patch.object(server.audio, "state", return_value={"volume": 90, "appAudio": {"pid": 202, "name": "Spotify", "volume": 35}}):
+            r = await self.client.post("/api/local/action", json={"a": "mediavol", "v": 35, "app": "Spotify"})
+            self.assertEqual(r.status, 200)
+            body = await r.json()
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["appAudio"]["volume"], 35)
+        m_smv.assert_called_once_with(35.0, "Spotify", r"C:\Spotify\Spotify.exe")
+
+
+if __name__ == "__main__":
+    unittest.main()

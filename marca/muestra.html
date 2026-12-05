@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marca · prueba definitiva</title>
+<style>
+  :root{--ink:#0B0D10;--accent:#2BE29E}
+  *{box-sizing:border-box}
+  body{margin:0;background:#1A1D22;color:#E8EBEF;font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+  .wrap{max-width:1240px;margin:0 auto;padding:30px 26px 70px}
+  h1{font-size:15px;letter-spacing:.14em;text-transform:uppercase;color:#9AA3AB;margin:0 0 6px;font-weight:600}
+  .sub{color:#8B939C;margin:0 0 26px;font-size:13px;max-width:86ch}
+  .band{border-radius:18px;padding:26px 26px 30px;margin-bottom:18px;border:1px solid rgba(255,255,255,.08);overflow:hidden}
+  .band.dark{background:#0B0D10}
+  .band.light{background:#F4F6F8;border-color:rgba(0,0,0,.08)}
+  .band-head{display:flex;align-items:baseline;gap:10px;margin-bottom:26px;flex-wrap:wrap}
+  .band-head b{font-size:12px;letter-spacing:.12em;text-transform:uppercase}
+  .band.dark .band-head b{color:#8F98A2}
+  .band.light .band-head b{color:#5C646D}
+  .band-head span{font-size:12px;color:#6E767F}
+  .scroller{overflow-x:auto;padding:10px 2px 6px}
+  .sizes{display:flex;align-items:flex-end;gap:44px;min-width:max-content}
+  .cell{display:flex;flex-direction:column;align-items:center;gap:14px}
+  .box{display:flex;align-items:center;justify-content:center;border-radius:10px}
+  .box.d{outline:1px dashed rgba(255,255,255,.16);outline-offset:9px}
+  .box.l{outline:1px dashed rgba(0,0,0,.18);outline-offset:9px}
+  .lbl{font:11px/1 ui-monospace,Consolas,monospace;color:#7A828C}
+  .acc{color:#2BE29E} .wht{color:#fff} .blk{color:#0B0D10}
+  .note{font-size:12.5px;color:#8B939C;margin:18px 0 0;max-width:80ch}
+  .chrome{display:flex;gap:28px;flex-wrap:wrap;align-items:center}
+  .tab{display:flex;align-items:center;gap:7px;background:#2A2F36;border-radius:7px 7px 0 0;padding:7px 12px;font-size:12px;color:#D5DAE0}
+  .tab svg{width:16px;height:16px}
+  .task{display:flex;gap:14px;align-items:center;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:10px 18px 10px 12px}
+  .sbicon{width:56px;height:56px;border-radius:14px;background:#0B0D10;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.10)}
+  .appicon{width:180px;height:180px;border-radius:40px;background:#0B0D10;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.08)}
+  .lockup{display:flex;align-items:center;gap:14px}
+  .lockup .word{font:800 34px/1 "Segoe UI",system-ui,sans-serif;letter-spacing:-.02em;color:#fff}
+  .lockup .dot{display:block;width:7px;height:7px;border-radius:50%;background:var(--accent);margin-top:24px}
+  svg{display:block}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <mask id="muesca" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+    <rect width="512" height="512" fill="#fff"/>
+    <rect x="204" y="164" width="104" height="106" rx="52" fill="#000"/>
+  </mask>
+  <symbol id="mark" viewBox="0 0 512 512">
+    <rect x="46" y="170" width="420" height="172" rx="86" fill="currentColor" mask="url(#muesca)"/>
+  </symbol>
+</defs></svg>
+
+<div class="wrap">
+  <h1>Marca · prueba definitiva</h1>
+  <p class="sub">La muesca: una cápsula con un corte en el borde superior, la silueta que ya vive en el escritorio. Un solo SVG, monocromo, sin degradados ni brillos. 16 · 48 · 180 · 512 px sobre oscuro y claro.</p>
+
+  <section class="band dark">
+    <div class="band-head"><b>Fondo oscuro</b><span>#0B0D10 · marca en menta #2BE29E</span></div>
+    <div class="scroller"><div class="sizes acc">
+      <div class="cell"><div class="box d"><svg width="16" height="16"><use href="#mark"/></svg></div><span class="lbl">16 px</span></div>
+      <div class="cell"><div class="box d"><svg width="48" height="48"><use href="#mark"/></svg></div><span class="lbl">48 px</span></div>
+      <div class="cell"><div class="box d"><svg width="180" height="180"><use href="#mark"/></svg></div><span class="lbl">180 px</span></div>
+      <div class="cell"><div class="box d"><svg width="512" height="512"><use href="#mark"/></svg></div><span class="lbl">512 px</span></div>
+    </div></div>
+  </section>
+
+  <section class="band light">
+    <div class="band-head"><b>Fondo claro</b><span>#F4F6F8 · marca en tinta #0B0D10</span></div>
+    <div class="scroller"><div class="sizes blk">
+      <div class="cell"><div class="box l"><svg width="16" height="16"><use href="#mark"/></svg></div><span class="lbl">16 px</span></div>
+      <div class="cell"><div class="box l"><svg width="48" height="48"><use href="#mark"/></svg></div><span class="lbl">48 px</span></div>
+      <div class="cell"><div class="box l"><svg width="180" height="180"><use href="#mark"/></svg></div><span class="lbl">180 px</span></div>
+      <div class="cell"><div class="box l"><svg width="512" height="512"><use href="#mark"/></svg></div><span class="lbl">512 px</span></div>
+    </div></div>
+  </section>
+
+  <section class="band dark">
+    <div class="band-head"><b>Una sola tinta</b><span>blanco sobre oscuro · negro sobre claro</span></div>
+    <div class="scroller"><div class="sizes">
+      <div class="cell"><div class="box d wht"><svg width="48" height="48"><use href="#mark"/></svg></div><span class="lbl">48 · blanco</span></div>
+      <div class="cell"><div class="box d wht"><svg width="180" height="180"><use href="#mark"/></svg></div><span class="lbl">180 · blanco</span></div>
+      <div class="cell"><div class="box l blk"><svg width="48" height="48"><use href="#mark"/></svg></div><span class="lbl">48 · negro</span></div>
+      <div class="cell"><div class="box l blk"><svg width="180" height="180"><use href="#mark"/></svg></div><span class="lbl">180 · negro</span></div>
+    </div></div>
+  </section>
+
+  <section class="band dark">
+    <div class="band-head"><b>En contexto</b><span>pestaña, acceso de escritorio, icono de app y logotipo</span></div>
+    <div class="chrome">
+      <div class="tab acc"><svg><use href="#mark"/></svg>nesga</div>
+      <div class="task">
+        <div class="sbicon acc"><svg width="32" height="32"><use href="#mark"/></svg></div>
+        <div>
+          <div style="font-size:13px">Abrir el panel</div>
+          <div style="font-size:11.5px;color:#7A828C">control del PC desde el móvil</div>
+        </div>
+      </div>
+      <div class="appicon acc"><svg width="104" height="104"><use href="#mark"/></svg></div>
+      <div class="lockup acc">
+        <svg width="46" height="46"><use href="#mark"/></svg>
+        <span class="word">nesga</span>
+      </div>
+    </div>
+    <p class="note">A 16 px el corte sigue viéndose: la marca reduce a una barra con una muesca, reconocible en la barra de tareas y en la pestaña del navegador. El icono de app usa la misma geometría, menta sobre tinta, sin sombras.</p>
+  </section>
+</div>
+</body>
+</html>

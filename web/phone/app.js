@@ -1,0 +1,1146 @@
+"use strict";
+/* Nega · app del móvil. Todo va por tu Wi-Fi, directo al PC. */
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const LS = {
+  get: (k, d) => { try { const v = localStorage.getItem("nega." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set: (k, v) => localStorage.setItem("nega." + k, JSON.stringify(v)),
+  del: (k) => localStorage.removeItem("nega." + k),
+};
+
+/* ---------- idioma ---------- */
+const EN = {
+  pairTitle: "Connect to your PC", pairHelp: "Type the 6-digit code shown on your PC (on the island or the panel). You only do this once.",
+  code: "Code", phoneName: "Name for this phone", connect: "Connect",
+  padHint: "Slide to move · tap to click · two fingers: right click and scroll · double tap and drag to select",
+  left: "Left", right: "Right", keyboard: "Keyboard", sendText: "Send text",
+  watch: "Watch screen", stop: "Stop", tapClick: "Tap = click", tapMove: "Tap = move",
+  screenHelp: "Tap to click where you tap. Long press for right click. Double tap to zoom; in full screen drag to pan. The screen is only streamed while this tab is open.",
+  nothing: "Nothing playing", toPC: "Send to PC", choose: "Choose photos or files", fromPC: "From the PC (Shelf)",
+  clipboard: "Clipboard", clipPh: "Type or paste here to send it to the PC clipboard", copyPC: "Copy on PC", pastePC: "Paste on PC",
+  clipHelp: "What you copy on the PC shows up below. Tap a text to copy it here, or a file to download it.",
+  received: "Received on the PC", addBtn: "New button", edit: "Edit", done: "Done",
+  power: "Power (press and hold)", lock: "Lock", screenoff: "Screen off", sleep: "Sleep", restart: "Restart",
+  shutdown: "Shut down", cancel: "Cancel shutdown", thisPhone: "This phone", sens: "Speed", accel: "Acceleration",
+  natural: "Natural scrolling", unpair: "Forget this PC on this phone", tMouse: "Mouse", tScreen: "Screen", tMedia: "Music",
+  tFiles: "Files", tMacros: "Buttons", tPC: "PC", name: "Name", icon: "Icon", group: "Group", does: "What it does",
+  aKeys: "Press keys (e.g. ctrl+shift+t)", aText: "Type some text", aOpen: "Open a program or file on the PC", aUrl: "Open a website",
+  value: "Value", chainHelp: "To chain steps, separate them with \" ; \". Example: win+r ; wait 300 ; text: notepad ; enter",
+  delete: "Delete", cancelBtn: "Cancel", save: "Save", typeOnPC: "Type on the PC", send: "Type",
+  g_slides: "Slides", g_movies: "Movies", g_games: "Games", g_work: "Work", g_apps: "Apps", g_custom: "Mine",
+  empty: "Nothing here yet", copied: "Copied", sent: "Sent", uploading: "Sending", uploaded: "Sent to the PC",
+  offline: "Not connected. Retrying…", badCode: "Wrong or expired code", holdIt: "Hold to confirm",
+  download: "Download", del: "Delete", cpu: "CPU", ram: "Memory", disk: "Disk", battery: "Battery", uptime: "On for",
+  confirmUnpair: "Unlink this phone? You will need a new code to connect again.", files: "files", folder: "folder", connecting: "Connecting to your PC", tApps: "Apps", appsHelp: "These are the apps pinned to your PC's taskbar. Tap one to open it.",
+  padSpeed: "Trackpad speed", scrollSpeed: "Scroll speed", look: "Look", tNow: "Now", trackpad: "Trackpad",
+  powerHelp: "Press and hold. Restart and Shut down wait 10 seconds.", noPC: "Can't find your PC. Check that Nega is open on the PC and both are on the same Wi-Fi.",
+  retry: "Try again", repair: "Pair again", howScan: "Scan your PC's code", pairFoot: "The code only shows on your PC and works once.", gotIt: "Got it", micOn: "Microphone on", micOff: "Microphone muted", timers: "Timer and reminders",
+  timerPh: "What should I remind you of?", start: "Start", reminder: "Reminder",
+  camTitle: "Phone camera", camLead: "Use this phone as the PC webcam",
+  camHelp: "On the PC it shows up as the «OBS Virtual Camera»: pick it in Zoom, Meet or Teams. The video never leaves your Wi-Fi.",
+  camOpen: "Turn camera on",
+};
+const ES = {
+  stop: "Parar", done: "Hecho", g_slides: "Presentación", g_movies: "Películas", g_games: "Juegos", g_work: "Trabajo",
+  g_apps: "Apps", g_custom: "Míos", empty: "Aún no hay nada", copied: "Copiado", sent: "Enviado", uploading: "Enviando",
+  uploaded: "Enviado al PC", offline: "Sin conexión. Reintentando…", badCode: "Código incorrecto o caducado",
+  holdIt: "Mantén pulsado para confirmar", download: "Descargar", del: "Borrar", cpu: "CPU", ram: "Memoria", disk: "Disco",
+  battery: "Batería", uptime: "Encendido", confirmUnpair: "¿Desvincular este móvil? Necesitarás un código nuevo para volver a conectar.",
+  files: "archivos", folder: "carpeta", gotIt: "Entendido", micOff: "Micrófono silenciado", reminder: "Recordatorio",
+};
+let lang = LS.get("lang", (navigator.language || "es").startsWith("es") ? "es" : "en");
+const esDefaults = {};
+function t(k) { return lang === "en" ? (EN[k] ?? esDefaults[k] ?? k) : (ES[k] ?? esDefaults[k] ?? k); }
+function applyLang() {
+  document.documentElement.lang = lang;
+  $$("[data-i18n]").forEach((el) => {
+    const k = el.dataset.i18n;
+    if (!(k in esDefaults)) esDefaults[k] = el.textContent;
+    el.textContent = t(k);
+  });
+  $$("[data-i18n-ph]").forEach((el) => {
+    const k = el.dataset.i18nPh;
+    if (!(k in esDefaults)) esDefaults[k] = el.placeholder;
+    el.placeholder = t(k);
+  });
+  $("#lang").textContent = lang === "es" ? "EN" : "ES";
+  renderMacros();
+}
+
+/* ---------- utilidades ---------- */
+let token = LS.get("token", null);
+let bootCam = /[#&]cam=1/.test(location.hash);   /* hay que leerlo antes de limpiar la URL */
+(() => {
+  const m = location.hash.match(/[#&]t=([\w-]{20,})/);
+  if (m) { token = m[1]; LS.set("token", token); history.replaceState(null, "", "/"); }
+})();
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+window.info = { lyrics: false };
+function toast(msg) {
+  const el = $("#toast"); el.textContent = msg; el.classList.add("show");
+  clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove("show"), 2200);
+}
+async function api(path, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  if (token) headers["X-Token"] = token;
+  if (opts.json !== undefined) { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(opts.json); }
+  const r = await fetch(path, { ...opts, headers, credentials: "same-origin" });
+  if (r.status === 401) { unpaired(); throw new Error("401"); }
+  if (!r.ok) throw new Error(await r.text());
+  return r;
+}
+const fmtSize = (b) => b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(0) + " KB" : b < 1073741824 ? (b / 1048576).toFixed(1) + " MB" : (b / 1073741824).toFixed(2) + " GB";
+const fmtTime = (s) => { s = Math.max(0, Math.round(s || 0)); const m = Math.floor(s / 60); return `${m}:${String(s % 60).padStart(2, "0")}`; };
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const vibrate = (ms = 8) => navigator.vibrate && navigator.vibrate(ms);
+
+/* ---------- conexión ---------- */
+let ws = null, wsBackoff = 500;
+function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+function connect() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const q = token ? "?t=" + encodeURIComponent(token) : "";
+  ws = new WebSocket(`${proto}://${location.host}/ws${q}`);
+  ws.onopen = () => { wsBackoff = 500; $("#dot").classList.add("ok"); hideSplash(); };
+  ws.onclose = () => {
+    $("#dot").classList.remove("ok");
+    if (!token) return;
+    setTimeout(connect, wsBackoff); wsBackoff = Math.min(wsBackoff * 2, 8000);
+  };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.t === "state") onState(m);
+    else if (m.t === "files") { if (current === "files") loadFiles(); }
+    else if (m.t === "macros") { macros = m.macros; renderMacros(); }
+    else if (m.t === "error") toast(m.msg);
+    else if (m.t === "lyrics") loadLyrics(true);
+    else if (m.t === "notif") toast(`${m.app}: ${m.title}${m.body ? " · " + m.body : ""}`);
+    else if (m.t === "revoked") { unpaired(); toast(t("badCode")); }
+    else if (m.t === "alert") { toast("⏰ " + m.text); vibrate([300, 150, 300, 150, 300]); try { new Notification("Nega", { body: m.text }); } catch {} }
+  };
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && token && (!ws || ws.readyState > 1)) { wsBackoff = 500; connect(); }
+});
+
+/* ---------- vincular ---------- */
+function guessName() {
+  const ua = navigator.userAgent;
+  const m = ua.match(/Android [\d.]+; ([^;)]+)/);
+  if (m) return m[1].replace(/Build.*/, "").trim().slice(0, 40);
+  if (/iPhone/.test(ua)) return "iPhone";
+  if (/iPad/.test(ua)) return "iPad";
+  return "Móvil";
+}
+function unpaired() {
+  token = null; LS.del("token");
+  if (ws) { try { ws.close(); } catch {} }
+  $("#app").classList.add("hidden"); $("#splash").classList.add("hidden");
+  if (standalone) showPair(); else showInstall();
+}
+async function pair(code) {
+  $("#pair-error").textContent = "";
+  try {
+    const r = await fetch("/api/pair", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, name: $("#pair-name").value.trim() || guessName() }),
+    });
+    if (!r.ok) throw new Error(await r.text());
+    const d = await r.json();
+    token = d.token; LS.set("token", token);
+    history.replaceState(null, "", "/");
+    LS.del("installSeen");
+    await start();
+  } catch (e) {
+    $("#pair-error").textContent = e.message && e.message.length < 120 ? e.message : t("badCode");
+  }
+}
+$("#pair-btn").onclick = () => pair($("#pair-code").value.trim());
+$("#pair-code").addEventListener("input", () => { paintOtp(); const v = $("#pair-code").value; if (v.length === 6) pair(v); });
+$("#pair-code").addEventListener("keydown", (e) => { if (e.key === "Enter") pair($("#pair-code").value.trim()); });
+$("#pair-name").addEventListener("keydown", (e) => { if (e.key === "Enter" && $("#pair-code").value.length === 6) pair($("#pair-code").value.trim()); });
+
+/* ---------- arranque, código y hojas ---------- */
+let splashTimer = null;
+function showSplash() {
+  $("#splash").classList.remove("hidden"); $("#splash-fail").classList.add("hidden"); $("#splash-text").classList.remove("hidden");
+  clearTimeout(splashTimer);
+  splashTimer = setTimeout(() => { $("#splash-text").classList.add("hidden"); $("#splash-fail").classList.remove("hidden"); }, 7000);
+}
+function hideSplash() { clearTimeout(splashTimer); $("#splash").classList.add("hidden"); }
+$("#splash-retry").onclick = () => { showSplash(); if (ws) try { ws.close(); } catch {} wsBackoff = 300; start(); };
+$("#splash-repair").onclick = () => { hideSplash(); unpaired(); };
+function paintOtp() {
+  const el = $("#pair-code");
+  const v = el.value.replace(/\D/g, "").slice(0, 6);
+  if (el.value !== v) el.value = v;
+}
+$("#pair-code").addEventListener("focus", paintOtp);
+$("#pair-code").addEventListener("blur", paintOtp);
+function sheet(html) {
+  $("#sheet-body").innerHTML = html; $("#sheet").classList.remove("hidden");
+}
+$("#sheet-ok").onclick = () => $("#sheet").classList.add("hidden");
+$("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") $("#sheet").classList.add("hidden"); });
+const SHARE = '<svg viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1"/></svg>';
+$("#pair-scan").onclick = () => sheet(lang === "en"
+  ? `<h3>Scan with the Camera</h3><p>A web app can't open the camera over your home Wi-Fi, so use the iPhone's own Camera:</p>
+     <div class="steps"><div class="step"><b class="n">1</b>On the PC, open the island → Phone tab (or the panel).</div>
+     <div class="step"><b class="n">2</b>Open the <b>Camera</b> app and point it at the QR code.</div>
+     <div class="step"><b class="n">3</b>Tap the yellow link. Nega opens already paired.</div></div>`
+  : `<h3>Escanéalo con la Cámara</h3><p>Una web no puede abrir la cámara por la Wi-Fi de casa, así que usa la Cámara del iPhone:</p>
+     <div class="steps"><div class="step"><b class="n">1</b>En el PC, abre la isla → pestaña Móvil (o el panel).</div>
+     <div class="step"><b class="n">2</b>Abre la app <b>Cámara</b> y apunta al código QR.</div>
+     <div class="step"><b class="n">3</b>Toca el enlace amarillo. Nega se abre ya vinculado.</div></div>`);
+/* Primera vez: solo la pantalla de añadir a inicio. El código va después, ya abierta como app. */
+let installPrompt = null;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; });
+
+function showInstall() {
+  hideSplash();
+  $("#pair").classList.add("hidden");
+  $("#app").classList.add("hidden");
+  $("#install").classList.remove("hidden");
+  const en = lang === "en";
+  const iosSteps = en
+    ? ["Tap " + SHARE + " <b>Share</b> at the bottom of Safari.", "Choose <b>Add to Home Screen</b>.", "Tap <b>Add</b>. Open <b>Nega</b> from its new icon and type the code from your PC."]
+    : ["Toca " + SHARE + " <b>Compartir</b>, abajo en Safari.", "Elige <b>Añadir a pantalla de inicio</b>.", "Pulsa <b>Añadir</b>. Abre <b>Nega</b> desde su icono y escribe el código de tu PC."];
+  const andSteps = en
+    ? ["Open the browser menu <b>⋮</b> and choose <b>Install app</b>.", "Confirm with <b>Install</b>.", "Open <b>Nega</b> from its new icon and type the code from your PC."]
+    : ["Abre el menú del navegador <b>⋮</b> y elige <b>Instalar aplicación</b>.", "Confirma con <b>Instalar</b>.", "Abre <b>Nega</b> desde su icono y escribe el código de tu PC."];
+  const steps = isIOS ? iosSteps : andSteps;
+  $("#install-body").innerHTML =
+    `<p class="sub">${en ? "One last step: put Nega on your Home Screen. It opens full screen, like an app, and asks for the code only once." : "Un último paso: pon Nega en tu pantalla de inicio. Se abrirá a pantalla completa, como una app, y solo pide el código una vez."}</p>` +
+    `<div class="steps">${steps.map((s, i) => `<div class="step"><b class="n">${i + 1}</b>${s}</div>`).join("")}</div>`;
+  $("#install-native-txt").textContent = en ? "Install Nega" : "Instalar Nega";
+  $("#install-done-txt").textContent = en ? "I already added it" : "Ya la he añadido";
+  $("#install-foot").textContent = en
+    ? "If it does not appear, tap «I already added it» and type the code: it also works in the browser."
+    : "Si no te aparece la opción, toca «Ya la he añadido» y escribe el código: también funciona en el navegador.";
+  $("#install-native").style.display = installPrompt ? "" : "none";
+}
+
+function showPair() {
+  hideSplash();
+  $("#install").classList.add("hidden");
+  $("#app").classList.add("hidden");
+  $("#pair").classList.remove("hidden");
+  $("#pair-error").textContent = "";
+  paintOtp();
+  $("#pair").scrollTop = 0;
+  setTimeout(() => { const el = $("#pair-code"); if (el) { try { el.focus({ preventScroll: true }); } catch { el.focus(); } } }, 200);
+}
+
+$("#install-done").onclick = () => showPair();
+$("#install-native").onclick = async () => {
+  if (!installPrompt) return showPair();
+  try { installPrompt.prompt(); await installPrompt.userChoice; } catch {}
+  installPrompt = null;
+  showPair();
+};
+
+/* ---------- pestañas ---------- */
+let current = "mouse";
+function show(tab) {
+  current = tab;
+  $$("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === (tab === "screen" ? "mouse" : tab)));
+  $$("section.tab").forEach((s) => s.classList.toggle("active", s.id === "tab-" + tab));
+  LS.set("tab", tab);
+  if (tab !== "screen") { stopScreen(); exitFull(); }
+  if (tab === "files") loadFiles();
+  if (tab === "apps") loadApps();
+}
+$$("nav button").forEach((b) => (b.onclick = () => show(b.dataset.tab === "mouse" && LS.get("sub", "mouse") === "screen" ? "screen" : b.dataset.tab)));
+$$("[data-sub]").forEach((b) => (b.onclick = () => { LS.set("sub", b.dataset.sub); show(b.dataset.sub); }));
+
+/* ---------- trackpad ---------- */
+const pad = $("#pad");
+const cfg = { sens: LS.get("sens", 1.6), accel: LS.get("accel", 0.8), natural: LS.get("natural", true), scroll: LS.get("scroll", 1) };
+let acc = { x: 0, y: 0 }, scrollAcc = 0, rafOn = false;
+function flush() {
+  rafOn = false;
+  const dx = Math.trunc(acc.x), dy = Math.trunc(acc.y);
+  if (dx || dy) { send({ t: "move", dx, dy }); acc.x -= dx; acc.y -= dy; }
+  const s = Math.trunc(scrollAcc);
+  if (s) { send({ t: "scroll", dy: s }); scrollAcc -= s; }
+}
+function queue() { if (!rafOn) { rafOn = true; requestAnimationFrame(flush); } }
+const gain = (d, dt) => {
+  const v = Math.abs(d) / Math.max(dt, 8);           // px por ms
+  return cfg.sens * (1 + cfg.accel * Math.min(v, 3));
+};
+let tp = { last: null, start: null, moved: false, two: false, drag: false, lastTap: 0, lastT: 0 };
+const mid = (ts) => ({ x: (ts[0].clientX + ts[1].clientX) / 2, y: (ts[0].clientY + ts[1].clientY) / 2 });
+const glow = $("#pad .glow");
+/* puntos que se encienden alrededor del dedo */
+const dotsCv = $("#dots"), dctx = dotsCv.getContext("2d");
+let finger = null, fade = 0, dotsOn = false;
+function dotsLoop() {
+  const r = pad.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  if (dotsCv.width !== Math.round(r.width * dpr) || dotsCv.height !== Math.round(r.height * dpr)) { dotsCv.width = Math.round(r.width * dpr); dotsCv.height = Math.round(r.height * dpr); }
+  dctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  dctx.clearRect(0, 0, r.width, r.height);
+  fade = finger ? Math.min(1, fade + 0.12) : Math.max(0, fade - 0.06);
+  if (fade > 0 && lastFinger) {
+    const step = 12, R = 120;
+    for (let y = step / 2; y < r.height; y += step) {
+      for (let x = step / 2; x < r.width; x += step) {
+        const d = Math.hypot(x - lastFinger.x, y - lastFinger.y);
+        if (d > R) continue;
+        const k = (1 - d / R) * fade;
+        dctx.globalAlpha = 0.15 + 0.85 * k;
+        dctx.fillStyle = "#e9ebef";
+        dctx.beginPath(); dctx.arc(x, y, 0.6 + 2.2 * k, 0, 6.283); dctx.fill();
+      }
+    }
+  }
+  if (fade > 0 || finger) requestAnimationFrame(dotsLoop); else dotsOn = false;
+}
+let lastFinger = null;
+function glowAt(t) {
+  const r = pad.getBoundingClientRect();
+  finger = lastFinger = { x: t.clientX - r.left, y: t.clientY - r.top };
+  if (!dotsOn) { dotsOn = true; requestAnimationFrame(dotsLoop); }
+}
+pad.addEventListener("touchstart", (e) => {
+  e.preventDefault();
+  pad.classList.add("touching"); glowAt(e.touches[0]);
+  const now = performance.now();
+  if (e.touches.length === 1) {
+    const p = e.touches[0];
+    tp.last = { x: p.clientX, y: p.clientY }; tp.start = { ...tp.last, time: now }; tp.moved = false; tp.lastT = now;
+    if (now - tp.lastTap < 280) { tp.drag = true; send({ t: "button", b: "left", down: true }); vibrate(); }
+  } else if (e.touches.length === 2) {
+    tp.two = true; tp.last = mid(e.touches); tp.start = { ...tp.last, time: now }; tp.moved = false;
+  }
+}, { passive: false });
+pad.addEventListener("touchmove", (e) => {
+  e.preventDefault();
+  const now = performance.now(), dt = now - tp.lastT; tp.lastT = now;
+  if (e.touches.length >= 2) {
+    const m = mid(e.touches), dy = m.y - tp.last.y; tp.last = m;
+    if (Math.abs(m.y - tp.start.y) > 8) tp.moved = true;
+    scrollAcc += dy * 4 * cfg.scroll * (cfg.natural ? 1 : -1); queue();
+    return;
+  }
+  if (tp.two) return;
+  const p = e.touches[0], dx = p.clientX - tp.last.x, dy = p.clientY - tp.last.y;
+  glowAt(p);
+  tp.last = { x: p.clientX, y: p.clientY };
+  if (Math.hypot(p.clientX - tp.start.x, p.clientY - tp.start.y) > 6) tp.moved = true;
+  const g = gain(Math.hypot(dx, dy), dt);
+  acc.x += dx * g; acc.y += dy * g; queue();
+}, { passive: false });
+pad.addEventListener("touchend", (e) => {
+  e.preventDefault();
+  if (e.touches.length) return;
+  pad.classList.remove("touching"); finger = null;
+  const now = performance.now(), dt = now - tp.start.time;
+  if (tp.drag) { send({ t: "button", b: "left", down: false }); tp.drag = false; tp.lastTap = 0; }
+  else if (tp.two) { if (!tp.moved && dt < 350) { send({ t: "click", b: "right" }); vibrate(); } }
+  else if (!tp.moved && dt < 260) { send({ t: "click", b: "left" }); tp.lastTap = now; vibrate(5); }
+  tp.two = false;
+}, { passive: false });
+/* también con ratón (para probar desde un PC) */
+let mdown = null;
+pad.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse") { mdown = { x: e.clientX, y: e.clientY }; pad.setPointerCapture(e.pointerId); } });
+pad.addEventListener("pointermove", (e) => { if (mdown) { acc.x += (e.clientX - mdown.x) * cfg.sens; acc.y += (e.clientY - mdown.y) * cfg.sens; mdown = { x: e.clientX, y: e.clientY }; queue(); } });
+pad.addEventListener("pointerup", () => { mdown = null; });
+
+const sb = $("#scrollbar");
+let sbLast = null;
+sb.addEventListener("touchstart", (e) => { e.preventDefault(); sbLast = e.touches[0].clientY; }, { passive: false });
+sb.addEventListener("touchmove", (e) => {
+  e.preventDefault(); const y = e.touches[0].clientY;
+  scrollAcc += (y - sbLast) * 5 * (cfg.natural ? 1 : -1); sbLast = y; queue();
+}, { passive: false });
+
+$$("[data-click]").forEach((b) => (b.onclick = () => { send({ t: "click", b: b.dataset.click }); vibrate(); }));
+
+/* ---------- teclado ---------- */
+const KEYS = [["Esc", "esc"], ["Tab", "tab"], ["Ctrl", "ctrl", 1], ["Alt", "alt", 1], ["⇧", "shift", 1], ["⊞", "win", 1],
+  ["←", "left"], ["↑", "up"], ["↓", "down"], ["→", "right"], ["⌫", "backspace"], ["Supr", "delete"], ["↵", "enter"],
+  ["Inicio", "home"], ["Fin", "end"], ["RePág", "pgup"], ["AvPág", "pgdn"], ["F5", "f5"], ["F11", "f11"], ["Impr", "prtsc"]];
+const mods = new Set();
+const keysEl = $("#keys");
+KEYS.forEach(([label, k, isMod]) => {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.onclick = () => {
+    vibrate(5);
+    if (isMod) { mods.has(k) ? mods.delete(k) : mods.add(k); b.classList.toggle("on", mods.has(k)); return; }
+    send({ t: "key", k: [...mods, k].join("+") }); clearMods();
+  };
+  b.dataset.key = k;
+  keysEl.appendChild(b);
+});
+function clearMods() { mods.clear(); $$("#keys button").forEach((b) => b.classList.remove("on")); }
+/* Un toque en ⊞ solo (sin otra tecla) abre Inicio: doble toque largo no hace falta */
+keysEl.addEventListener("dblclick", (e) => { if (e.target.dataset.key === "win") { send({ t: "key", k: "win" }); clearMods(); } });
+
+const kb = $("#kb");
+const SENT = " ";
+let prev = SENT;
+function resetKb() { kb.value = SENT; prev = SENT; }
+resetKb();
+kb.addEventListener("input", () => {
+  const v = kb.value;
+  let i = 0;
+  while (i < prev.length && i < v.length && prev[i] === v[i]) i++;
+  const del = prev.length - i, add = v.slice(i);
+  for (let n = 0; n < del; n++) send({ t: "key", k: "backspace" });
+  if (add) {
+    if (mods.size && add.length === 1 && /[a-z0-9]/i.test(add)) { send({ t: "key", k: [...mods, add.toLowerCase()].join("+") }); clearMods(); }
+    else send({ t: "text", s: add });
+  }
+  prev = v;
+  if (!v.length || v.length > 120 || add.includes("\n")) resetKb();
+});
+$("#kb-btn").onclick = () => { $("#keys").classList.toggle("hidden"); $("#kb-btn").classList.toggle("on"); if (!$("#keys").classList.contains("hidden")) { resetKb(); kb.focus(); } else kb.blur(); };
+$("#text-btn").onclick = () => { $("#t-text").value = ""; $("#t-dialog").showModal(); };
+$("#t-dialog").addEventListener("close", () => {
+  if ($("#t-dialog").returnValue === "send" && $("#t-text").value) { send({ t: "text", s: $("#t-text").value }); toast(t("sent")); }
+});
+
+/* ---------- pantalla ---------- */
+let screenOn = false, screenUrl = null;
+const img = $("#screen-img");
+async function screenLoop() {
+  if (!screenOn) return;
+  if (document.hidden) { setTimeout(screenLoop, 600); return; }
+  const t0 = performance.now();
+  try {
+    const w = Math.min(1920, Math.round(img.clientWidth * (window.devicePixelRatio || 1)) || 1100);
+    const r = await api(`/api/screen.jpg?w=${w}&_=${Date.now()}`);
+    const url = URL.createObjectURL(await r.blob());
+    const prev = screenUrl;
+    screenUrl = url;
+    img.onload = () => { if (prev && prev !== url) URL.revokeObjectURL(prev); };
+    img.src = url;
+  } catch (e) { if (String(e.message).includes("Pillow")) { toast(e.message); stopScreen(); return; } }
+  setTimeout(screenLoop, Math.max(60, 350 - (performance.now() - t0)));
+}
+function stopScreen() { screenOn = false; $("#scr-toggle").textContent = t("watch"); }
+$("#scr-toggle").onclick = () => {
+  if (screenOn) return stopScreen();
+  screenOn = true; $("#scr-toggle").textContent = t("stop"); screenLoop();
+};
+$("#scr-zoom").onclick = () => $("#screen-box").classList.toggle("zoom");
+
+/* ---------- pantalla grande: pantalla completa, zoom y arrastre ---------- */
+const screenBox = $("#screen-box");
+let scrZoom = 1, scrX = 0, scrY = 0, pinch0 = 0, pinchZ0 = 1, panP = null, lastTap = 0;
+function applyScr() { img.style.transform = `translate(${scrX}px, ${scrY}px) scale(${scrZoom})`; }
+function isFull() { const b = document.getElementById("screen-box"); return !!(b && b.classList.contains("full")); }
+function clampPan() {
+  const r = img.getBoundingClientRect();
+  const mx = Math.max(0, (r.width - innerWidth) / 2) + 30;
+  const my = Math.max(0, (r.height - innerHeight) / 2) + 30;
+  scrX = Math.max(-mx, Math.min(mx, scrX));
+  scrY = Math.max(-my, Math.min(my, scrY));
+}
+function exitFull() {
+  if (!isFull()) return;
+  screenBox.classList.remove("full");
+  $("#scr-exit").classList.add("hidden");
+  scrZoom = 1; scrX = 0; scrY = 0; applyScr();
+  if (document.fullscreenElement) { try { document.exitFullscreen(); } catch {} }
+}
+function enterFull() {
+  screenBox.classList.add("full");
+  $("#scr-exit").classList.remove("hidden");
+  applyScr(); vibrate(6);
+  if (!screenOn) { screenOn = true; $("#scr-toggle").textContent = t("stop"); screenLoop(); }
+  if (screenBox.requestFullscreen) { try { screenBox.requestFullscreen({ navigationUI: "hide" }).catch(() => {}); } catch {} }
+}
+$("#scr-full").onclick = () => (isFull() ? exitFull() : enterFull());
+$("#scr-exit").onclick = exitFull;
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) exitFull(); });
+const d2 = (tt) => Math.hypot(tt[0].clientX - tt[1].clientX, tt[0].clientY - tt[1].clientY);
+screenBox.addEventListener("touchstart", (e) => {
+  if (!isFull()) return;
+  if (e.touches.length === 2) { pinch0 = d2(e.touches); pinchZ0 = scrZoom; panP = null; screenBox.classList.add("zooming"); }
+  else if (e.touches.length === 1 && scrZoom > 1) { panP = { x: e.touches[0].clientX, y: e.touches[0].clientY }; screenBox.classList.add("zooming"); }
+}, { passive: true });
+screenBox.addEventListener("touchmove", (e) => {
+  if (!isFull()) return;
+  if (e.touches.length === 2 && pinch0) {
+    scrZoom = Math.max(1, Math.min(4, pinchZ0 * (d2(e.touches) / pinch0)));
+    if (scrZoom === 1) { scrX = 0; scrY = 0; }
+    applyScr();
+  } else if (panP && e.touches.length === 1) {
+    scrX += e.touches[0].clientX - panP.x; scrY += e.touches[0].clientY - panP.y;
+    panP = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    clampPan(); applyScr();
+  }
+}, { passive: true });
+screenBox.addEventListener("touchend", () => { pinch0 = 0; panP = null; screenBox.classList.remove("zooming"); });
+function ripple(cx, cy) {
+  const d = document.createElement("div");
+  d.className = "ripple"; d.style.left = cx + "px"; d.style.top = cy + "px";
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), 470);
+}
+let sTouch = null, sHold = null;
+const norm = (cx, cy) => {
+  const r = img.getBoundingClientRect();
+  if (!r.width || !r.height) return { x: 0.5, y: 0.5 };
+  return { x: Math.max(0, Math.min(1, (cx - r.left) / r.width)), y: Math.max(0, Math.min(1, (cy - r.top) / r.height)) };
+};
+img.addEventListener("touchstart", (e) => {
+  if (e.touches.length !== 1) { sTouch = null; clearTimeout(sHold); return; }
+  const p = e.touches[0]; sTouch = { x: p.clientX, y: p.clientY, time: performance.now(), held: false };
+  clearTimeout(sHold);
+  sHold = setTimeout(() => { if (sTouch) { sTouch.held = true; const n = norm(sTouch.x, sTouch.y); send({ t: "tap", ...n, b: "right" }); vibrate(15); } }, 550);
+}, { passive: true });
+img.addEventListener("touchmove", (e) => {
+  if (sTouch && Math.hypot(e.touches[0].clientX - sTouch.x, e.touches[0].clientY - sTouch.y) > 10) { sTouch = null; clearTimeout(sHold); }
+}, { passive: true });
+img.addEventListener("touchend", () => {
+  clearTimeout(sHold);
+  if (!sTouch || sTouch.held) { sTouch = null; return; }
+  const now = performance.now();
+  /* doble toque = ampliar / reducir */
+  if (now - lastTap < 300) {
+    lastTap = 0;
+    scrZoom = scrZoom > 1 ? 1 : 2;
+    if (scrZoom === 1) { scrX = 0; scrY = 0; }
+    applyScr(); vibrate(8);
+    sTouch = null;
+    return;
+  }
+  lastTap = now;
+  const n = norm(sTouch.x, sTouch.y);
+  send({ t: "tap", ...n, b: $("#scr-mode").value === "click" ? "left" : null });
+  ripple(sTouch.x, sTouch.y); vibrate(5);
+  sTouch = null;
+});
+img.addEventListener("pointerup", (e) => {
+  if (e.pointerType !== "mouse") return;
+  send({ t: "tap", ...norm(e.clientX, e.clientY), b: $("#scr-mode").value === "click" ? "left" : null });
+  ripple(e.clientX, e.clientY);
+});
+
+/* ---------- música ---------- */
+let mediaState = null, mediaAt = 0, seeking = false, artKey = null;
+function onState(m) {
+  if (m.media !== undefined) { mediaState = m.media; mediaAt = performance.now(); renderMedia(); }
+  if (m.stats) renderStats(m.stats);
+  if (m.audio) renderAudio(m.audio);
+  if (m.timers) { timers = m.timers; renderTimers(); }
+  if (m.clip !== undefined && m.clip !== onState.clip) { onState.clip = m.clip; if (current === "files") loadClips(); }
+}
+function renderMedia() {
+  const m = mediaState;
+  $("#np-title").textContent = m && m.title ? m.title : t("nothing");
+  $("#np-artist").textContent = m ? [m.artist, m.album].filter(Boolean).join(" · ") : "";
+  $("#np-app").textContent = m && m.app ? m.app : "";
+  $("#play").innerHTML = m && m.playing
+    ? '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" class="fill"/><rect x="14" y="4" width="4" height="16" rx="1" class="fill"/></svg>'
+    : '<svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z" class="fill"/></svg>';
+  const art = $("#art");
+  if (m && m.hasArt) {
+    if (artKey !== m.artKey) {
+      artKey = m.artKey;
+      api("/api/art?k=" + m.artKey).then((r) => r.blob()).then((b) => { art.style.backgroundImage = `url(${URL.createObjectURL(b)})`; art.innerHTML = ""; }).catch(() => {});
+    }
+  } else if (artKey !== null || !art.innerHTML) { artKey = null; art.style.backgroundImage = ""; art.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>'; }
+  tickMedia();
+  if (window.info.lyrics) loadLyrics(false);
+}
+function tickMedia() {
+  const m = mediaState;
+  if (!m || !m.duration) { $("#seek").value = 0; $("#t-pos").textContent = "0:00"; $("#t-dur").textContent = "0:00"; return; }
+  let pos = m.position + (m.playing ? (performance.now() - mediaAt) / 1000 : 0);
+  pos = Math.min(pos, m.duration);
+  if (!seeking) { $("#seek").max = Math.round(m.duration); $("#seek").value = Math.round(pos); }
+  $("#t-pos").textContent = fmtTime(seeking ? $("#seek").value : pos); $("#t-dur").textContent = fmtTime(m.duration);
+}
+setInterval(() => { if (current === "media") tickMedia(); }, 500);
+$("#seek").addEventListener("input", () => { seeking = true; tickMedia(); });
+$("#seek").addEventListener("change", () => { send({ t: "media", a: "seek", v: +$("#seek").value }); seeking = false; });
+$$("[data-media]").forEach((b) => (b.onclick = () => { send({ t: "media", a: b.dataset.media }); vibrate(); }));
+
+/* ---------- volumen, micro, letras ---------- */
+let volDragging = false, lyr = null, lyrKey = null;
+function renderAudio(a) {
+  if (a.volume !== undefined && !volDragging) { $("#vol").value = a.volume; $("#vol-v").textContent = a.volume + "%"; }
+  $("#mute-btn").innerHTML = a.muted
+    ? '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z" class="fill"/><path d="m22 9-6 6M16 9l6 6"/></svg>'
+    : '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4z" class="fill"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+  const mb = $("#mic-btn");
+  mb.classList.toggle("hidden", a.hasMic === false);
+  mb.classList.toggle("off", !!a.micMuted);
+  mb.querySelector("span").textContent = t(a.micMuted ? "micOff" : "micOn");
+}
+$("#vol").addEventListener("input", () => {
+  volDragging = true; $("#vol-v").textContent = $("#vol").value + "%";
+  clearTimeout(renderAudio.h); renderAudio.h = setTimeout(() => send({ t: "volume", v: +$("#vol").value }), 60);
+});
+$("#vol").addEventListener("change", () => { send({ t: "volume", v: +$("#vol").value }); setTimeout(() => (volDragging = false), 800); });
+$("#mute-btn").onclick = () => { send({ t: "mute" }); vibrate(); };
+$("#mic-btn").onclick = () => { send({ t: "mic" }); vibrate(20); };
+async function loadLyrics(force) {
+  const key = mediaState && mediaState.title ? mediaState.title + "|" + mediaState.artist : null;
+  if (!force && key === lyrKey) return;
+  lyrKey = key; lyr = null; renderLyrics();
+  if (!key) return;
+  try { const d = await api("/api/lyrics").then((r) => r.json()); if (!d.off && d.key === key) lyr = d; } catch {}
+  renderLyrics();
+}
+function renderLyrics() {
+  const el = $("#lyrics");
+  if (!lyr || lyr.loading || lyr.none || (!(lyr.synced && lyr.synced.length) && !lyr.plain)) { el.classList.add("hidden"); return; }
+  el.classList.remove("hidden");
+  if (!(lyr.synced && lyr.synced.length)) { el.classList.add("plain"); el.textContent = lyr.plain; return; }
+  el.classList.remove("plain");
+  const m = mediaState || {};
+  const pos = (m.position || 0) + (m.playing ? (performance.now() - mediaAt) / 1000 : 0);
+  let i = -1; while (i + 1 < lyr.synced.length && lyr.synced[i + 1][0] <= pos) i++;
+  const at = (k) => (lyr.synced[k] ? lyr.synced[k][1] : "");
+  el.innerHTML = `<div class="prev">${esc(at(i - 1))}</div><div class="cur">${esc(at(i) || "♪")}</div><div class="next">${esc(at(i + 1))}</div>`;
+}
+setInterval(() => { if (current === "media" && lyr) renderLyrics(); }, 400);
+
+/* ---------- temporizadores ---------- */
+let timers = [];
+function renderTimers() {
+  const el = $("#timers"); if (!el) return;
+  el.innerHTML = "";
+  timers.forEach((x) => {
+    const left = Math.max(0, x.at - Date.now() / 1000);
+    const div = document.createElement("div"); div.className = "item";
+    div.innerHTML = `<div class="name">⏰ ${esc(x.text)}<small>${fmtTime(left)}</small></div><button>✕</button>`;
+    div.querySelector("button").onclick = () => send({ t: "untimer", id: x.id });
+    el.appendChild(div);
+  });
+}
+setInterval(() => { if (current === "pc" && timers.length) renderTimers(); }, 1000);
+function startTimer(min) {
+  send({ t: "timer", min, text: $("#tm-text").value.trim() || t("reminder") });
+  $("#tm-text").value = ""; vibrate(); toast(`⏰ ${min} min`);
+  if (window.Notification && Notification.permission === "default") Notification.requestPermission().catch(() => {});
+}
+$("#tm-go").onclick = () => startTimer(+$("#tm-min").value || 10);
+$$("[data-tmq]").forEach((b) => (b.onclick = () => startTimer(+b.dataset.tmq)));
+
+/* ---------- apps del PC ---------- */
+async function loadApps() {
+  try {
+    const apps = await api("/api/apps").then((r) => r.json());
+    const g = $("#appgrid"); g.innerHTML = "";
+    apps.forEach((a) => {
+      const b = document.createElement("button"); b.className = "appbtn";
+      const qTok = token ? "&t=" + encodeURIComponent(token) : "";
+      const src = "/api/appicon?p=" + encodeURIComponent(a.exe || a.path) + qTok;
+      const im = document.createElement("img");
+      im.alt = "";
+      im.src = src;
+      im.onerror = () => {
+        const ph = document.createElement("span");
+        ph.className = "ph";
+        ph.textContent = (a.name || "?")[0];
+        im.replaceWith(ph);
+      };
+      const sp = document.createElement("span");
+      sp.textContent = a.name || "";
+      b.append(im, sp);
+      b.onclick = () => { send({ t: "launchapp", path: a.path }); vibrate(10); toast("↗ " + a.name); };
+      g.appendChild(b);
+    });
+  } catch {}
+}
+
+/* ---------- archivos ---------- */
+$("#file-btn").onclick = () => $("#file-in").click();
+$("#file-in").onchange = () => { const f = [...$("#file-in").files]; $("#file-in").value = ""; if (f.length) upload(f); };
+function upload(files) {
+  const fd = new FormData();
+  let total = 0;
+  files.forEach((f) => { fd.append("file", f, f.name); total += f.size; });
+  const xhr = new XMLHttpRequest();
+  const prog = $("#up-prog"), bar = $("#up-prog div"), st = $("#up-status");
+  prog.classList.remove("hidden"); bar.style.width = "0";
+  const t0 = performance.now();
+  xhr.upload.onprogress = (e) => {
+    if (!e.lengthComputable) return;
+    bar.style.width = (100 * e.loaded / e.total).toFixed(1) + "%";
+    const speed = e.loaded / Math.max(1, (performance.now() - t0) / 1000);
+    st.textContent = `${t("uploading")} ${files.length} · ${fmtSize(e.loaded)} / ${fmtSize(e.total)} · ${fmtSize(speed)}/s`;
+  };
+  xhr.onload = () => {
+    prog.classList.add("hidden");
+    if (xhr.status === 200) { st.textContent = `${t("uploaded")}: ${files.length} (${fmtSize(total)})`; vibrate(20); loadFiles(); }
+    else st.textContent = xhr.responseText || "Error";
+  };
+  xhr.onerror = () => { prog.classList.add("hidden"); st.textContent = t("offline"); };
+  xhr.open("POST", "/api/upload/received");
+  if (token) xhr.setRequestHeader("X-Token", token);
+  xhr.send(fd);
+}
+function fileRow(area, f, canDelete) {
+  const qTok = token ? "?t=" + encodeURIComponent(token) : "";
+  const url = `/api/files/${area}/${encodeURIComponent(f.name)}`;
+  const div = document.createElement("div"); div.className = "item";
+  div.innerHTML = `<div class="name">${esc(f.name)}<small>${fmtSize(f.size)} · ${new Date(f.mtime * 1000).toLocaleString()}</small></div>
+    <a href="${url}${qTok}" download="${esc(f.name)}">${t("download")}</a>${canDelete ? `<button>${t("del")}</button>` : ""}`;
+  if (canDelete) div.querySelector("button").onclick = async () => { await api(url, { method: "DELETE" }); loadFiles(); };
+  return div;
+}
+function fill(el, rows) { el.innerHTML = ""; if (!rows.length) el.innerHTML = `<p class="muted">${t("empty")}</p>`; rows.forEach((r) => el.appendChild(r)); }
+async function loadFiles() {
+  try {
+    const [shelf, rec] = await Promise.all([api("/api/files/shelf").then((r) => r.json()), api("/api/files/received").then((r) => r.json())]);
+    fill($("#shelf"), shelf.map((f) => fileRow("shelf", f, false)));
+    fill($("#received"), rec.slice(0, 30).map((f) => fileRow("received", f, true)));
+  } catch {}
+  loadClips();
+}
+function copyLocal(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  const ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
+  return Promise.resolve();
+}
+async function loadClips() {
+  try {
+    const items = await api("/api/clip").then((r) => r.json());
+    fill($("#clips"), items.slice(0, 40).map((it) => {
+      const div = document.createElement("div"); div.className = "item";
+      if (it.type === "text") {
+        div.innerHTML = `<div class="clip-text">${it.pinned ? "📌 " : ""}${esc(it.value)}</div><button>📌</button>`;
+        div.querySelector(".clip-text").onclick = () => copyLocal(it.value).then(() => toast(t("copied")));
+      } else {
+        const qTok = token ? "?t=" + encodeURIComponent(token) : "";
+        const links = it.value.map((f, i) => f.dir || f.missing ? `<span class="muted">${esc(f.name)} (${t("folder")})</span>`
+          : `<a href="/api/clip/${it.id}/${i}${qTok}" download>${esc(f.name)} · ${fmtSize(f.size)}</a>`).join("<br>");
+        div.innerHTML = `<div class="name" style="white-space:normal">📎 ${it.value.length} ${t("files")}<br>${links}</div><button>📌</button>`;
+      }
+      div.querySelector("button").onclick = async () => { await api("/api/clip", { method: "POST", json: { pin: it.id, value: !it.pinned } }); loadClips(); };
+      return div;
+    }));
+  } catch {}
+}
+$("#clip-send").onclick = () => { const s = $("#clip-in").value; if (s) { send({ t: "clipset", s }); toast(t("sent")); } };
+$("#clip-paste").onclick = () => { const s = $("#clip-in").value; if (s) { send({ t: "clipset", s, paste: true }); toast(t("sent")); } };
+
+/* ---------- botones personalizables ---------- */
+let macros = [], group = LS.get("group", "slides"), editing = false, editId = null;
+const GROUPS = ["slides", "movies", "games", "work", "apps", "custom"];
+function renderMacros() {
+  const gEl = $("#groups"); if (!gEl) return;
+  gEl.innerHTML = "";
+  GROUPS.forEach((g) => {
+    const b = document.createElement("button"); b.textContent = t("g_" + g);
+    b.classList.toggle("on", g === group);
+    b.onclick = () => { group = g; LS.set("group", g); renderMacros(); };
+    gEl.appendChild(b);
+  });
+  const grid = $("#macros"); grid.innerHTML = "";
+  const list = macros.filter((m) => (m.group || "custom") === group);
+  if (!list.length) grid.innerHTML = `<p class="muted" style="grid-column:1/-1">${t("empty")}</p>`;
+  list.forEach((m) => {
+    const b = document.createElement("button");
+    if (editing) b.classList.add("edit");
+    b.innerHTML = `<span class="ic">${esc(m.icon || "★")}</span><span>${esc(m.label)}</span>`;
+    b.onclick = () => editing ? openEditor(m) : (send({ t: "macro", id: m.id }), vibrate());
+    grid.appendChild(b);
+  });
+  $("#m-edit").textContent = editing ? t("done") : t("edit");
+  const sel = $("#m-group"); sel.innerHTML = GROUPS.map((g) => `<option value="${g}">${esc(t("g_" + g))}</option>`).join("");
+}
+$("#m-edit").onclick = () => { editing = !editing; renderMacros(); };
+$("#m-add").onclick = () => openEditor(null);
+const TAGS = { "texto:": "text", "text:": "text", "abrir:": "open", "open:": "open", "web:": "url", "url:": "url", "teclas:": "keys", "keys:": "keys" };
+function toActions(type, value) {
+  const parts = value.split(/\s+;\s+/).map((s) => s.trim()).filter(Boolean);
+  return parts.map((p) => {
+    const w = p.match(/^(wait|espera)\s+(\d+)$/i); if (w) return { wait: +w[2] };
+    const tag = Object.keys(TAGS).find((k) => p.toLowerCase().startsWith(k));
+    if (tag) return { [TAGS[tag]]: p.slice(tag.length).trim() };
+    return { [type]: p };
+  });
+}
+function fromActions(acts) {
+  const type = Object.keys(acts[0] || { keys: "" })[0];
+  const val = acts.map((a) => { const [k, v] = Object.entries(a)[0]; return k === "wait" ? `wait ${v}` : k === type ? v : `${{ text: "texto", open: "abrir", url: "web", keys: "teclas" }[k]}: ${v}`; }).join(" ; ");
+  return { type: type === "wait" ? "keys" : type, val };
+}
+function openEditor(m) {
+  editId = m ? m.id : null;
+  $("#m-label").value = m ? m.label : ""; $("#m-icon").value = m ? m.icon : "★";
+  $("#m-group").value = m ? m.group : (group || "custom");
+  const fa = fromActions(m ? m.actions : [{ keys: "" }]);
+  $("#m-type").value = fa.type; $("#m-value").value = fa.val;
+  $("#m-del").classList.toggle("hidden", !m);
+  $("#m-dialog").showModal();
+}
+$("#m-dialog").addEventListener("close", async () => {
+  const rv = $("#m-dialog").returnValue;
+  if (rv === "cancel" || !rv) return;
+  let list = macros.slice();
+  if (rv === "delete") list = list.filter((x) => x.id !== editId);
+  else {
+    const item = { id: editId || Math.random().toString(16).slice(2, 10), label: $("#m-label").value.trim() || "★",
+      icon: $("#m-icon").value.trim() || "★", group: $("#m-group").value, actions: toActions($("#m-type").value, $("#m-value").value) };
+    const i = list.findIndex((x) => x.id === editId);
+    if (i >= 0) list[i] = item; else list.push(item);
+  }
+  try { const r = await api("/api/macros", { method: "PUT", json: list }).then((r) => r.json()); macros = r.macros; renderMacros(); }
+  catch (e) { toast(e.message); }
+});
+
+/* ---------- PC ---------- */
+function renderStats(s) {
+  const tile = (v, label, pct) => `<div class="tile4"><i style="height:${Math.max(0, Math.min(100, pct || 0))}%"></i><b>${v}</b><span>${label}</span></div>`;
+  const up = s.uptime ? `${Math.floor(s.uptime / 86400)}d ${Math.floor(s.uptime % 86400 / 3600)}h` : "";
+  const html = tile(Math.round(s.cpu) + "%", t("cpu"), s.cpu) + tile(Math.round(s.ram) + "%", t("ram"), s.ram)
+    + (s.disk !== undefined ? tile(Math.round(s.disk) + "%", t("disk"), s.disk) : "")
+    + (s.battery ? tile(s.battery.percent + "%", t("battery"), s.battery.percent) : tile(up, t("uptime"), 0));
+  $("#stats").innerHTML = html; $("#np-stats").innerHTML = html;
+  if (s.host) { $("#host").textContent = s.host; $("#pc-name").textContent = s.host; }
+}
+$$("[data-power]").forEach((b) => {
+  let timer = null, startT = 0;
+  const fillEl = b.querySelector(".fill");
+  const HOLD = b.dataset.power === "lock" || b.dataset.power === "cancel" || b.dataset.power === "screenoff" ? 500 : 1500;
+  const stop = () => { clearInterval(timer); timer = null; fillEl.style.transform = "scaleX(0)"; };
+  const begin = (e) => {
+    e.preventDefault(); startT = performance.now();
+    timer = setInterval(() => {
+      const p = (performance.now() - startT) / HOLD; fillEl.style.transform = `scaleX(${Math.min(1, p)})`;
+      if (p >= 1) { stop(); send({ t: "power", a: b.dataset.power }); vibrate(40); toast("✓"); }
+    }, 30);
+  };
+  b.addEventListener("pointerdown", begin);
+  ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => b.addEventListener(ev, () => { if (timer) { stop(); toast(t("holdIt")); } }));
+  b.addEventListener("contextmenu", (e) => e.preventDefault());
+});
+function segBind(id, val, onSet) {
+  const btns = $$(`#${id} button`);
+  const mark = (v) => btns.forEach((b) => b.classList.toggle("on", b.dataset.v === String(v)));
+  mark(val);
+  btns.forEach((b) => (b.onclick = () => { mark(b.dataset.v); onSet(b.dataset.v); vibrate(5); }));
+}
+segBind("seg-speed", cfg.sens, (v) => { cfg.sens = +v; LS.set("sens", cfg.sens); });
+segBind("seg-scroll", cfg.scroll, (v) => { cfg.scroll = +v; LS.set("scroll", cfg.scroll); });
+const look = LS.get("look", "frost");
+document.body.classList.toggle("dark", look === "dark");
+segBind("seg-look", look, (v) => { LS.set("look", v); document.body.classList.toggle("dark", v === "dark"); });
+$("#natural").checked = cfg.natural; $("#natural").onchange = () => { cfg.natural = $("#natural").checked; LS.set("natural", cfg.natural); };
+$("#unpair").onclick = () => { if (confirm(t("confirmUnpair"))) unpaired(); };
+$("#lang").onclick = () => { lang = lang === "es" ? "en" : "es"; LS.set("lang", lang); applyLang(); };
+
+/* ---------- cámara: este móvil como webcam del PC ---------- */
+const CAM_TXT = {
+  es: {
+    secureTitle: "Hace falta una conexión segura",
+    secureBody: "Safari y Chrome no dejan usar la cámara desde una dirección http. Abre la app una vez en modo seguro, acepta el aviso del certificado y la cámara se enciende sola.",
+    secureBtn: "Abrir en modo seguro",
+    denied: "No hay permiso para la cámara. Actívalo en Ajustes → Safari → Cámara y vuelve a intentarlo.",
+    noCam: "No encuentro ninguna cámara en este móvil.",
+    pcOff: "No hay conexión con el PC. Comprueba que Nega está abierto y en la misma Wi-Fi.",
+    camOff: "El PC no tiene cámara virtual. Instala OBS Studio en el PC y vuelve a intentarlo.",
+    starting: "Encendiendo la cámara…",
+    sending: "PC recibiendo ✓",
+    waiting: "Esperando al PC…",
+    ready: "El PC ya tiene la cámara «{d}». Elígela en Zoom, Meet o Teams.",
+    torch: "Linterna no disponible",
+    live: "Dejar de emitir",
+    slow: "La cámara no responde. Cierra las demás apps que la estén usando y vuelve a intentarlo.",
+  },
+  en: {
+    secureTitle: "A secure connection is needed",
+    secureBody: "Safari and Chrome block the camera on a plain http address. Open the app once in secure mode, accept the certificate warning and the camera starts by itself.",
+    secureBtn: "Open in secure mode",
+    denied: "No camera permission. Allow it in Settings → Safari → Camera and try again.",
+    noCam: "No camera found on this phone.",
+    pcOff: "Not connected to the PC. Check that Nega is open and on the same Wi-Fi.",
+    camOff: "The PC has no virtual camera. Install OBS Studio on the PC and try again.",
+    starting: "Starting the camera…",
+    sending: "PC receiving ✓",
+    waiting: "Waiting for the PC…",
+    ready: "The PC now has the camera «{d}». Pick it in Zoom, Meet or Teams.",
+    torch: "Torch not available",
+    live: "Stop streaming",
+    slow: "The camera is not responding. Close any other app using it and try again.",
+  },
+};
+const ct = (k, v) => {
+  const s = (CAM_TXT[lang] || CAM_TXT.es)[k] || CAM_TXT.es[k] || "";
+  return v ? s.replace("{d}", v) : s;
+};
+const cam = {
+  stream: null, track: null, ws: null, live: false, facing: "environment",
+  w: 0, h: 0, fps: 30, quality: 0.72, encodeMs: 0,
+  sent: 0, bytes: 0, skipped: 0, t0: 0, busy: false,
+  canvas: null, ctx: null, status: null, wake: null, toldDevice: false,
+  rvfc: 0, lastGrab: 0, loopTimer: null, tickTimer: null,
+};
+function camStats(text) { $("#cam-stats").textContent = text || ""; }
+function camNote(text) {
+  const n = $("#cam-note");
+  n.innerHTML = `<b>${esc(text)}</b>`;
+  n.classList.remove("hidden");
+}
+async function openCam() {
+  $("#cam").classList.remove("hidden");
+  $("#cam-note").classList.add("hidden");
+  camStats("");
+  if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    const port = window.info.camPort || (+(location.port || 80) + 1);
+    const url = `https://${location.hostname}:${port}/#t=${encodeURIComponent(token || "")}&cam=1`;
+    const n = $("#cam-note");
+    n.innerHTML = `<b>${esc(ct("secureTitle"))}</b>${esc(ct("secureBody"))}<button id="cam-secure">${esc(ct("secureBtn"))}</button>`;
+    n.classList.remove("hidden");
+    $("#cam-secure").onclick = () => { location.href = url; };
+    return;
+  }
+  await camStart();
+}
+/* al recargar o cerrar la pestaña, suelta la cámara (si no, el móvil la deja ocupada) */
+addEventListener("pagehide", () => { if (cam.live || cam.stream) camStop(true); });
+let camStarting = false;
+async function camStart() {
+  if (camStarting) return;
+  camStarting = true;
+  try { await camStartReal(); } finally { camStarting = false; }
+}
+async function camStartReal() {
+  camStop(true);
+  const [tw, th, tfps] = $("#cam-q").value.split("x").map(Number);
+  camNote(ct("starting"));
+  let stream;
+  try {
+    stream = await Promise.race([
+      navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: cam.facing,
+          width: { ideal: tw }, height: { ideal: th },
+          frameRate: { ideal: tfps, max: tfps },
+        },
+      }),
+      new Promise((_, rej) => setTimeout(() => { const e = new Error("slow"); e.name = "TimeoutError"; rej(e); }, 14000)),
+    ]);
+  } catch (e) {
+    const s = `${e.name} ${e.message}`;
+    camNote(/Timeout|slow/i.test(s) ? ct("slow")
+      : /NotAllowed|Permission|Security/i.test(s) ? ct("denied")
+      : /NotFound|Devices/i.test(s) ? ct("noCam")
+      : (e.message || ct("noCam")));
+    return;
+  }
+  cam.stream = stream;
+  const v = $("#cam-video");
+  v.srcObject = stream;
+  try { await v.play(); } catch {}
+  if (!v.videoWidth) await new Promise((r) => v.addEventListener("loadedmetadata", r, { once: true }));
+  const vw = v.videoWidth || tw, vh = v.videoHeight || th;
+  let w = Math.min(tw, vw); w -= w % 2;
+  let h = Math.round((w * vh) / vw); h -= h % 2;
+  cam.w = w; cam.h = h; cam.fps = tfps;
+  cam.canvas = document.createElement("canvas");
+  cam.canvas.width = w; cam.canvas.height = h;
+  cam.ctx = cam.canvas.getContext("2d", { alpha: false, desynchronized: true });
+  cam.track = stream.getVideoTracks()[0] || null;
+  $("#cam").classList.toggle("mirror", cam.facing === "user");
+  camTorchIcon();
+  camNote(ct("starting"));
+  await camOpenWs();
+  cam.live = true; cam.sent = 0; cam.bytes = 0; cam.skipped = 0; cam.busy = false;
+  cam.t0 = performance.now(); cam.lastGrab = 0;
+  camLoop(); camTick();
+  camWake();
+  $("#cam-badge").textContent = `${h}p · ${tfps} fps`;
+  $("#cam-note").classList.add("hidden");
+  $("#cam-live").classList.add("rec");
+  $("#cam-live").setAttribute("aria-label", ct("live"));
+}
+function camOpenWs() {
+  return new Promise((resolve) => {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const url = `${proto}://${location.host}/api/cam/ws?t=${encodeURIComponent(token || "")}`;
+    let s;
+    try { s = new WebSocket(url); } catch { camNote(ct("pcOff")); return resolve(); }
+    s.binaryType = "arraybuffer";
+    const fail = setTimeout(() => { if (s.readyState !== 1) { try { s.close(); } catch {} camNote(ct("pcOff")); resolve(); } }, 6000);
+    s.onopen = () => {
+      clearTimeout(fail);
+      cam.ws = s;
+      s.send(JSON.stringify({ t: "start", w: cam.w, h: cam.h, fps: cam.fps, name: guessName() }));
+      resolve();
+    };
+    s.onmessage = (e) => {
+      let m;
+      try { m = JSON.parse(e.data); } catch { return; }
+      if (m.t !== "cam") return;
+      cam.status = m;
+      /* solo es fatal si la cámara no llegó a abrirse; un fotograma suelto no */
+      if (m.error && !m.active) {
+        camNote(/virtual|cámara virtual|camera/i.test(m.error) ? ct("camOff") : m.error);
+        camStop(true);
+        return;
+      }
+      camShowStatus(m);
+    };
+    s.onerror = () => { clearTimeout(fail); camNote(ct("pcOff")); resolve(); };
+    s.onclose = () => {
+      if (cam.ws === s) cam.ws = null;
+      if (cam.live) { camNote(ct("pcOff")); camStop(true); }
+    };
+  });
+}
+function camShowStatus(st, fps, kbps) {
+  const f = fps != null ? fps : (st.fpsReal || 0);
+  const k = kbps != null ? kbps : (st.kbps || 0);
+  const head = st.stale ? ct("waiting") : ct("sending");
+  camStats(`${head} · ${cam.w}x${cam.h} · ${Math.round(f)} fps · ${(k / 1000).toFixed(1)} Mbps · ${Math.round(st.decodeMs || 0)} ms`);
+  $("#cam-badge").textContent = `${st.stale ? "⏸" : "●"} ${cam.h}p · ${cam.fps} fps`;
+  $("#cam-badge").classList.toggle("rec", !st.stale);
+  if (st.device && !cam.toldDevice) { cam.toldDevice = true; toast(ct("ready", st.device)); }
+}
+function camLoop() {
+  const v = $("#cam-video");
+  clearInterval(cam.loopTimer);
+  if (!v.requestVideoFrameCallback) {
+    cam.loopTimer = setInterval(camGrab, Math.max(16, 1000 / cam.fps));
+    return;
+  }
+  const step = (now) => {
+    if (!cam.live) return;
+    cam.rvfc = v.requestVideoFrameCallback(step);
+    if (now - cam.lastGrab >= 1000 / cam.fps - 1.5) { cam.lastGrab = now; camGrab(); }
+  };
+  cam.rvfc = v.requestVideoFrameCallback(step);
+}
+async function camGrab() {
+  const s = cam.ws;
+  if (!cam.live || !s || s.readyState !== 1) return;
+  if (cam.busy || s.bufferedAmount > 200000) { cam.skipped++; return; }
+  cam.busy = true;
+  const t0 = performance.now();
+  try {
+    cam.ctx.drawImage($("#cam-video"), 0, 0, cam.w, cam.h);
+    const blob = await new Promise((r) => cam.canvas.toBlob(r, "image/jpeg", cam.quality));
+    if (blob && cam.live && s.readyState === 1) {
+      s.send(blob);
+      cam.sent++; cam.bytes += blob.size;
+    }
+  } catch {}
+  cam.encodeMs = cam.encodeMs * 0.8 + (performance.now() - t0) * 0.2;
+  cam.busy = false;
+}
+function camTick() {
+  clearInterval(cam.tickTimer);
+  cam.tickTimer = setInterval(() => {
+    if (!cam.live) return;
+    const now = performance.now();
+    const span = Math.max(0.2, (now - cam.t0) / 1000);
+    const fps = cam.sent / span, kbps = (cam.bytes * 8) / 1000 / span;
+    if (cam.skipped > 2 && cam.quality > 0.5) cam.quality = Math.max(0.5, cam.quality - 0.06);
+    else if (cam.skipped === 0 && cam.quality < 0.78) cam.quality = Math.min(0.78, cam.quality + 0.015);
+    cam.skipped = 0; cam.sent = 0; cam.bytes = 0; cam.t0 = now;
+    camShowStatus(cam.status || {}, fps, kbps);
+    if (cam.ws && cam.ws.readyState === 1) cam.ws.send(JSON.stringify({ t: "stats" }));
+  }, 1000);
+}
+function camStop(keepOpen) {
+  cam.live = false;
+  clearInterval(cam.loopTimer); cam.loopTimer = null;
+  clearInterval(cam.tickTimer); cam.tickTimer = null;
+  const v = $("#cam-video");
+  try { if (cam.rvfc && v.cancelVideoFrameCallback) v.cancelVideoFrameCallback(cam.rvfc); } catch {}
+  cam.rvfc = 0;
+  try { if (cam.ws && cam.ws.readyState === 1) cam.ws.send(JSON.stringify({ t: "stop" })); } catch {}
+  try { if (cam.ws) cam.ws.close(); } catch {}
+  cam.ws = null;
+  try { cam.stream && cam.stream.getTracks().forEach((t) => t.stop()); } catch {}
+  cam.stream = null; cam.track = null;
+  try { cam.wake && cam.wake.release(); } catch {}
+  cam.wake = null;
+  v.srcObject = null;
+  cam.busy = false; cam.toldDevice = false; cam.status = null;
+  $("#cam-live").classList.remove("rec");
+  $("#cam-badge").textContent = "";
+  $("#cam-badge").classList.remove("rec");
+  $("#cam-torch").classList.add("hidden");
+  camStats("");
+  if (!keepOpen) { $("#cam").classList.add("hidden"); $("#cam-note").classList.add("hidden"); }
+}
+function camTorchIcon() {
+  const t = cam.track;
+  let has = false;
+  try { has = !!(t && t.getCapabilities && "torch" in t.getCapabilities()); } catch {}
+  $("#cam-torch").classList.toggle("hidden", !has);
+  let on = false;
+  try { on = !!(t && t.getSettings && t.getSettings().torch); } catch {}
+  cam.torch = on;
+  $("#cam-torch").classList.toggle("rec", on);
+}
+async function camWake() {
+  try {
+    if (!navigator.wakeLock) return;
+    cam.wake = await navigator.wakeLock.request("screen");
+    cam.wake.addEventListener("release", () => { cam.wake = null; });
+  } catch {}
+}
+document.addEventListener("visibilitychange", () => {
+  if (!cam.live) return;
+  if (document.hidden) return;
+  if (!cam.track || cam.track.readyState === "ended") { camStart(); return; }
+  if (!cam.wake) camWake();
+});
+if ($("#cam-open")) $("#cam-open").onclick = () => openCam();
+$("#cam-close").onclick = () => camStop();
+$("#cam-live").onclick = () => (cam.live ? camStop() : camStart());
+$("#cam-flip").onclick = () => {
+  cam.facing = cam.facing === "user" ? "environment" : "user";
+  if (cam.live) camStart();
+  else $("#cam").classList.toggle("mirror", cam.facing === "user");
+};
+$("#cam-q").onchange = () => { if (cam.live) camStart(); };
+$("#cam-torch").onclick = async () => {
+  const t = cam.track;
+  if (!t) return;
+  const on = !cam.torch;
+  try {
+    await t.applyConstraints({ advanced: [{ torch: on }] });
+    cam.torch = on;
+    $("#cam-torch").classList.toggle("rec", on);
+  } catch { toast(ct("torch")); }
+};
+
+/* ---------- arranque ---------- */
+async function start() {
+  $("#pair").classList.add("hidden");
+  if (!ws || ws.readyState !== 1) showSplash();
+  try {
+    const info = await api("/api/info").then((r) => r.json());
+    macros = info.macros; $("#host").textContent = info.host; window.info.lyrics = info.lyrics; $("#ver").textContent = `Nega ${info.version} · ${info.device}`;
+    window.info.camPort = info.camPort;
+    if (info.wol && info.wol.mac) {
+      LS.set("wol", info.wol);
+      if ($("#wol-meta")) $("#wol-meta").textContent = `${info.wol.mac} · ${info.wol.broadcast || "255.255.255.255"}`;
+    }
+  } catch (e) { if (!token) return; }
+  $("#app").classList.remove("hidden");
+  renderMacros(); show(LS.get("tab", "media")); connect();
+}
+if ($("#wol-btn")) $("#wol-btn").onclick = async () => {
+  try {
+    const r = await api("/api/wol", { method: "POST", json: {} }).then((x) => x.json());
+    toast(r.ok ? "⚡ Magic Packet enviado" : (r.msg || "Error WoL"));
+  } catch (e) { toast(e.message || "Error WoL"); }
+};
+(() => { const w = LS.get("wol", null); if (w && w.mac && $("#wol-meta")) $("#wol-meta").textContent = `${w.mac} · ${w.broadcast || ""}`; })();
+applyLang();
+$("#pair-name").value = guessName();
+const hashCode = (location.hash.match(/pair=(\d{6})/) || [])[1];
+if (hashCode) { showPair(); $("#pair-code").value = hashCode; pair(hashCode); }
+else if (token) start().then(() => { if (bootCam) { bootCam = false; openCam(); } });
+else if (standalone) showPair();        /* ya está en el inicio: directo al código */
+else showInstall();                    /* primera visita: primero se añade a inicio */
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
