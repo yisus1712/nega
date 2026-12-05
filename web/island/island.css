@@ -84,8 +84,9 @@ body.pos-derecha #island { left: auto; right: 14px; transform: none; }
 .c-icon.hide { display: none; }
 .c-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; opacity: .92; }
 /* Lo que no cabe no se desplaza: baja a una segunda línea y se lee entero */
-#island.wide.two-line { width: 382px; height: 50px; }
-#island.wide-sm.two-line { width: 332px; height: 50px; }
+/* solo cerrada: abierta la isla tiene su propio tamaño */
+#island:not(.open).wide.two-line { width: 382px; height: 50px; }
+#island:not(.open).wide-sm.two-line { width: 332px; height: 50px; }
 #island.wide.two-line .c-text, #island.wide-sm.two-line .c-text { white-space: normal; display: -webkit-box;
   -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: clip; line-height: 1.22; }
 #island.toast .c-text { white-space: normal; display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; }
