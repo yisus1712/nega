@@ -84,9 +84,7 @@ def main():
             r = _req.Request(f"http://127.0.0.1:{srv.port}/api/local/action", data=payload, headers={"Content-Type": "application/json"})
             _req.urlopen(r, timeout=3).read()
             return
-        from .island import open_panel
-        print("Nega ya está abierto. Abro el panel.")
-        open_panel(panel_url)
+        print("Nega ya está abierto.")
         return
 
     ready = threading.Event()
@@ -116,9 +114,9 @@ def main():
     print(f"  Panel:  {panel_url}")
     print("Cierra esta ventana o usa 'Salir de Nega' (clic derecho en la isla) para terminar.")
 
-    if not args.sin_panel:
-        from .island import open_panel
-        open_panel(panel_url)
+    # El panel (/panel) ya no se abre solo al arrancar: las isla y el dock son
+    # suficientes. Se abre desde la isla, el menú del icono de la bandeja o el
+    # navegador cuando el usuario lo pide (--abrir-ajustes sigue abriendo ajustes).
 
     if args.sin_isla:
         srv.island_on = False

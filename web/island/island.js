@@ -242,6 +242,7 @@ function targetBox() {
   } else if (island.classList.contains("idle-md")) {
     tw = isFloat ? 174 : 162; th = isFloat ? 42 : 30;
   }
+  if (!isOpen && island.classList.contains("two-line")) th = Math.max(th, 50);
   const w = Math.ceil(tw * sc), h = Math.ceil(th * sc);
   const mg = Number.isFinite(+S.sideMargin) ? +S.sideMargin : 14;
   const isSlimBox = !isOpen && (island.classList.contains("slim") || island.classList.contains("ghost")) && !island.classList.contains("toast");
@@ -844,25 +845,21 @@ function setArt(m) {
    iPhone) en lugar de quedarse cortado con «…». No cambia el tamaño de la isla. */
 function setCompactText(el, txt) {
   if (!el) return;
-  if (el._txt === txt) return;          /* mismo texto: no reiniciamos el deslizamiento */
+  if (el._txt === txt) return;          /* mismo texto: no se recoloca nada */
   el._txt = txt;
-  el.classList.remove("mq");
-  el.style.removeProperty("--mq");
-  if (!txt) { el.textContent = ""; return; }
-  el.innerHTML = `<span class="mq-in">${esc(txt)}</span>`;
-  const inner = el.firstElementChild;
-  if (!inner) return;
+  el.textContent = txt || "";
+  if (!txt) { island.classList.remove("two-line"); return; }
   requestAnimationFrame(() => {
-    if (open || !el.isConnected || el.firstElementChild !== inner) return;
-    const room = el.clientWidth;
-    const over = Math.ceil(inner.scrollWidth - room);
-    if (room > 30 && over > 6) {
-      el.style.setProperty("--mq", `-${over}px`);
-      /* ~32 px/s en el recorrido y mínimo 6 s: antes iba tan rápido que no daba
-         tiempo a leer el final del título. */
-      el.style.setProperty("--mqd", `${Math.min(32, Math.max(6, over / 11)).toFixed(1)}s`);
-      el.classList.add("mq");
-    }
+    if (open || !el.isConnected) return;
+    /* Sin desplazamiento: si el texto no cabe en una línea baja a una segunda y se
+       queda quieto. Se mide forzando una línea un instante para no encoger y volver
+       a crecer la burbuja con cada cambio de letra (eso mareaba). */
+    const tenia = island.classList.contains("two-line");
+    el.style.whiteSpace = "nowrap";
+    const over = Math.ceil(el.scrollWidth - el.clientWidth);
+    el.style.whiteSpace = "";
+    const dos = el.clientWidth > 30 && over > 6;
+    if (dos !== tenia) island.classList.toggle("two-line", dos);
   });
 }
 
