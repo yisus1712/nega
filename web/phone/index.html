@@ -25,7 +25,7 @@
    y el CSS viejos (el código salía invisible) aunque el PC ya estuviera nuevo. */
 if ("caches" in window) {
   caches.keys().then(function (ks) {
-    ks.filter(function (k) { return !/^nega-v4$/.test(k); }).forEach(function (k) { caches.delete(k); });
+    ks.filter(function (k) { return !/^nega-v6$/.test(k); }).forEach(function (k) { caches.delete(k); });
   }).catch(function () {});
 }
 </script>
@@ -164,7 +164,7 @@ if ("caches" in window) {
     <section class="tab" id="tab-screen">
       <div class="seg" role="tablist"><button data-sub="mouse" data-i18n="trackpad">Trackpad</button><button class="on" data-sub="screen" data-i18n="tScreen">Pantalla</button></div>
       <div id="screen-box"><img id="screen-img" alt="" draggable="false"></div>
-      <button id="scr-exit" class="hidden" aria-label="Cerrar pantalla completa">✕</button>
+      <button id="scr-exit" class="hidden" aria-label="Salir de pantalla completa"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div class="mbar">
         <button id="scr-toggle" class="light" data-i18n="watch">Ver pantalla</button>
         <button id="scr-full" class="sq" aria-label="Pantalla completa"><svg viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/></svg></button>
@@ -174,7 +174,7 @@ if ("caches" in window) {
           <option value="move" data-i18n="tapMove">Toque = mover</option>
         </select>
       </div>
-      <p class="muted small" data-i18n="screenHelp">Toca para hacer clic donde toques. Mantén pulsado para clic derecho. Doble toque: zoom; en pantalla completa arrastra para moverte. Solo se ve mientras esta pestaña está abierta.</p>
+      <p class="muted small" data-i18n="screenHelp">Toca para hacer clic donde toques. Mantén pulsado para clic derecho. En pantalla completa el dedo es el ratón: arrastra para moverlo, toca para clic izquierdo y mantén pulsado para clic derecho. Solo se ve mientras esta pestaña está abierta.</p>
     </section>
 
     <!-- Apps del PC -->

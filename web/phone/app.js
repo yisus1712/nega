@@ -16,7 +16,7 @@ const EN = {
   padHint: "Slide to move · tap to click · two fingers: right click and scroll · double tap and drag to select",
   left: "Left", right: "Right", keyboard: "Keyboard", sendText: "Send text",
   watch: "Watch screen", stop: "Stop", tapClick: "Tap = click", tapMove: "Tap = move",
-  screenHelp: "Tap to click where you tap. Long press for right click. Double tap to zoom; in full screen drag to pan. The screen is only streamed while this tab is open.",
+  screenHelp: "Tap to click where you tap. Long press for right click. In full screen your finger is the mouse: drag to move it, tap for left click and long press for right click. The screen is only streamed while this tab is open.",
   nothing: "Nothing playing", toPC: "Send to PC", choose: "Choose photos or files", fromPC: "From the PC (Shelf)",
   clipboard: "Clipboard", clipPh: "Type or paste here to send it to the PC clipboard", copyPC: "Copy on PC", pastePC: "Paste on PC",
   clipHelp: "What you copy on the PC shows up below. Tap a text to copy it here, or a file to download it.",
@@ -484,52 +484,70 @@ $("#scr-zoom").onclick = () => $("#screen-box").classList.toggle("zoom");
 
 /* ---------- pantalla grande: pantalla completa, zoom y arrastre ---------- */
 const screenBox = $("#screen-box");
-let scrZoom = 1, scrX = 0, scrY = 0, pinch0 = 0, pinchZ0 = 1, panP = null, lastTap = 0;
+let scrZoom = 1, scrX = 0, scrY = 0, lastTap = 0, fsT = null, fsHold = null;
 function applyScr() { img.style.transform = `translate(${scrX}px, ${scrY}px) scale(${scrZoom})`; }
 function isFull() { const b = document.getElementById("screen-box"); return !!(b && b.classList.contains("full")); }
-function clampPan() {
-  const r = img.getBoundingClientRect();
-  const mx = Math.max(0, (r.width - innerWidth) / 2) + 30;
-  const my = Math.max(0, (r.height - innerHeight) / 2) + 30;
-  scrX = Math.max(-mx, Math.min(mx, scrX));
-  scrY = Math.max(-my, Math.min(my, scrY));
+let exitPulse = 0;
+function pulseExit() {
+  const b = $("#scr-exit");
+  if (!b) return;
+  b.classList.add("lit");
+  clearTimeout(exitPulse);
+  exitPulse = setTimeout(() => b.classList.remove("lit"), 1500);
 }
 function exitFull() {
   if (!isFull()) return;
   screenBox.classList.remove("full");
+  document.body.classList.remove("screenfull");
+  clearTimeout(fsHold); fsT = null;
   $("#scr-exit").classList.add("hidden");
   scrZoom = 1; scrX = 0; scrY = 0; applyScr();
   if (document.fullscreenElement) { try { document.exitFullscreen(); } catch {} }
 }
 function enterFull() {
   screenBox.classList.add("full");
+  document.body.classList.add("screenfull");
   $("#scr-exit").classList.remove("hidden");
-  applyScr(); vibrate(6);
+  scrZoom = 1; scrX = 0; scrY = 0; applyScr();
+  pulseExit(); vibrate(6);
   if (!screenOn) { screenOn = true; $("#scr-toggle").textContent = t("stop"); screenLoop(); }
   if (screenBox.requestFullscreen) { try { screenBox.requestFullscreen({ navigationUI: "hide" }).catch(() => {}); } catch {} }
 }
 $("#scr-full").onclick = () => (isFull() ? exitFull() : enterFull());
 $("#scr-exit").onclick = exitFull;
 document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) exitFull(); });
-const d2 = (tt) => Math.hypot(tt[0].clientX - tt[1].clientX, tt[0].clientY - tt[1].clientY);
+/* en pantalla completa el dedo es el ratón: arrastrar mueve, tocar es clic
+   izquierdo y dejar pulsado es clic derecho */
 screenBox.addEventListener("touchstart", (e) => {
   if (!isFull()) return;
-  if (e.touches.length === 2) { pinch0 = d2(e.touches); pinchZ0 = scrZoom; panP = null; screenBox.classList.add("zooming"); }
-  else if (e.touches.length === 1 && scrZoom > 1) { panP = { x: e.touches[0].clientX, y: e.touches[0].clientY }; screenBox.classList.add("zooming"); }
+  pulseExit();
+  if (e.touches.length !== 1) { clearTimeout(fsHold); fsT = null; return; }
+  const p = e.touches[0], now = performance.now();
+  fsT = { x: p.clientX, y: p.clientY, sx: p.clientX, sy: p.clientY, t: now, lastT: now, moved: false, held: false };
+  clearTimeout(fsHold);
+  fsHold = setTimeout(() => {
+    if (fsT && !fsT.moved) { fsT.held = true; send({ t: "click", b: "right" }); vibrate(14); }
+  }, 520);
 }, { passive: true });
 screenBox.addEventListener("touchmove", (e) => {
-  if (!isFull()) return;
-  if (e.touches.length === 2 && pinch0) {
-    scrZoom = Math.max(1, Math.min(4, pinchZ0 * (d2(e.touches) / pinch0)));
-    if (scrZoom === 1) { scrX = 0; scrY = 0; }
-    applyScr();
-  } else if (panP && e.touches.length === 1) {
-    scrX += e.touches[0].clientX - panP.x; scrY += e.touches[0].clientY - panP.y;
-    panP = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-    clampPan(); applyScr();
-  }
+  if (!isFull() || !fsT || e.touches.length !== 1) return;
+  const p = e.touches[0], now = performance.now(), dt = now - fsT.lastT;
+  const dx = p.clientX - fsT.x, dy = p.clientY - fsT.y;
+  fsT.x = p.clientX; fsT.y = p.clientY; fsT.lastT = now;
+  if (!fsT.moved && Math.hypot(p.clientX - fsT.sx, p.clientY - fsT.sy) > 8) { fsT.moved = true; clearTimeout(fsHold); }
+  if (!fsT.moved) return;
+  const g = gain(Math.hypot(dx, dy), dt);
+  acc.x += dx * g; acc.y += dy * g; queue();
 }, { passive: true });
-screenBox.addEventListener("touchend", () => { pinch0 = 0; panP = null; screenBox.classList.remove("zooming"); });
+screenBox.addEventListener("touchend", () => {
+  if (!isFull()) return;
+  clearTimeout(fsHold);
+  if (!fsT) return;
+  const quick = performance.now() - fsT.t < 300;
+  if (!fsT.held && !fsT.moved && quick) { send({ t: "click", b: "left" }); vibrate(5); }
+  fsT = null;
+}, { passive: true });
+screenBox.addEventListener("touchcancel", () => { clearTimeout(fsHold); fsT = null; });
 function ripple(cx, cy) {
   const d = document.createElement("div");
   d.className = "ripple"; d.style.left = cx + "px"; d.style.top = cy + "px";
@@ -543,17 +561,19 @@ const norm = (cx, cy) => {
   return { x: Math.max(0, Math.min(1, (cx - r.left) / r.width)), y: Math.max(0, Math.min(1, (cy - r.top) / r.height)) };
 };
 img.addEventListener("touchstart", (e) => {
+  if (isFull()) { sTouch = null; clearTimeout(sHold); return; }
   if (e.touches.length !== 1) { sTouch = null; clearTimeout(sHold); return; }
   const p = e.touches[0]; sTouch = { x: p.clientX, y: p.clientY, time: performance.now(), held: false };
   clearTimeout(sHold);
   sHold = setTimeout(() => { if (sTouch) { sTouch.held = true; const n = norm(sTouch.x, sTouch.y); send({ t: "tap", ...n, b: "right" }); vibrate(15); } }, 550);
 }, { passive: true });
 img.addEventListener("touchmove", (e) => {
+  if (isFull()) return;
   if (sTouch && Math.hypot(e.touches[0].clientX - sTouch.x, e.touches[0].clientY - sTouch.y) > 10) { sTouch = null; clearTimeout(sHold); }
 }, { passive: true });
 img.addEventListener("touchend", () => {
   clearTimeout(sHold);
-  if (!sTouch || sTouch.held) { sTouch = null; return; }
+  if (isFull() || !sTouch || sTouch.held) { sTouch = null; return; }
   const now = performance.now();
   /* doble toque = ampliar / reducir */
   if (now - lastTap < 300) {
@@ -571,7 +591,7 @@ img.addEventListener("touchend", () => {
   sTouch = null;
 });
 img.addEventListener("pointerup", (e) => {
-  if (e.pointerType !== "mouse") return;
+  if (isFull() || e.pointerType !== "mouse") return;
   send({ t: "tap", ...norm(e.clientX, e.clientY), b: $("#scr-mode").value === "click" ? "left" : null });
   ripple(e.clientX, e.clientY);
 });

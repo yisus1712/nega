@@ -383,17 +383,20 @@ header { padding-left: calc(14px + env(safe-area-inset-left, 0px)); padding-righ
 /* ---------- pantalla del PC en grande ---------- */
 #screen-box { position: relative; }
 #screen-box #screen-img { transition: transform .16s ease-out; }
-#screen-box.full { position: fixed; inset: 0; z-index: 90; border-radius: 0; padding: 0;
+#screen-box.full { position: fixed; inset: 0; z-index: 200; border-radius: 0; padding: 0;
   display: flex; align-items: center; justify-content: center; overflow: hidden;
   touch-action: none; border: 0;
   background: #000 !important; box-shadow: none !important;
   -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 #screen-box.full #screen-img { width: 100%; max-width: none; transform-origin: center center; will-change: transform; }
 #screen-box.full.zooming #screen-img { transition: none; }
-#scr-exit { position: fixed; z-index: 92; top: calc(10px + env(safe-area-inset-top, 0px)); right: calc(12px + env(safe-area-inset-right, 0px));
-  width: 46px; height: 46px; padding: 0; border-radius: 23px; display: grid; place-items: center; font-size: 16px;
-  background: rgba(22, 22, 26, .74); color: #fff; border: 1px solid rgba(255, 255, 255, .22);
-  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }
+#scr-exit { position: fixed; z-index: 210; top: calc(10px + env(safe-area-inset-top, 0px)); left: calc(10px + env(safe-area-inset-left, 0px)); right: auto;
+  width: 40px; height: 40px; padding: 0; border-radius: 20px; display: grid; place-items: center;
+  background: rgba(18, 18, 22, .46); color: #fff; border: 1px solid rgba(255, 255, 255, .14);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: none;
+  opacity: .32; transition: opacity .28s ease; }
+#scr-exit svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+#scr-exit.lit, #scr-exit:active { opacity: .95; }
 #scr-exit.hidden { display: none; }
 .ripple { position: fixed; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; pointer-events: none; z-index: 95;
   background: radial-gradient(circle, rgba(255, 255, 255, .55), rgba(255, 255, 255, 0) 70%);
@@ -444,3 +447,16 @@ header { padding-left: calc(14px + env(safe-area-inset-left, 0px)); padding-righ
 .cam-note b { display: block; font-size: 17px; margin-bottom: 6px; }
 .cam-note button { margin-top: 14px; width: 100%; height: 52px; border-radius: 999px; font-size: 16px;
   font-weight: 700; background: #f4f5f6; color: #000; }
+
+/* ---------- barra de pestañas: icono y texto centrados en su hueco ---------- */
+nav button { justify-content: center; text-align: center; }
+nav button .ic { width: 26px; height: 26px; display: grid; place-items: center; }
+nav button .ic svg { width: 23px; height: 23px; display: block; }
+nav button > span:last-child { display: block; width: 100%; text-align: center; line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- pantalla completa de verdad: solo la pantalla del PC ---------- */
+body.screenfull header, body.screenfull nav { display: none !important; }
+body.screenfull main { padding: 0 !important; overflow: hidden; }
+body.screenfull #tab-screen .seg, body.screenfull #tab-screen .mbar,
+body.screenfull #tab-screen > p { display: none !important; }
