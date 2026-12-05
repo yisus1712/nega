@@ -856,6 +856,38 @@ function setArt(m) {
 }
 /* El texto largo se desliza de lado a lado dentro de la burbuja (como en la isla de
    iPhone) en lugar de quedarse cortado con «…». No cambia el tamaño de la isla. */
+/* Una sola línea siempre: si el texto no cabe, se desliza despacio solo lo que falta,
+   se queda un momento con el final a la vista y vuelve. La distancia se mide del texto
+   de verdad (y se vuelve a medir cuando la burbuja cambia de ancho), no a ojo. */
+function startMarquee(line, over) {
+  const dist = over + 8;                 /* un pelín de aire tras la última letra */
+  const speed = 16;                      /* px por segundo: lento, se lee bien */
+  /* la animación CSS dedica el 76 % del ciclo a moverse (el resto son pausas),
+     así que se alarga para que la velocidad real sea la de arriba */
+  const dur = Math.max(3, (dist / speed) / 0.76);
+  line.style.setProperty("--mx", `-${dist}px`);
+  line.style.animationDuration = `${dur.toFixed(2)}s`;
+  line.classList.add("marq");
+  line._over = over;
+}
+
+function fitCompactLine(el) {
+  if (!el || open) return;
+  const line = el.querySelector(".c-line");
+  if (!line) return;
+  const w = el.clientWidth;
+  if (!w) return;
+  const over = Math.ceil(line.getBoundingClientRect().width - w);
+  if (over <= 4) {
+    line.classList.remove("marq");
+    line._over = 0;
+    line.style.transform = "";
+    return;
+  }
+  if (line.classList.contains("marq") && line._over === over) return;   /* ya está bien medido */
+  startMarquee(line, over);
+}
+
 function setCompactText(el, txt) {
   if (!el) return;
   if (el._txt === txt) return;          /* mismo texto: no se recoloca nada */
@@ -863,21 +895,16 @@ function setCompactText(el, txt) {
   el.textContent = "";
   island.classList.remove("two-line");
   if (!txt) return;
-  /* Una sola línea siempre: si el texto no cabe, se desliza despacio de lado a lado
-     (antes bajaba a dos líneas y la burbuja crecía). */
   const line = document.createElement("span");
   line.className = "c-line";
-  line.textContent = txt;
+  const tx = document.createElement("span");
+  tx.className = "c-tx";           /* entra con un fundido corto, no de golpe */
+  tx.textContent = txt;
+  line.appendChild(tx);
   el.appendChild(line);
-  requestAnimationFrame(() => {
-    if (open || !el.isConnected) return;
-    const over = Math.ceil(line.scrollWidth - el.clientWidth);
-    if (over > 6) {
-      line.style.setProperty("--mx", `-${over}px`);
-      line.style.animationDuration = `${Math.max(4, over / 26).toFixed(1)}s`;
-      line.classList.add("marq");   /* ~26 px por segundo: se lee sin marear */
-    }
-  });
+  requestAnimationFrame(() => requestAnimationFrame(() => fitCompactLine(el)));
+  clearTimeout(el._fitT);
+  el._fitT = setTimeout(() => fitCompactLine(el), 450);  /* cuando acaba de cambiar el ancho */
 }
 
 function renderCompact() {
@@ -2294,6 +2321,12 @@ window.addEventListener("blur", () => {
   setOpen(false);
 });
 window.addEventListener("keydown", (e) => { if (e.key === "Escape" && open) setOpen(false); });
+/* si la burbuja cambia de ancho (canción larga → corta, abrir/cerrar…), se vuelve a medir
+   el texto y la marquesina se ajusta a lo que sobra de verdad */
+try {
+  const cText = $("#c-text");
+  if (cText) new ResizeObserver(() => fitCompactLine(cText)).observe(cText);
+} catch {}
 wakeNotch(400);
 poll();
 setTimeout(() => shape(false), 600);
