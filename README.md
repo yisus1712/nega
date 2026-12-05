@@ -83,6 +83,10 @@ scripts/         instalador, accesos directos, compilación
 tests/           pruebas del backend
 ```
 
+## Referencia e inspiración
+
+La idea de la isla está tomada como referencia de **[NotchPixel](https://notchpixel.com/es/)** (*Dynamic Island* para Windows 11 y 10). Nega es un proyecto aparte, escrito desde cero y sin relación con ellos: no comparte código ni está afiliado de ninguna forma. Todo el mérito de la idea original es suyo.
+
 ## Notas
 
 - No hay nube: el servidor escucha solo en tu red local y cada móvil se vincula con un código de un solo uso.
