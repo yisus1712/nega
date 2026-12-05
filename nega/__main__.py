@@ -29,6 +29,14 @@ def _electron_bin(root):
             if alias.exists():
                 alias.unlink()
             os.link(exe, alias)
+            # sin la descripción que trae electron.exe («Electron»), el Administrador de
+            # tareas usa el nombre del archivo: Nega.exe
+            try:
+                from . import winres
+                if winres.has_version(alias):
+                    winres.strip(alias)
+            except Exception:
+                pass
             return alias
     except Exception:
         pass

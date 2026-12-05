@@ -12,6 +12,30 @@ static class NegaLauncher
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool CreateHardLinkW(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
 
+    [DllImport("version.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetFileVersionInfoSizeW(string lpFileName, IntPtr lpdwHandle);
+
+    // El Administrador de tareas enseña la descripción que el .exe lleva dentro («Python»),
+    // no el nombre del archivo. Se la quitamos una vez para que muestre Nega.exe.
+    static void SinDescripcion(string exe, string root)
+    {
+        try
+        {
+            if (GetFileVersionInfoSizeW(exe, IntPtr.Zero) == 0) return;
+            var psi = new ProcessStartInfo
+            {
+                FileName = exe,
+                Arguments = "-m nega.winres \"" + exe + "\"",
+                WorkingDirectory = root,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            using (var p = Process.Start(psi)) p.WaitForExit(3000);
+        }
+        catch { }
+    }
+
     static string Alias(string exe)
     {
         try
@@ -46,6 +70,7 @@ static class NegaLauncher
         }
 
         string pywRun = Alias(pyw);
+        SinDescripcion(pywRun, root);
 
         var sb = new StringBuilder("-m nega");
         foreach (string a in args)
