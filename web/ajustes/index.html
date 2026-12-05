@@ -884,17 +884,16 @@ Nega.exe --shelf archivo.zip`;
   const hasUpd = !!u.available && !applyingUpd;
   $("#updbar").classList.toggle("on", !!u.available);
   $("#updsb").classList.toggle("on", !!u.available);
-  const where = u.repo ? `${u.repo}` : "GitHub";
   if (u.available) {
     $("#updsb-tx").textContent = `Actualización (${u.latest || u.version || 1})`;
-    $("#updt").textContent = u.kind === "release" ? `Nueva versión: ${u.latest}` : "Hay cambios nuevos en GitHub";
-    $("#updp").textContent = `${where}${u.notes ? " · " + u.notes : ""}. Se descarga sola y Nega se reinicia en unos segundos; tus ajustes y archivos no se tocan.`;
-    $("#updabout").textContent = `${where}: ${u.notes || u.latest || "cambios pendientes"}`;
+    $("#updt").textContent = u.latest ? `Nueva versión: ${u.latest}` : "Hay una nueva versión disponible";
+    $("#updp").textContent = `${u.notes ? u.notes + ". " : ""}Se descarga sola y Nega se reinicia en unos segundos; tus ajustes y archivos no se tocan.`;
+    $("#updabout").textContent = u.notes || u.latest || "Cambios pendientes";
     $("#applyupd2").style.display = "";
   } else {
     $("#updabout").textContent = u.configured === false
-      ? (u.lastError || "Sin repositorio de GitHub todavía.")
-      : `Al día con ${where}${u.version ? " · v" + u.version : ""}.`;
+      ? (u.lastError || "No se pudo comprobar si hay una versión nueva.")
+      : `Tienes la última versión${u.version ? " · v" + u.version : ""}.`;
     $("#applyupd2").style.display = "none";
   }
   if (u.applying || applyingUpd) {
@@ -1342,7 +1341,9 @@ $("#wgeo").onclick = async () => { await act({ a: "geolocate" }); load(); };
   const list = ["#c1", "#c2"].map((x) => $(x)).filter((s) => s.value).map((s) => ({ name: s.options[s.selectedIndex].text, tz: s.value }));
   await act({ a: "set", key: "cities", value: list });
 }));
-go(localStorage.getItem("aj.s") || "general");
+const _wantUpd = new URLSearchParams(location.search).get("upd");
+go(_wantUpd ? "about" : (localStorage.getItem("aj.s") || "general"));
+if (_wantUpd) setTimeout(() => { const _ub = $("#updbar"); if (_ub) _ub.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, 350);
 load();
 setInterval(() => { if (!applyingUpd && !document.hidden) load(); }, 5000);
 </script>

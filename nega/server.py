@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import time
 import urllib.parse
 import webbrowser
@@ -375,10 +376,78 @@ class Server:
     STARTUP_LNK = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Nega.lnk"
     LEGACY_STARTUP_LNK = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Nega.lnk"
 
+    LOGON_TASK = "Nega"
+
+    def logon_task_active(self):
+        import subprocess
+        try:
+            r = subprocess.run(["schtasks", "/query", "/tn", self.LOGON_TASK], capture_output=True, timeout=6,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return r.returncode == 0
+        except Exception:
+            return False
+
+    def _logon_task(self, on):
+        """Tarea al iniciar sesión: Windows la lanza enseguida, mientras que los accesos de la
+        carpeta Inicio se retrasan hasta un minuto; además arranca con prioridad alta."""
+        import subprocess
+        import tempfile
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            if not on:
+                subprocess.run(["schtasks", "/delete", "/tn", self.LOGON_TASK, "/f"], capture_output=True, timeout=10, creationflags=flags)
+                return True
+            root = Path(__file__).resolve().parent.parent
+            exe = root / "Nega.exe"
+            has_exe = exe.exists()
+            cmd = str(exe if has_exe else Path(sys.executable))
+            args = "--sin-panel" if has_exe else "-m nega --sin-panel"
+            user = f"{os.environ.get('USERDOMAIN', '')}\\{os.environ.get('USERNAME', '')}".strip("\\")
+            xml = f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Nega</Description><Author>{user}</Author></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>6</Priority>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>{cmd}</Command><Arguments>{args}</Arguments><WorkingDirectory>{root}</WorkingDirectory></Exec></Actions>
+</Task>
+"""
+            fd, path = tempfile.mkstemp(suffix=".xml")
+            os.close(fd)
+            try:
+                Path(path).write_text(xml, encoding="utf-16")
+                r = subprocess.run(["schtasks", "/create", "/tn", self.LOGON_TASK, "/xml", path, "/f"],
+                                   capture_output=True, timeout=15, creationflags=flags)
+                return r.returncode == 0
+            finally:
+                try:
+                    os.unlink(path)
+                except Exception:
+                    pass
+        except Exception:
+            return False
+
     def set_autostart(self, on):
         lnk = self.STARTUP_LNK
         self.LEGACY_STARTUP_LNK.unlink(missing_ok=True)
         if not on:
+            self._logon_task(False)
+            lnk.unlink(missing_ok=True)
+            return
+        if self._logon_task(True):
+            # una sola vía de arranque: con la tarea, el acceso de Inicio sobra (y duplicaría Nega)
             lnk.unlink(missing_ok=True)
             return
         import comtypes
@@ -497,6 +566,7 @@ class Server:
         return web.json_response({"windows": wins, "pins": self.dock_pins(), "audio": self.state["audio"],
                                   "appCounts": self.unread, "startMenu": cfg.get("start_menu", "nega"), "clock": cfg.get("clock", "sistema"),
                                   "notifs": len(self.notifs.items), "dock": bool(cfg.get("dock")),
+                                  "update": self.state.get("update") or updater.cached_status(),
                                   "theme": cfg.get("theme", "negro"), "dockStyle": cfg.get("dock_style", "isla"),
                                   "dockPos": cfg.get("dock_pos", "abajo"),
                                   "dockMagnify": cfg.get("dock_magnify", True), "dockMagnifyScale": cfg.get("dock_magnify_scale", 150),
@@ -1254,7 +1324,7 @@ class Server:
             "received": str(self.store.received), "shelf": str(self.store.shelf),
             "shelfFiles": shelf_files[:60],
             "receivedFiles": recv_files[:20],
-            "dock": bool(cfg.get("dock")), "autostart": self.STARTUP_LNK.exists(),
+            "dock": bool(cfg.get("dock")), "autostart": self.STARTUP_LNK.exists() or self.logon_task_active(),
             "notifIsland": cfg.get("notif_island", True), "tabsHidden": cfg.get("tabs_hidden", []),
             "lyrics": self.lyrics_on(),
             "lyricsData": (self.lyrics if (self.lyrics_on() and self.lyrics and not self.lyrics.get("loading")) else None),
@@ -2214,8 +2284,8 @@ class Server:
                         st = await asyncio.to_thread(updater.check, cfg)
                         self.state["update"] = st
                         if st.get("available") and not prev.get("available"):
-                            self.notify("Actualización disponible: " +
-                                        str(st.get("latest") or "hay cambios en GitHub"))
+                            ver = str(st.get("latest") or "").strip()
+                            self.notify("Hay una nueva versión de Nega disponible" + (f": {ver}" if ver else ""))
                             await self.broadcast({"t": "state", **self.state, "clip": self._clip_head()})
                         if not st.get("available"):
                             self._auto_upd_at = None

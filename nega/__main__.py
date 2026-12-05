@@ -46,6 +46,61 @@ def _electron_bin(root):
     return alias
 
 
+HIGH_PRIORITY_CLASS = 0x00000080
+
+
+def _self_high():
+    """Prioridad alta del propio proceso con la API de Windows (psutil abre el proceso desde
+    fuera y en algunos casos el cambio no llega a aplicarse de verdad)."""
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        k32.SetPriorityClass(ctypes.c_void_p(k32.GetCurrentProcess()), HIGH_PRIORITY_CLASS)
+        return True
+    except Exception:
+        return False
+
+
+def _keep_high_priority():
+    """Reafirma la prioridad del proceso principal tras el arranque: Windows puede devolverla a
+    Normal mientras la app está en la fase de inicio de sesión."""
+    def run():
+        if not _self_high():
+            return
+        t0 = time.time()
+        for d in (0.6, 1.5, 3, 6, 10, 15, 22, 30):
+            time.sleep(max(0.0, d - (time.time() - t0)))
+            _self_high()
+        while True:
+            time.sleep(60)
+            if not _self_high():
+                return
+
+    threading.Thread(target=run, daemon=True, name="nega-prio-self").start()
+
+
+def _boost_priority(pid):
+    """Pone la isla (y sus procesos hijos) en prioridad alta sin bloquear el arranque."""
+    def run():
+        try:
+            import psutil
+            psutil.Process(pid).nice(psutil.HIGH_PRIORITY_CLASS)
+        except Exception:
+            return
+        for _ in range(25):   # la isla crea sus procesos durante los primeros segundos
+            time.sleep(0.4)
+            try:
+                for ch in psutil.Process(pid).children(recursive=True):
+                    try:
+                        ch.nice(psutil.HIGH_PRIORITY_CLASS)
+                    except Exception:
+                        pass
+            except Exception:
+                return
+
+    threading.Thread(target=run, daemon=True, name="nega-prio").start()
+
+
 def _port_busy(port):
     with socket.socket() as s:
         s.settimeout(0.3)
@@ -84,6 +139,10 @@ def main():
     ap.add_argument("--tile-state", default="ok", help="estado del tile: ok|warn|err|clear")
     ap.add_argument("--shelf", nargs="+", metavar="ARCHIVO", help="copiar archivo(s) al Estante de Nega")
     args = ap.parse_args()
+
+    # prioridad alta desde el primer instante: al entrar a Windows compite con todo el login
+    _self_high()
+    _keep_high_priority()
 
     from pathlib import Path
     from .server import Server
@@ -181,6 +240,7 @@ def main():
         p = subprocess.Popen([str(electron), str(root / "isla"), f"--port={srv.port}", f"--ppid={os.getpid()}", *extra],
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         procs.append(p)
+        _boost_priority(p.pid)
         return p
 
     if electron.exists() and not args.isla_clasica:
@@ -325,16 +385,24 @@ def main():
         def _setup_taskbar_and_watchdog():
             # si Nega se cerró mal con su barra puesta, o la vuelve a poner, o devuelve la de Windows
             try:
+                # si venía del acceso de la carpeta Inicio, pasa a tarea programada (arranca
+                # al instante al iniciar sesión en vez de esperar el retraso de Windows)
+                if srv.STARTUP_LNK.exists() and not srv.logon_task_active():
+                    srv.set_autostart(True)
+            except Exception:
+                pass
+            try:
                 from . import taskbar
                 taskbar.start_guard()
                 # proceso aparte que devuelve la barra de Windows si Nega muere de golpe
                 flags = 0x00000008 | 0x00000200 | 0x01000000  # DETACHED_PROCESS | NEW_PROCESS_GROUP | BREAKAWAY_FROM_JOB
                 try:
-                    subprocess.Popen([sys.executable.replace("python.exe", "pythonw.exe"), "-m", "nega.watchdog", str(os.getpid())],
-                                     cwd=str(root), creationflags=flags, close_fds=True)
+                    _wd = subprocess.Popen([sys.executable.replace("python.exe", "pythonw.exe"), "-m", "nega.watchdog", str(os.getpid())],
+                                           cwd=str(root), creationflags=flags, close_fds=True)
                 except OSError:
-                    subprocess.Popen([sys.executable.replace("python.exe", "pythonw.exe"), "-m", "nega.watchdog", str(os.getpid())],
-                                     cwd=str(root), creationflags=0x00000008 | 0x00000200, close_fds=True)
+                    _wd = subprocess.Popen([sys.executable.replace("python.exe", "pythonw.exe"), "-m", "nega.watchdog", str(os.getpid())],
+                                           cwd=str(root), creationflags=0x00000008 | 0x00000200, close_fds=True)
+                _boost_priority(_wd.pid)
                 if srv.store.config.get("dock"):
                     cfg = srv.store.config
                     mode = cfg.get("dock_autohide_mode")

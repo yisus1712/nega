@@ -121,6 +121,42 @@ def _uwp_child_exe(hwnd, parent_pid):
     return res[0]
 
 
+def _uwp_exe_by_title(title):
+    """App real de una ventana UWP minimizada: su CoreWindow queda arriba con el mismo título y
+    es de la app (SystemSettings.exe), no del host ApplicationFrameHost.exe."""
+    res = [""]
+    if not title:
+        return ""
+    hit = [False]
+
+    def cb(h, _):
+        cls = ctypes.create_unicode_buffer(64)
+        u32.GetClassNameW(h, cls, 64)
+        if cls.value != "Windows.UI.Core.CoreWindow":
+            return True
+        n = u32.GetWindowTextLengthW(h)
+        if n == 0:
+            return True
+        buf = ctypes.create_unicode_buffer(n + 1)
+        u32.GetWindowTextW(h, buf, n + 1)
+        if buf.value != title:
+            return True
+        pid = wt.DWORD()
+        u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        e = _exe(pid.value)
+        if e and Path(e).name.lower() != "applicationframehost.exe":
+            res[0] = e
+            hit[0] = True
+            return False
+        return True
+
+    try:
+        u32.EnumWindows(WNDENUMPROC(cb), 0)
+    except Exception:
+        pass
+    return res[0] if hit[0] else ""
+
+
 def windows(mon_rect=None):
     """Ventanas que saldrían en la barra de tareas, en orden estable (con caché corta multimonitor)."""
     global _win_seq
@@ -157,7 +193,9 @@ def windows(mon_rect=None):
         u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         exe = _exe(pid.value)
         if Path(exe).name.lower() == "applicationframehost.exe":
-            child_exe = _uwp_child_exe(hwnd, pid.value)
+            # con la app minimizada no hay ventana hija que leer: el CoreWindow de la app
+            # conserva el título, y sin esto la app perdía su icono al minimizarla
+            child_exe = _uwp_child_exe(hwnd, pid.value) or _uwp_exe_by_title(buf.value)
             if child_exe:
                 exe = child_exe
         if Path(exe).name.lower() in SKIP_EXES:
@@ -705,9 +743,9 @@ def _hide_hwnd(h):
 
 
 def hide_windows_taskbar():
-    # Mantener siempre activo auto-ocultar en Windows; el hook de Nega evita que Shell_TrayWnd se pinte encima.
-    if not get_autohide():
-        set_autohide(True)
+    # Mientras Nega esté activo, la barra de Windows permanece oculta en todo momento:
+    # auto-ocultar de Windows activado de forma permanente y Shell_TrayWnd escondida.
+    set_autohide(True)
     trays = _trays()
     for h in trays:
         _hide_hwnd(h)
@@ -726,6 +764,8 @@ def hide_windows_taskbar():
 
 
 def show_windows_taskbar(autohide=True):
+    # Usada solo cuando el usuario quiere ver la barra (p. ej. iconos ocultos de la bandeja)
+    # o para devolverla al cerrarse Nega (watchdog). Respeta el auto-ocultar que se pide.
     try:
         appbar_remove()
     except Exception:
@@ -998,13 +1038,6 @@ def start_guard():
             try:
                 if _guard["on"]:
                     now_t = _t.time()
-                    ov_now = bool(_overflow_hwnd())
-                    if now_t < _guard["peek_until"] and _guard.get("peek_show", True) and ov_now:
-                        was_ov = True
-                        _guard["peek_until"] = max(_guard["peek_until"], now_t + 1.2)
-                    elif was_ov and not ov_now:
-                        was_ov = False
-                        _guard["peek_until"] = min(_guard["peek_until"], now_t + 0.5)
                     peeking = now_t < _guard["peek_until"]
                     for h in _trays():
                         vis = bool(u32.IsWindowVisible(h))
@@ -1016,13 +1049,6 @@ def start_guard():
                             if _t.time() - last_rehide_log > 2.0:
                                 last_rehide_log = _t.time()
                                 _log(f"guard_rehid hwnd={h} still_vis={bool(u32.IsWindowVisible(h))}")
-                    if n % 40 == 0:
-                        if not get_autohide():
-                            set_autohide(True)
-                        if _appbar["hwnd"]:
-                            appbar_remove()
-                        if _guard["reserve"]:
-                            reserve_bottom(dock_px(), notify=False)
                 elif _appbar["hwnd"]:
                     appbar_remove()
                 n += 1

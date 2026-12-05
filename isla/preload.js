@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld("isla", {
   onDockEdge: (cb) => ipcRenderer.on("dock-edge", (_e, inside) => cb(!!inside)),
   icon: (p) => ipcRenderer.invoke("icon", p),
   appMenu: (item) => ipcRenderer.send("app-menu", item),
-  openSettings: () => ipcRenderer.send("open-settings"),
+  openSettings: (opt) => ipcRenderer.send("open-settings", opt || ""),
   openIslandTab: (tab) => ipcRenderer.send("open-island-tab", tab),
   openAgent: () => ipcRenderer.send("open-agent"),
   toggleNotch: (anchor) => ipcRenderer.send("toggle-notch", anchor),

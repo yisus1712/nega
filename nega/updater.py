@@ -177,7 +177,7 @@ def check(cfg=None, force=False, max_age=900):
     repo = repo_slug(cfg)
     if not repo:
         st = _status(configured=False, available=False, auto=auto, autoDelay=delay,
-                     lastError="Sin repositorio: sube el proyecto a GitHub (git remote add origin …)")
+                     lastError="Todavía no hay un repositorio de actualizaciones configurado.")
         st["files"] = ["Configura el remoto 'origin' de git o 'update_repo' en los ajustes"]
     else:
         st = _status(repo=repo, auto=auto, autoDelay=delay)

@@ -126,6 +126,10 @@ function drawNotchSvg() {
     const hudNoBg = hudMode && S.hudBgStyle === "ninguno";
     const hudAccBg = hudMode && S.hudBgStyle === "acento";
     const hudGlass = hudMode && S.hudBgStyle === "cristal";
+    /* la curva de los hombros tiene que ser exactamente del color del cuerpo: con un negro fijo
+       se veía una línea en la esquina en negro puro, en blanco y con el cristal translúcido */
+    island.style.setProperty("--ear-bg", hudNoBg ? "transparent" : hudAccBg ? (S.accent || "#eef3f8")
+      : ((lgOn || hudGlass) ? glassFill : (isSlim ? "#08080a" : th[0])));
     fillP.setAttribute("fill", hudNoBg ? "transparent" : hudAccBg ? (S.accent || "#eef3f8") : ((lgOn || hudGlass) ? "url(#notch-grad)" : (isSlim ? "#08080a" : (th[0] === th[1] ? th[0] : "url(#notch-grad)"))));
     strokeP.setAttribute("fill", "none");
     const baseStroke = `rgba(${gr},${gg},${gb},${(0.09 + inten * 0.18).toFixed(2)})`;
@@ -856,49 +860,57 @@ function setArt(m) {
 }
 /* El texto largo se desliza de lado a lado dentro de la burbuja (como en la isla de
    iPhone) en lugar de quedarse cortado con «…». No cambia el tamaño de la isla. */
-/* Una sola línea siempre: si el texto no cabe, se desliza despacio solo lo que falta,
-   se queda un momento con el final a la vista y vuelve. La distancia se mide del texto
-   de verdad (y se vuelve a medir cuando la burbuja cambia de ancho), no a ojo. */
-function startMarquee(line, over) {
-  const dist = over + 8;                 /* un pelín de aire tras la última letra */
-  const speed = 16;                      /* px por segundo: lento, se lee bien */
-  /* la animación CSS dedica el 76 % del ciclo a moverse (el resto son pausas),
-     así que se alarga para que la velocidad real sea la de arriba */
-  const dur = Math.max(3, (dist / speed) / 0.76);
-  line.style.setProperty("--mx", `-${dist}px`);
-  line.style.animationDuration = `${dur.toFixed(2)}s`;
-  line.classList.add("marq");
-  line._over = over;
+/* Una sola línea siempre: si el texto no cabe, se desliza de izquierda a derecha justo
+   lo que sobra (a ritmo de lectura), se queda un momento con el final a la vista y vuelve.
+   La frase nunca se corta ni aparece «…»: el ancho se mide del texto de verdad y se vuelve
+   a medir cuando la burbuja cambia de tamaño. */
+function stopCompactMarquee(el) {
+  if (el._anim) { try { el._anim.cancel(); } catch (e) { } el._anim = null; }
+  const tx = el.querySelector(".c-tx");
+  if (tx) tx.style.transform = "";
 }
 
 function fitCompactLine(el) {
   if (!el || open) return;
-  const line = el.querySelector(".c-line");
-  if (!line) return;
-  const w = el.clientWidth;
-  if (!w) return;
-  const over = Math.ceil(line.getBoundingClientRect().width - w);
-  if (over <= 4) {
-    line.classList.remove("marq");
-    line._over = 0;
-    line.style.transform = "";
-    return;
-  }
-  if (line.classList.contains("marq") && line._over === over) return;   /* ya está bien medido */
-  startMarquee(line, over);
+  const tx = el.querySelector(".c-tx");
+  if (!tx || !el.clientWidth) return;
+  const bw = Math.round(el.clientWidth);
+  const tw = Math.round(tx.scrollWidth);
+  if (!tw) return;
+  /* misma medida (rAF, ResizeObserver, shape…): no se reinicia el recorrido */
+  if (el._bw === bw && el._tw === tw && (el._anim || tw <= bw + 1)) return;
+  el._bw = bw; el._tw = tw;
+  stopCompactMarquee(el);
+  if (tw <= bw + 1) return;                       /* cabe entero: se queda quieto */
+  const dist = tw - bw;
+  const travel = Math.max(1500, Math.round((dist / 58) * 1000));  /* 58 px/s: ritmo de lectura, sin carreras */
+  const holdA = 1000;                             /* pausa para leer el principio */
+  const holdB = 1500;                             /* pausa con el final a la vista */
+  const back = Math.max(420, Math.round((dist / 480) * 1000));    /* vuelta rápida, sin salto */
+  const total = holdA + travel + holdB + back;
+  const at = (ms) => Math.min(0.999, ms / total);
+  el._anim = tx.animate([
+    { transform: "translateX(0px)", offset: 0 },
+    { transform: "translateX(0px)", offset: at(holdA) },
+    { transform: `translateX(${-dist}px)`, offset: at(holdA + travel) },
+    { transform: `translateX(${-dist}px)`, offset: at(holdA + travel + holdB), easing: "ease-in-out" },
+    { transform: "translateX(0px)", offset: 1 },
+  ], { duration: total, iterations: Infinity, easing: "linear" });
 }
 
 function setCompactText(el, txt) {
   if (!el) return;
   if (el._txt === txt) return;          /* mismo texto: no se recoloca nada */
   el._txt = txt;
+  stopCompactMarquee(el);
+  el._bw = 0; el._tw = 0;
   el.textContent = "";
   island.classList.remove("two-line");
   if (!txt) return;
   const line = document.createElement("span");
   line.className = "c-line";
   const tx = document.createElement("span");
-  tx.className = "c-tx";           /* entra con un fundido corto, no de golpe */
+  tx.className = "c-tx";
   tx.textContent = txt;
   line.appendChild(tx);
   el.appendChild(line);
@@ -1358,6 +1370,14 @@ function stepLyricsSweep() {
 }
 function renderLyrics(force = false) {
   const el = $("#m-lyrics"), box = $(".music");
+  /* renderLyrics se llama muchas veces por segundo (tickBar), pero el HTML casi nunca cambia:
+     repintarlo reiniciaba la animación de entrada y las letras parpadeaban sin parar. */
+  const paint = (html) => {
+    if (el._html === html) return false;
+    el._html = html;
+    el.innerHTML = html;
+    return true;
+  };
   const lb = $("#m-lyr-btn");
   if (lb) lb.classList.toggle("on", !!S.lyrics);
   const curKey = (lyr && lyr.key) || "";
@@ -1375,13 +1395,14 @@ function renderLyrics(force = false) {
   el.classList.toggle("on", has);
   if (box) box.classList.toggle("has-lyrics", has);
   island.classList.toggle("has-lyrics", has && open && tab === "music");
-  if (!has) { lastLyrIdx = -99; lastLyrCurIdx = -99; lastLyrRenderKey = ""; stopLyricsSweep(); wakeNotch(120); shape(open); return; }
+  if (!has) { el._html = null; lastLyrIdx = -99; lastLyrCurIdx = -99; lastLyrRenderKey = ""; stopLyricsSweep(); wakeNotch(120); shape(open); return; }
   if (waiting || inst || noLyr) {
     lastLyrIdx = -99; lastLyrCurIdx = -99; lastLyrRenderKey = "";
     stopLyricsSweep();
-    el.innerHTML = `<div class="l next">${waiting ? "Buscando letra…" : (inst ? "♪ Instrumental" : "Sin letra disponible")}</div>`;
-    wakeNotch(120);
-    shape(open);
+    if (paint(`<div class="l next">${waiting ? "Buscando letra…" : (inst ? "♪ Instrumental" : "Sin letra disponible")}</div>`)) {
+      wakeNotch(120);
+      shape(open);
+    }
     return;
   }
   if (!synced) {
@@ -1390,9 +1411,10 @@ function renderLyrics(force = false) {
     const maxOff = Math.max(0, plainLines.length - 3);
     lyrPlainOffset = Math.max(0, Math.min(maxOff, lyrPlainOffset));
     const focusAt = lyrPlainOffset > 0 && plainLines.length > 2 ? 1 : 0;
-    el.innerHTML = plainLines.slice(lyrPlainOffset, lyrPlainOffset + 3).map((t, idx) => `<div class="l ${idx === focusAt ? "cur plain" : "next"}">${esc(t)}</div>`).join("");
-    wakeNotch(120);
-    shape(open);
+    if (paint(plainLines.slice(lyrPlainOffset, lyrPlainOffset + 3).map((t, idx) => `<div class="l ${idx === focusAt ? "cur plain" : "next"}">${esc(t)}</div>`).join(""))) {
+      wakeNotch(120);
+      shape(open);
+    }
     return;
   }
   const pos = curPos(); let cur = -1;
@@ -1406,17 +1428,19 @@ function renderLyrics(force = false) {
     idxs.push(view);
     if (view + 1 < lyr.synced.length) idxs.push(view + 1);
     if (view <= 0 && view + 2 < lyr.synced.length) idxs.push(view + 2);
-    el.innerHTML = idxs.map((k) => {
+    const changed = paint(idxs.map((k) => {
       const cls = lyrOffset !== 0
         ? (k === view ? "cur browse" : (k < view ? "prev" : "next"))
         : (k === cur ? "cur" : (k < cur ? "prev" : "next"));
       const dt = k >= 0 ? `data-t="${lyr.synced[k][0]}"` : "";
       const txtHtml = (k >= 0 && k === cur && lyrOffset === 0) ? renderKaraokeTokens(rawLine(k)) : esc(k >= 0 ? rawLine(k) : "♪");
       return `<div class="l ${cls}" ${dt}>${txtHtml}</div>`;
-    }).join("");
+    }).join(""));
     updateLyricsKaraoke(pos);
-    wakeNotch(120);
-    shape(open);
+    if (changed) {
+      wakeNotch(120);
+      shape(open);
+    }
   } else {
     updateLyricsKaraoke(pos);
   }

@@ -50,6 +50,16 @@
   .clock b { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .clock span { font-size: 11px; color: var(--muted); }
   .badge { position: absolute; top: 3px; right: 3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #e5484d; color: #fff; font-size: 10px; font-weight: 700; display: none; place-items: center; }
+  /* hay versión nueva: la campanita avisa sola */
+  #bell.upd { color: #fff; }
+  #bell.upd::before { content: ""; position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(110,155,255,.60), rgba(110,155,255,0) 68%); pointer-events: none;
+    animation: updHalo 1.9s ease-in-out infinite; }
+  #bell.upd svg { transform-origin: 50% 16%; animation: updBell 2.6s cubic-bezier(.4, 0, .2, 1) infinite; }
+  #bell .badge.upd { display: grid; background: #4f86ff; box-shadow: 0 0 0 2px rgba(79,134,255,.30); font-size: 10px; }
+  @keyframes updHalo { 0%, 100% { opacity: .30; transform: scale(.80); } 50% { opacity: .95; transform: scale(1.15); } }
+  @keyframes updBell { 0%, 62%, 100% { transform: rotate(0deg); } 68% { transform: rotate(-14deg); } 74% { transform: rotate(11deg); } 80% { transform: rotate(-7deg); } 86% { transform: rotate(4deg); } 94% { transform: rotate(0deg); } }
+  @media (prefers-reduced-motion: reduce) { #bell.upd::before, #bell.upd svg { animation: none; } }
   .badge.on { display: grid; }
 
   /* píldora viva adaptativa: SOLO visible si hay música / temporizador / agente / micro */
@@ -80,7 +90,17 @@
   .dmed.notitle .mtxt { display: none; }
   .dmed.notitle { padding-right: 4px; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .dmed .mtxt { font-size: 11.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 96px; padding: 0 2px; cursor: default; }
+  .dmed .mtxt { font-size: 11.5px; font-weight: 500; white-space: nowrap; overflow: hidden; max-width: 96px; padding: 0 2px; cursor: default; }
+  /* el título pasa 3 veces completo y luego se queda quieto, cortado, en su posición inicial */
+  .dmed .mtxt .mrun { display: inline-block; white-space: nowrap; }
+  .dmed .mtxt .mrun.marq { animation: dmarq var(--mdur, 8s) linear 3; will-change: transform; }
+  @keyframes dmarq {
+    0%   { transform: translateX(0); }
+    14%  { transform: translateX(0); animation-timing-function: ease-in-out; }
+    46%  { transform: translateX(var(--mx, 0)); }
+    64%  { transform: translateX(var(--mx, 0)); animation-timing-function: ease-in-out; }
+    100% { transform: translateX(0); }
+  }
   .dmed .mplay { width: 24px; height: 24px; padding: 0; line-height: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none; }
   .dmed .mplay:hover { background: rgba(255,255,255,.15); }
   .dmed .mplay svg { width: 13px; height: 13px; display: block; margin: 0; }
@@ -262,7 +282,7 @@ const $ = (s) => document.querySelector(s);
 const host = window.isla || { shape() {}, icon: async () => null, openSettings() {} };
 const act = (b) => fetch("/api/local/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) });
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-let D = { windows: [], pins: [] }, sig = "", lastVol = null, lastArtKey = null;
+let D = { windows: [], pins: [] }, sig = "", lastVol = null, lastArtKey = null, bellTip = "Notificaciones";
 let peeking = false, peekTimer = null, dockHover = false, appsHover = false;
 let prevHideTimer = null, ctxHideTimer = null, dockHideTimer = null, prevExtraMargin = 0;
 
@@ -643,6 +663,34 @@ window.addEventListener("blur", () => {
   }
 });
 
+/* ---------- título de la píldora de música: 3 pasadas y se queda quieto ---------- */
+function fitDockTitle(el) {
+  const run = el && el.firstElementChild;
+  if (!run) return;
+  const over = Math.ceil(run.getBoundingClientRect().width - el.clientWidth);
+  if (over <= 2) { run.classList.remove("marq"); run.style.removeProperty("--mx"); return; }
+  const dist = over + 8;
+  run.style.setProperty("--mx", `-${dist}px`);
+  run.style.setProperty("--mdur", `${Math.max(3, (dist / 16) / 0.84).toFixed(2)}s`);
+  run.classList.remove("marq");
+  void run.offsetWidth;   /* reinicia la animación con la medida nueva */
+  run.classList.add("marq");
+}
+function setDockTitle(t) {
+  const el = $("#mtxt");
+  if (!el || el._txt === t) return;
+  el._txt = t;
+  el.textContent = "";
+  clearTimeout(el._fitT);
+  if (!t) return;
+  const run = document.createElement("span");
+  run.className = "mrun";
+  run.textContent = t;
+  el.appendChild(run);
+  requestAnimationFrame(() => requestAnimationFrame(() => fitDockTitle(el)));
+  el._fitT = setTimeout(() => fitDockTitle(el), 350);   /* cuando el dock ya tiene su ancho */
+}
+
 /* ---------- emparejamiento de apps fijadas y abiertas ---------- */
 async function iconFor(p) { return p ? "/api/appicon?v=3&p=" + encodeURIComponent(p) : null; }
 const norm = (p) => (p || "").toLowerCase();
@@ -942,7 +990,7 @@ function renderSys() {
     const mst = ["vinilo", "portada", "onda"].includes(D.dockMediaStyle) ? D.dockMediaStyle : "vinilo";
     for (const k of ["vinilo", "portada", "onda"]) dm.classList.toggle("st-" + k, k === mst);
     dm.classList.toggle("notitle", D.dockMediaTitle === false);
-    $("#mtxt").textContent = m.title;
+    setDockTitle(m.title);
     $("#mplay").innerHTML = m.playing ? PAUSE_SVG : PLAY_SVG;
   } else {
     lastArtKey = null;
@@ -1002,7 +1050,12 @@ function renderSys() {
   const o = { hour: "2-digit", minute: "2-digit" }; if (D.clock === "12") o.hour12 = true; else if (D.clock === "24") o.hour12 = false;
   $("#time").textContent = d.toLocaleTimeString([], o);
   $("#date").textContent = d.toLocaleDateString("es", { day: "2-digit", month: "2-digit", year: "numeric" });
-  $("#nb").textContent = D.notifs || ""; $("#nb").classList.toggle("on", (D.notifs || 0) > 0);
+  const upd = !!(D.update && D.update.available);
+  $("#bell").classList.toggle("upd", upd);
+  const nbEl = $("#nb");
+  if (upd) { nbEl.textContent = (D.notifs || 0) > 0 ? String(D.notifs) : "↑"; nbEl.classList.add("on", "upd"); }
+  else { nbEl.textContent = D.notifs || ""; nbEl.classList.remove("upd"); nbEl.classList.toggle("on", (D.notifs || 0) > 0); }
+  bellTip = upd ? `Nueva versión${D.update.latest ? " " + D.update.latest : ""} · pulsa para actualizar` : "Notificaciones";
   drawDockSvg(dock.getBoundingClientRect());
   shape();
 }
@@ -1103,8 +1156,12 @@ $("#clock").oncontextmenu = (e) => {
 };
 $("#clock").onmouseenter = () => tip($("#clock"), new Date().toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
 $("#clock").onmouseleave = () => tip(null);
-$("#bell").onclick = () => { stopPeek(); closePopups(); if (host.openIslandTab) host.openIslandTab("notifs"); else act({ a: "openisland", tab: "notifs" }); };
-$("#bell").onmouseenter = () => tip($("#bell"), "Notificaciones");
+$("#bell").onclick = () => {
+  stopPeek(); closePopups();
+  if (D.update && D.update.available) { if (host.openSettings) host.openSettings("update"); else act({ a: "openpanel" }); return; }
+  if (host.openIslandTab) host.openIslandTab("notifs"); else act({ a: "openisland", tab: "notifs" });
+};
+$("#bell").onmouseenter = () => tip($("#bell"), bellTip);
 $("#bell").onmouseleave = () => tip(null);
 
 /* ---------- menú de Red / Ethernet / Wi-Fi (panel nativo de Windows) ---------- */

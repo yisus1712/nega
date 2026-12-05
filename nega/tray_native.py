@@ -530,13 +530,17 @@ def _wake_overflow(uia, U, force: bool = False) -> tuple[int, dict | None]:
         if pre_ov:
             _cloak_and_park(pre_ov, park=True, alpha_zero=True)
 
-        if not was_vis:
+        # Despertar la bandeja NO necesita enseñar Shell_TrayWnd: UIA encuentra el chevron y lo
+        # invoca aunque la barra esté oculta. Mostrarla aquí era lo que hacía parpadear la barra
+        # nativa cada pocos segundos (el sondeo de iconos de la bandeja).
+        b, aid, nm = _find_chevron_button(uia, U, shell)
+        if b is None and not was_vis:
+            # respaldo: solo si el chevron no aparece oculto, se muestra el "fantasma" transparente
             u32.SetWindowLongW(wt.HWND(shell), GWL_EXSTYLE, old_ex | WS_EX_LAYERED)
             u32.SetLayeredWindowAttributes(wt.HWND(shell), 0, 0, LWA_ALPHA)
             u32.ShowWindow(wt.HWND(shell), SW_SHOW)
             time.sleep(0.08)
-
-        b, aid, nm = _find_chevron_button(uia, U, shell)
+            b, aid, nm = _find_chevron_button(uia, U, shell)
         if b is not None:
             invoked = False
             try:
@@ -649,6 +653,17 @@ def _read_win11_overflow_uia(notify_entries: list[dict], wake: bool = True) -> l
                 ov2, shell_state = _wake_overflow(uia, U, force=True)
                 if ov2:
                     ov = ov2
+                    _cloak_and_park(ov, park=True, alpha_zero=True)
+                    u32.ShowWindow(wt.HWND(ov), SW_SHOWNA)
+                    time.sleep(0.06)
+                    btns = _uia_overflow_buttons(uia, U, ov)
+            if not btns and wake and not was_vis:
+                # la primera invocación a veces no abre el panel (justo tras cerrarlo, al cambiar
+                # de monitor…). Se reintenta una vez antes de dar la bandeja por vacía.
+                time.sleep(0.12)
+                ov_r, _st_r = _wake_overflow(uia, U, force=True)
+                if ov_r:
+                    ov = ov_r
                     _cloak_and_park(ov, park=True, alpha_zero=True)
                     u32.ShowWindow(wt.HWND(ov), SW_SHOWNA)
                     time.sleep(0.06)
@@ -925,6 +940,12 @@ def list_tray_items(show_all: bool = False, hidden=None, extras: bool | None = N
             native_items = native_items + [it for it in notify_all if (it.get("bn") or "").lower() not in have]
         if native_items:
             items = native_items
+            with _CACHE_LOCK:
+                _SNAPSHOT_CACHE[key] = (time.monotonic(), list(items))
+        elif cached:
+            # lectura en vivo fallida: se mantiene la última lista buena en vez de dejar
+            # el panel vacío con «No hay iconos ocultos»
+            items = list(cached)
             with _CACHE_LOCK:
                 _SNAPSHOT_CACHE[key] = (time.monotonic(), list(items))
         else:
@@ -1216,9 +1237,12 @@ def _read_promoted(notify_entries: list[dict]) -> list[dict]:
     was_vis = bool(u32.IsWindowVisible(wt.HWND(shell)))
     old_ex = 0
     try:
-        if not was_vis:
-            old_ex = _show_shell_ghost(shell, 0)
+        # Los botones se leen igual con la barra oculta; solo si no aparecen se recurre al
+        # "fantasma" transparente (mostrarla siempre hacía parpadear la barra cada 4 s).
         btns = _promoted_buttons(uia, U, shell)
+        if not btns and not was_vis:
+            old_ex = _show_shell_ghost(shell, 0)
+            btns = _promoted_buttons(uia, U, shell)
     except Exception as exc:
         _log(f"promoted read err={exc!r}")
         btns = []

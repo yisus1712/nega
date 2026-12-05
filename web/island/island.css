@@ -83,19 +83,12 @@ body.pos-derecha #island { left: auto; right: 14px; transform: none; }
 .c-icon.red { background: var(--red); box-shadow: 0 0 10px rgba(255, 95, 95, .8); animation: pulse 1.6s infinite; }
 .c-icon.hide { display: none; }
 .c-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; opacity: .92; }
-/* una sola línea; si no cabe, el JS calcula --mx (lo que sobra) y la duración */
+/* una sola línea; si el texto no cabe, el JS lo reparte en páginas que caben enteras
+   (nada de deslizar de izquierda a derecha) y las va cambiando con un corte rápido */
 .c-text > .c-line { display: inline-block; white-space: nowrap; max-width: none; vertical-align: middle; }
-.c-text > .c-line.marq { animation: cmarq 8s linear infinite; will-change: transform; }
-/* 0-8 % quieto · 8-46 % va al final · 46-62 % se queda ahí · 62-100 % vuelve */
-@keyframes cmarq {
-  0%   { transform: translateX(0); }
-  8%   { transform: translateX(0); animation-timing-function: ease-in-out; }
-  46%  { transform: translateX(var(--mx, 0)); }
-  62%  { transform: translateX(var(--mx, 0)); animation-timing-function: ease-in-out; }
-  100% { transform: translateX(0); }
-}
-.c-text > .c-line > .c-tx { display: inline-block; animation: ctextin .26s cubic-bezier(.22,.61,.36,1) both; }
-@keyframes ctextin { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+.c-text > .c-line > .c-tx { display: inline-block; will-change: transform; }
+/* en la burbuja la marquesina se desvanece en los bordes: no se ve ningún corte */
+#compact .c-text { text-overflow: clip; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 9px, #000 calc(100% - 11px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 9px, #000 calc(100% - 11px), transparent 100%); }
 /* Lo que no cabe no se desplaza: baja a una segunda línea y se lee entero */
 /* solo cerrada: abierta la isla tiene su propio tamaño */
 #island:not(.open).wide.two-line { width: 382px; height: 50px; }
@@ -349,7 +342,11 @@ section[data-pane="music"].has-media .m-tools { display: flex; }
 .m-lyrics .l {
   width: 100%; display: block; color: rgba(255,255,255,.32); font-size: 11px; line-height: 1.25;
   white-space: normal; word-break: break-word; cursor: pointer; transition: color .2s, opacity .2s;
+  animation: lyrIn .3s cubic-bezier(.22,.61,.36,1) both;
 }
+/* cada frase entra con un gesto corto en vez de aparecer de golpe */
+@keyframes lyrIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+.m-lyrics .l.prev, .m-lyrics .l.next { animation-duration: .2s; }
 .m-lyrics .l:hover { color: rgba(255,255,255,.68); }
 .m-lyrics .l.prev { font-size: 10.8px; color: rgba(255,255,255,.24); }
 .m-lyrics .l.next { color: rgba(255,255,255,.40); }
@@ -357,8 +354,9 @@ section[data-pane="music"].has-media .m-tools { display: flex; }
   font-size: 13px; font-weight: 700; line-height: 1.28; white-space: normal; word-break: break-word;
   color: rgba(255,255,255,.38); text-shadow: none;
 }
-.m-lyrics .l.cur.plain { color: #ffffff; text-shadow: 0 0 8px rgba(var(--lg-rgb), .22); }
-.m-lyrics .l.browse { color: #ffffff; text-shadow: 0 0 8px rgba(var(--lg-rgb), .20); }
+/* sombra neutra: el halo con color del acento teñía los bordes de las letras finas (la "M") */
+.m-lyrics .l.cur.plain { color: #ffffff; text-shadow: 0 1px 2px rgba(0,0,0,.35); }
+.m-lyrics .l.browse { color: #ffffff; text-shadow: 0 1px 2px rgba(0,0,0,.30); }
 .m-lyrics .w { display: inline; background: transparent; padding: 0; border-radius: 0; gap: 0; min-width: 0; --wp: 0%; }
 .m-lyrics .l.cur:not(.browse):not(.plain) .w {
   color: transparent;
@@ -445,9 +443,15 @@ body.pos-izquierda #island { left: 14px; transform: scale(var(--scale)); transfo
 body.pos-derecha #island { left: auto; right: 14px; transform: scale(var(--scale)); transform-origin: 100% 0; }
 #island[data-mode="muesca"] { top: 0 !important; border-radius: 0 0 calc(14px * var(--corner)) calc(14px * var(--corner)); }
 #island[data-mode="flotante"] { top: var(--gap, 6px); border-radius: calc(15px * var(--corner)); }
+#island[data-theme="negro_puro"] { --bg: #000; --ear-bg: #000; }
+#island[data-theme="blanco"] { --bg: #f3f4f7; --ear-bg: #f3f4f7; }
 #island[data-theme="negro"] { --bg: #0d0d0e; --ear-bg: #0d0d0e; }
 #island[data-theme="grafito"] { --bg: #1c1d20; --ear-bg: #1c1d20; }
 #island[data-theme="medianoche"] { --bg: linear-gradient(160deg, #0e1530, #05070f 70%); --ear-bg: #0e1530; }
+#island[data-theme="lavanda"] { --bg: #2a2342; --ear-bg: #2a2342; }
+#island[data-theme="melocoton"] { --bg: #3b251e; --ear-bg: #3b251e; }
+#island[data-theme="sakura"] { --bg: #3a222d; --ear-bg: #3a222d; }
+#island[data-theme="caramelo"] { --bg: #3a2b1c; --ear-bg: #3a2b1c; }
 #island[data-theme="cristal"] { --bg: linear-gradient(160deg, rgba(40, 44, 52, .82), rgba(14, 15, 18, .78)); --ear-bg: transparent; }
 #island.wide { width: 250px; }
 #island.live { width: 300px; }

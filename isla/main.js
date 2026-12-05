@@ -312,17 +312,18 @@ ipcMain.on("quit", () => act({ a: "quit" }));
 
 /* ---------- ventana de ajustes ---------- */
 let settings = null;
-function openSettings() {
-  if (settings) { settings.show(); settings.focus(); return; }
+function openSettings(opt) {
+  const url = `${BASE}/ajustes` + (opt === "update" ? "?upd=1" : "");
+  if (settings) { settings.show(); settings.focus(); if (opt === "update") settings.loadURL(url); return; }
   settings = new BrowserWindow({
     width: 980, height: 680, minWidth: 820, minHeight: 520, frame: false, backgroundColor: "#0a0a0b", title: "Nega · Ajustes",
     icon: ICON_EXE, show: false, webPreferences: { preload: path.join(__dirname, "preload.js"), spellcheck: false },
   });
-  settings.loadURL(`${BASE}/ajustes`);
+  settings.loadURL(url);
   settings.once("ready-to-show", () => settings.show());
   settings.on("closed", () => { settings = null; });
 }
-ipcMain.on("open-settings", openSettings);
+ipcMain.on("open-settings", (_e, opt) => openSettings(opt));
 let agentWin = null;
 function openAgent() {
   toggleNotch();
