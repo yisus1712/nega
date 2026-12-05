@@ -9,7 +9,8 @@ BASE = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\Conse
 def _running_names():
     out = set()
     try:
-        for p in psutil.process_iter(["name", "exe"]):
+        # solo el nombre: pedir "exe" abre un handle por proceso y no se usa
+        for p in psutil.process_iter(["name"]):
             n = (p.info.get("name") or "").lower()
             if n:
                 out.add(n)

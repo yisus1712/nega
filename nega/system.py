@@ -526,3 +526,20 @@ def local_ips():
 
 def open_path(path):
     os.startfile(str(path))
+
+
+class _LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.UINT), ("dwTime", wt.DWORD)]
+
+
+def idle_seconds():
+    """Segundos desde el último toque de teclado o ratón (0 si no se puede saber)."""
+    try:
+        info = _LASTINPUTINFO()
+        info.cbSize = ctypes.sizeof(_LASTINPUTINFO)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+            return 0.0
+        now = ctypes.windll.kernel32.GetTickCount64()
+        return max(0.0, (now - int(info.dwTime)) / 1000.0)
+    except Exception:
+        return 0.0

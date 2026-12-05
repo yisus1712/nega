@@ -69,6 +69,9 @@
   ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 3px; }
   .rgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; }
   .rgrid .row { min-width: 0; }
+  @font-face { font-family: Nunito; src: url("/static/fonts/nunito.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  @font-face { font-family: Quicksand; src: url("/static/fonts/quicksand.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  @font-face { font-family: Comfortaa; src: url("/static/fonts/comfortaa.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 </style>
 </head>
 <body>
@@ -201,6 +204,14 @@ function syncGlass() {
     const root = document.documentElement.style;
     const START_FONTS = {
       segoe: '"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif',
+      nunito: 'Nunito,"Segoe UI Variable Text","Segoe UI",sans-serif',
+      quicksand: 'Quicksand,"Segoe UI Variable Text","Segoe UI",sans-serif',
+      comfortaa: 'Comfortaa,"Segoe UI Variable Text","Segoe UI",sans-serif',
+      candara: 'Candara,Calibri,"Segoe UI",sans-serif',
+      corbel: 'Corbel,Calibri,"Segoe UI",sans-serif',
+      verdana: 'Verdana,Tahoma,"Segoe UI",sans-serif',
+      century: '"Century Gothic","Segoe UI",sans-serif',
+      aptos: 'Aptos,"Segoe UI",sans-serif',
       inter: 'Inter,"Segoe UI Variable Text","Segoe UI",sans-serif',
       bahnschrift: 'Bahnschrift,"Segoe UI",sans-serif',
       cascadia: '"Cascadia Code","Cascadia Mono",Consolas,monospace',

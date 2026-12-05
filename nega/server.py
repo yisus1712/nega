@@ -1644,7 +1644,9 @@ class Server:
                     {"label": str(x.get("label") or "")[:30], "path": str(x.get("path") or "").strip()[:300]}
                     for x in (v + [{}] * 6)[:6] if isinstance(x, dict)
                 ]
-            elif k == "font" and v in ("segoe", "inter", "bahnschrift", "cascadia", "georgia", "calibri", "rounded"):
+            elif k == "font" and v in ("segoe", "nunito", "quicksand", "comfortaa", "rounded", "candara",
+                                       "corbel", "verdana", "century", "aptos", "inter", "bahnschrift",
+                                       "cascadia", "georgia", "calibri"):
                 self.store.config[k] = v
             elif k == "clock" and v in ("sistema", "12", "24"):
                 self.store.config[k] = v
@@ -2262,18 +2264,26 @@ class Server:
                     self.state["nightlightWarn"] = ""
             except Exception:
                 pass
-            await asyncio.sleep(0.45)
+            # 0,45 s solo si hay una ventana maximizada o a pantalla completa (la isla se aparta);
+            # si no, media: cada vuelta enumera ventanas de todas las apps
+            chill = not (self.state.get("fgBig") or self.state.get("fgFull")) and len(self.clients) == 0
+            await asyncio.sleep(0.9 if chill else 0.45)
 
     async def notif_loop(self):
         n = 0
         running_agents = {}
         while True:
+            top_before = self.notifs.items[0]["id"] if self.notifs.items else 0
             try:
                 await self.notifs.poll()
             except Exception:
                 pass
+            # Si hay un aviso nuevo se queda escuchando rápido un rato, por si llegan más
+            top_now = self.notifs.items[0]["id"] if self.notifs.items else 0
+            if top_now and top_now != top_before:
+                self._notif_hot_until = time.time() + 45
             n += 1
-            if n == 1 or n % 2 == 0:
+            if n == 1 or n % 3 == 0:
                 cfg = self.store.config
                 try:
                     acts = await asyncio.get_running_loop().run_in_executor(
@@ -2301,7 +2311,10 @@ class Server:
                 except Exception:
                     self.state["sensors"] = {}
 
-            await asyncio.sleep(0.8)
+            # Leer los avisos de Windows cuesta ~48 ms por vuelta: con el PC en uso va a 0,8 s
+            # (los avisos salen al instante) y en cuanto pasas 90 s sin tocar nada baja a 2,5 s.
+            hot = time.time() < getattr(self, "_notif_hot_until", 0)
+            await asyncio.sleep(0.8 if (hot or system.idle_seconds() < 90) else 2.5)
 
     async def api_appicon(self, req):
         """Icono real de una app del PC (para la barra y para la app del móvil)."""

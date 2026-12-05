@@ -1024,3 +1024,8 @@ body.pos-borde_izq.dragging #island:not(.open), body.pos-borde_der.dragging #isl
 #island.toast.toast-quiet .c-nicon { display: none !important; }
 #island.toast.toast-quiet #compact { padding: 10px 18px !important; min-height: 44px !important; gap: 0 !important; justify-content: center; }
 #island.toast.toast-quiet .c-text { font-size: 12.5px !important; opacity: .9; justify-content: center; text-align: center; }
+
+/* fuentes redondeadas incluidas (SIL Open Font License) */
+@font-face { font-family: Nunito; src: url("/static/fonts/nunito.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: Quicksand; src: url("/static/fonts/quicksand.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: Comfortaa; src: url("/static/fonts/comfortaa.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }

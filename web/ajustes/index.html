@@ -43,6 +43,19 @@
   .sw::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #9a9ca2; transition: left .15s, background .15s; }
   .sw.on { background: #f2f3f5; }
   .sw.on::after { left: 19px; background: #0a0a0b; }
+  /* fuentes redondeadas incluidas en la app (SIL Open Font License) */
+  @font-face { font-family: Nunito; src: url("/static/fonts/nunito.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  @font-face { font-family: Quicksand; src: url("/static/fonts/quicksand.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  @font-face { font-family: Comfortaa; src: url("/static/fonts/comfortaa.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  /* lista de fuentes con muestra en vivo */
+  .fontpick { display: grid; gap: 6px; margin: 8px 0 4px; max-width: 560px; }
+  .fontpick button { display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 9px 12px; border-radius: 12px;
+    background: #141416; border: 1px solid var(--line); text-align: left; }
+  .fontpick button:hover { background: #191a1d; }
+  .fontpick button .nm { font-size: 11.5px; color: var(--muted); flex: none; width: 104px; }
+  .fontpick button .sample { font-size: 16px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fontpick button.on { border-color: rgba(255,255,255,.42); background: #1d1e22; }
+  .fontpick button.on .nm { color: var(--text); }
   .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: #18181b; border: 1px solid var(--line); flex-wrap: wrap; max-width: 440px; }
   .seg button { padding: 5px 11px; border-radius: 999px; color: var(--muted); font-size: 12px; white-space: nowrap; }
   .seg button.on { background: #f2f3f5; color: #0a0a0b; font-weight: 600; }
@@ -211,7 +224,8 @@
       <div class="kicker">Estilo global</div>
       <div class="row"><div><b>Superficie (Tema)</b><p>Acabado base de la isla y la barra.</p></div><div class="seg" data-k="theme"><button data-v="negro_puro">Negro puro</button><button data-v="negro">Negro</button><button data-v="grafito">Grafito</button><button data-v="blanco">Blanco</button><button data-v="medianoche">Medianoche</button><button data-v="cristal">Cristal</button><button data-v="lavanda">Lavanda</button><button data-v="melocoton">Melocotón</button><button data-v="sakura">Sakura</button><button data-v="caramelo">Caramelo</button></div></div>
       <div class="row"><div><b>Color de acento</b><p>Color principal para controles, botones activos y progreso.</p></div><div class="swatches" id="accents"><button class="swatch" data-c="#eef3f8" style="background:#eef3f8" title="Cristal blanco"></button><button class="swatch" data-c="#3ddc97" style="background:#3ddc97"></button><button class="swatch" data-c="#5e9eff" style="background:#5e9eff"></button><button class="swatch" data-c="#ff6b8b" style="background:#ff6b8b"></button><button class="swatch" data-c="#ffd166" style="background:#ffd166"></button><button class="swatch" data-c="#b48cff" style="background:#b48cff"></button><button class="swatch" data-c="#ffffff" style="background:#ffffff"></button><button class="swatch" data-c="#ff9f0a" style="background:#ff9f0a"></button><button class="swatch" data-c="#30d158" style="background:#30d158"></button><button class="swatch" data-c="#64d2ff" style="background:#64d2ff"></button><button class="swatch" data-c="#ff375f" style="background:#ff375f"></button><button class="swatch" data-c="#ffd60a" style="background:#ffd60a"></button><button class="swatch" data-c="#bf5af2" style="background:#bf5af2"></button></div></div>
-      <div class="row"><div><b>Fuente</b><p>Tipografía de la isla, la barra y esta ventana.</p></div><div class="seg" data-k="font"><button data-v="segoe">Segoe</button><button data-v="inter">Inter</button><button data-v="bahnschrift">Bahnschrift</button><button data-v="cascadia">Cascadia</button><button data-v="georgia">Georgia</button><button data-v="calibri">Calibri</button><button data-v="rounded">Suave</button></div></div>
+      <div class="row"><div><b>Fuente</b><p>Tipografía de la isla, la barra y esta ventana. Cada una se ve como queda.</p></div></div>
+      <div class="fontpick" id="fontpick"></div>
       <div class="kicker">Liquid Glass y luz de contorno</div>
       <div class="row"><div><b>Efecto Liquid Glass</b><p>Transparencia sutil con brillo vítreo en los contornos de todo Nega.</p></div><button class="sw" data-k="liquid_glass"></button></div>
       <div class="row"><div><b>Luz de contorno según ratón</b><p>Ilumina suavemente los bordes siguiendo la posición del puntero.</p></div><button class="sw" data-k="glass_mouse_glow"></button></div>
@@ -664,18 +678,44 @@ async function load() {
   }
   const AJ_FONTS = {
     segoe: '"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif',
+    nunito: 'Nunito,"Segoe UI Variable Text","Segoe UI",sans-serif',
+    quicksand: 'Quicksand,"Segoe UI Variable Text","Segoe UI",sans-serif',
+    comfortaa: 'Comfortaa,"Segoe UI Variable Text","Segoe UI",sans-serif',
+    rounded: '"Trebuchet MS","Segoe UI",sans-serif',
+    candara: 'Candara,Calibri,"Segoe UI",sans-serif',
+    corbel: 'Corbel,Calibri,"Segoe UI",sans-serif',
+    verdana: 'Verdana,Tahoma,"Segoe UI",sans-serif',
+    century: '"Century Gothic","Segoe UI",sans-serif',
+    aptos: 'Aptos,"Segoe UI",sans-serif',
     inter: 'Inter,"Segoe UI Variable Text","Segoe UI",sans-serif',
     bahnschrift: 'Bahnschrift,"Segoe UI",sans-serif',
     cascadia: '"Cascadia Code","Cascadia Mono",Consolas,monospace',
     georgia: 'Georgia,serif',
     calibri: 'Calibri,"Segoe UI",sans-serif',
-    rounded: '"Trebuchet MS","Segoe UI",sans-serif',
   };
+  const FONT_OPTIONS = [
+    ["segoe", "Segoe UI"], ["nunito", "Nunito"], ["quicksand", "Quicksand"], ["comfortaa", "Comfortaa"],
+    ["rounded", "Suave"], ["candara", "Candara"], ["corbel", "Corbel"], ["verdana", "Verdana"],
+    ["century", "Century Gothic"], ["aptos", "Aptos"], ["calibri", "Calibri"], ["bahnschrift", "Bahnschrift"],
+    ["inter", "Inter"], ["cascadia", "Cascadia"], ["georgia", "Georgia"],
+  ];
+  function renderFontPick() {
+    const el = $("#fontpick");
+    if (!el) return;
+    el.innerHTML = FONT_OPTIONS.map(([id, label]) =>
+      `<button data-f="${id}" class="${S.font === id ? "on" : ""}"><span class="nm">${label}</span>` +
+      `<span class="sample" style='font-family:${AJ_FONTS[id]}'>Nega 123 · Aa Bb — ñ á é ¿¡ 20:45</span></button>`).join("");
+    $$("button", el).forEach((b) => (b.onclick = async () => {
+      await act({ a: "set", key: "font", value: b.dataset.f });
+      load();
+    }));
+  }
   const pvClosed = $("#pv").classList.contains("closed");
   $("#pv").dataset.theme = S.theme; $("#pv").classList.toggle("muesca", (pvClosed ? (S.shapeIdle || S.mode) : (S.shapeOpen || "muesca")) === "muesca");
   $("#pv").style.opacity = (S.liquidGlass !== false) ? String(Math.max(0.35, Math.min(1, Number(S.glassOpacity ?? 88) / 100))) : "1";
   $("#pv").style.fontFamily = AJ_FONTS[S.font] || "";
   document.body.style.fontFamily = AJ_FONTS[S.font] || "";
+  renderFontPick();
   $("#pvwave").style.background = `linear-gradient(90deg, ${S.accent || "#eef3f8"} 45%, rgba(255,255,255,.2) 45%)`;
   $("#pv-idle").textContent = S.idleShow === "cpu" ? "CPU 14% · RAM 42%" : S.idleShow === "date" ? "mié 2 dic" : S.idleShow === "none" ? "" : (S.clock24 === "12" ? "10:20 p. m." : "22:20");
   const pm = S.media;

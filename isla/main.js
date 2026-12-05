@@ -12,6 +12,9 @@ const BASE = `http://127.0.0.1:${PORT}`;
 if (process.argv.includes("--cpu")) app.disableHardwareAcceleration();
 app.commandLine.appendSwitch("js-flags", "--max-old-space-size=512");
 app.commandLine.appendSwitch("disable-features", "BackForwardCache,Translate,OptimizationHints,MediaRouter");
+// isla, barra y ajustes son del mismo origen: que compartan un solo proceso de render
+// (menos RAM: ~120 MB menos con tres ventanas abiertas)
+app.commandLine.appendSwitch("process-per-site");
 // Si ya hay otra isla abierta (p. ej. de una copia anterior que se quedó huérfana), salimos con código 3
 // para que Nega sepa que no es un cierre normal.
 if (!app.requestSingleInstanceLock()) app.exit(3);
@@ -90,7 +93,7 @@ function makeIslandWindow(disp) {
     width: W, height: H, transparent: true, frame: false, resizable: false, movable: false,
     minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false,
     alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega",
-    webPreferences: { preload: path.join(__dirname, "preload.js"), backgroundThrottling: false },
+    webPreferences: { preload: path.join(__dirname, "preload.js"), backgroundThrottling: false, spellcheck: false },
   });
   w.setAlwaysOnTop(true, "screen-saver");
   w.setVisibleOnAllWorkspaces(true);
@@ -178,7 +181,7 @@ function createDocks() {
       transparent: true, frame: false, resizable: false, movable: false,
       minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false,
       alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · barra",
-      webPreferences: { preload: path.join(__dirname, "preload.js"), backgroundThrottling: false },
+      webPreferences: { preload: path.join(__dirname, "preload.js"), spellcheck: false },
     });
     d._monKey = `${scPt.x},${scPt.y}`;
     d.setAlwaysOnTop(!dockBelow, dockBelow ? "normal" : "screen-saver");
@@ -296,7 +299,7 @@ function openSettings() {
   if (settings) { settings.show(); settings.focus(); return; }
   settings = new BrowserWindow({
     width: 980, height: 680, minWidth: 820, minHeight: 520, frame: false, backgroundColor: "#0a0a0b", title: "Nega · Ajustes",
-    icon: ICON, show: false, webPreferences: { preload: path.join(__dirname, "preload.js") },
+    icon: ICON, show: false, webPreferences: { preload: path.join(__dirname, "preload.js"), spellcheck: false },
   });
   settings.loadURL(`${BASE}/ajustes`);
   settings.once("ready-to-show", () => settings.show());
@@ -339,7 +342,7 @@ function toggleNotch(anchor) {
     width: 348, height: 440, transparent: true, frame: false, resizable: false, movable: false,
     skipTaskbar: true, alwaysOnTop: true, show: false, hasShadow: false, backgroundColor: "#00000000",
     title: "Nega",
-    webPreferences: { preload: path.join(__dirname, "preload.js"), backgroundThrottling: false },
+    webPreferences: { preload: path.join(__dirname, "preload.js"), backgroundThrottling: false, spellcheck: false },
   });
   notchWin.setAlwaysOnTop(true, "screen-saver");
   notchWin.setVisibleOnAllWorkspaces(true);
@@ -393,7 +396,7 @@ function createStart() {
   start = new BrowserWindow({
     width: 660, height: 700, transparent: true, frame: false, resizable: true, maximizable: false, movable: false, skipTaskbar: true,
     alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · Inicio", hasShadow: false,
-    webPreferences: { preload: path.join(__dirname, "preload.js") },
+    webPreferences: { preload: path.join(__dirname, "preload.js"), spellcheck: false },
   });
   start._ready = false;
   start._wantShow = false;

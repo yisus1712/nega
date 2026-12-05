@@ -673,12 +673,20 @@ function connectWs() {
 connectWs();
 const FONTS = {
   segoe: "\"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif",
+  nunito: "Nunito,\"Segoe UI\",system-ui,sans-serif",
+  quicksand: "Quicksand,\"Segoe UI\",system-ui,sans-serif",
+  comfortaa: "Comfortaa,\"Segoe UI\",system-ui,sans-serif",
+  rounded: "\"Trebuchet MS\",\"Segoe UI\",sans-serif",
+  candara: "Candara,Calibri,\"Segoe UI\",sans-serif",
+  corbel: "Corbel,Calibri,\"Segoe UI\",sans-serif",
+  verdana: "Verdana,Tahoma,\"Segoe UI\",sans-serif",
+  century: "\"Century Gothic\",\"Segoe UI\",sans-serif",
+  aptos: "Aptos,\"Segoe UI\",sans-serif",
   inter: "Inter,\"Segoe UI Variable Text\",\"Segoe UI\",sans-serif",
   bahnschrift: "Bahnschrift,\"Segoe UI\",sans-serif",
   cascadia: "\"Cascadia Code\",\"Cascadia Mono\",Consolas,monospace",
   georgia: "Georgia,serif",
   calibri: "Calibri,\"Segoe UI\",sans-serif",
-  rounded: "\"Trebuchet MS\",\"Segoe UI\",sans-serif",
 };
 const fmtTemp = (c) => S.tempUnit === "F" ? `${Math.round(c * 9 / 5 + 32)}°F` : `${Math.round(c)}°`;
 function clockStr(d) {
@@ -1941,7 +1949,16 @@ function renderTimers() {
   }
   list.forEach((x) => { const row = $(`.timer[data-id="${x.id}"] .left`, el); if (row) row.textContent = fmt(x.at - Date.now() / 1000); });
 }
-setInterval(() => { if (open && tab === "remind") renderTimers(); if (!open && S.island !== false && !island.classList.contains("slim") && !island.classList.contains("hide-max")) renderCompact(); }, 1000);
+let _compactTick = 0;
+setInterval(() => {
+  if (open && tab === "remind") renderTimers();
+  if (open || S.island === false || island.classList.contains("slim") || island.classList.contains("hide-max")) return;
+  // con aviso, recordatorio o música en marcha se repinta cada segundo; si no, cada 3
+  // (el reloj y la temperatura no cambian antes y así la isla queda en reposo)
+  const urgent = !!toast || (S.timers || []).length > 0 || !!((S.media || {}).playing);
+  _compactTick = (_compactTick + 1) % 3;
+  if (urgent || _compactTick === 0) renderCompact();
+}, 1000);
 function addTimer(min, focus) {
   const text = $("#r-text").value.trim() || (focus ? "Fin del enfoque: descansa " + (S.breakMin || 5) + " min" : "Recordatorio");
   act({ a: "timer", min, text }).then(poll1);

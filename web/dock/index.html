@@ -212,6 +212,9 @@
   .netacts { display: flex; gap: 6px; }
   .netacts button { flex: 1; padding: 6px 8px; border-radius: 8px; font-size: 11px; background: rgba(255,255,255,.08); text-align: center; }
   .netacts button:hover { background: rgba(255,255,255,.15); }
+  @font-face { font-family: Nunito; src: url("/static/fonts/nunito.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  @font-face { font-family: Quicksand; src: url("/static/fonts/quicksand.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  @font-face { font-family: Comfortaa; src: url("/static/fonts/comfortaa.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 </style>
 </head>
 <body>
@@ -876,6 +879,14 @@ const fmtT = (s) => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(
 
 const DOCK_FONTS = {
   segoe: '"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif',
+  nunito: 'Nunito,"Segoe UI Variable Text","Segoe UI",sans-serif',
+  quicksand: 'Quicksand,"Segoe UI Variable Text","Segoe UI",sans-serif',
+  comfortaa: 'Comfortaa,"Segoe UI Variable Text","Segoe UI",sans-serif',
+  candara: 'Candara,Calibri,"Segoe UI",sans-serif',
+  corbel: 'Corbel,Calibri,"Segoe UI",sans-serif',
+  verdana: 'Verdana,Tahoma,"Segoe UI",sans-serif',
+  century: '"Century Gothic","Segoe UI",sans-serif',
+  aptos: 'Aptos,"Segoe UI",sans-serif',
   inter: 'Inter,"Segoe UI Variable Text","Segoe UI",sans-serif',
   bahnschrift: 'Bahnschrift,"Segoe UI",sans-serif',
   cascadia: '"Cascadia Code","Cascadia Mono",Consolas,monospace',
