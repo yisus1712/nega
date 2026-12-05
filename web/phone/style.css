@@ -193,15 +193,18 @@ header { padding-top: calc(12px + env(safe-area-inset-top, 0px)); }
 .pair-logo { width: min(52vw, 230px); margin-bottom: 18px; filter: drop-shadow(0 14px 34px rgba(255,255,255,.12)); }
 #pair h1 { font-size: 34px; font-weight: 800; letter-spacing: -.02em; margin: 0; }
 #pair .sub { color: rgba(235,238,242,.6); font-size: 15px; line-height: 1.45; margin: 10px 4px 22px; max-width: 360px; }
-.otp { position: relative; width: min(100%, 340px); height: 64px; margin-bottom: 6px; }
-/* Campo visible de verdad: antes era opacity:0 y las casillas no se rellenaban */
-.otp input { width: 100%; height: 100%; border: 0; border-radius: 16px; padding: 0;
-  background: linear-gradient(#1d1d20, #141416); box-shadow: inset 0 0 0 1px rgba(255,255,255,.10);
-  color: #fff; text-align: center; font: 600 27px/64px ui-monospace, "SF Mono", Menlo, monospace;
-  letter-spacing: .34em; text-indent: .34em; caret-color: var(--accent); transition: box-shadow .15s; }
-.otp input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
-.otp input::placeholder { color: rgba(255,255,255,.22); letter-spacing: .30em; text-indent: .30em; }
-#pair-error { color: var(--danger); min-height: 1.4em; font-size: 14px; margin: 4px 0 10px; }
+/* Seis casillas de verdad: en iOS un solo campo con letter-spacing se pinta
+   como una tira invisible y el teclado lo tapa. */
+.otp { display: flex; gap: 8px; width: min(100%, 340px); margin: 4px 0 2px; position: relative; z-index: 2; }
+.otp input, .otp-c { flex: 1 1 0; width: 0; min-width: 0; height: 62px; border: 0; border-radius: 14px; padding: 0;
+  background: #16171a; box-shadow: inset 0 0 0 1px rgba(255,255,255,.16);
+  color: #fff; text-align: center; font: 700 27px/1 -apple-system, "SF Pro", ui-monospace, monospace;
+  -webkit-appearance: none; appearance: none; border-radius: 14px;
+  caret-color: var(--accent); transition: box-shadow .15s, background .15s; }
+.otp input.on { background: #202227; box-shadow: inset 0 0 0 1px rgba(255,255,255,.26); }
+.otp input:focus { outline: none; background: #202227; box-shadow: inset 0 0 0 2px var(--accent); }
+#pair-error { color: var(--danger); min-height: 1.4em; font-size: 14px; margin: 12px 0 12px;
+  text-align: center; position: relative; z-index: 1; }
 .pills { display: flex; flex-direction: column; gap: 14px; width: min(100%, 420px); }
 .pill { height: 60px; border-radius: 999px; display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 18px; font-weight: 700;
   color: #f5f6f7; background: linear-gradient(180deg, #2c2c30, #1c1c1f); box-shadow: inset 0 0 0 1px rgba(255,255,255,.09), 0 1px 0 rgba(255,255,255,.04); }

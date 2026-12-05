@@ -157,10 +157,51 @@ async function pair(code) {
     $("#pair-error").textContent = e.message && e.message.length < 120 ? e.message : t("badCode");
   }
 }
-$("#pair-btn").onclick = () => pair($("#pair-code").value.trim());
-$("#pair-code").addEventListener("input", () => { paintOtp(); const v = $("#pair-code").value; if (v.length === 6) pair(v); });
-$("#pair-code").addEventListener("keydown", (e) => { if (e.key === "Enter") pair($("#pair-code").value.trim()); });
-$("#pair-name").addEventListener("keydown", (e) => { if (e.key === "Enter" && $("#pair-code").value.length === 6) pair($("#pair-code").value.trim()); });
+/* ---------- código de 6 cifras: seis casillas de verdad ---------- */
+const otpCells = () => Array.from(document.querySelectorAll(".otp-c"));
+function otpCode() { return otpCells().map((c) => c.value).join("").replace(/\D/g, ""); }
+function otpSet(code) {
+  const v = String(code || "").replace(/\D/g, "").slice(0, 6);
+  otpCells().forEach((c, i) => { c.value = v[i] || ""; c.classList.toggle("on", !!c.value); });
+}
+function otpFocus(i) {
+  const cs = otpCells();
+  const el = cs[Math.max(0, Math.min(cs.length - 1, i))];
+  if (!el) return;
+  try { el.focus({ preventScroll: true }); } catch { try { el.focus(); } catch {} }
+}
+otpCells().forEach((c, i) => {
+  c.addEventListener("input", () => {
+    const d = c.value.replace(/\D/g, "").slice(-1);
+    c.value = d;
+    c.classList.toggle("on", !!d);
+    const code = otpCode();
+    if (d && code.length === 6) { c.blur(); pair(code); return; }
+    if (d && i < 5) otpFocus(i + 1);
+  });
+  c.addEventListener("keydown", (e) => {
+    if (e.key === "Backspace") {
+      e.preventDefault();
+      if (c.value) { c.value = ""; c.classList.remove("on"); return; }
+      const prev = otpCells()[i - 1];
+      if (prev) { prev.value = ""; prev.classList.remove("on"); otpFocus(i - 1); }
+    } else if (e.key === "ArrowLeft") { e.preventDefault(); otpFocus(i - 1); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); otpFocus(i + 1); }
+    else if (e.key === "Enter") { const code = otpCode(); if (code.length === 6) pair(code); }
+  });
+  c.addEventListener("focus", () => { try { c.select(); } catch {} });
+});
+/* pegar el código entero (WhatsApp, notas, el enlace del PC) */
+const otpRow = $("#otp");
+if (otpRow) otpRow.addEventListener("paste", (e) => {
+  const txt = (e.clipboardData || window.clipboardData).getData("text") || "";
+  const v = txt.replace(/\D/g, "").slice(0, 6);
+  if (!v) return;
+  e.preventDefault(); otpSet(v);
+  if (v.length === 6) pair(v); else otpFocus(v.length);
+});
+$("#pair-btn").onclick = () => { const code = otpCode(); if (code.length === 6) pair(code); else { $("#pair-error").textContent = t("badCode"); otpFocus(code.length); } };
+$("#pair-name").addEventListener("keydown", (e) => { const code = otpCode(); if (e.key === "Enter" && code.length === 6) pair(code); });
 
 /* ---------- arranque, código y hojas ---------- */
 let splashTimer = null;
@@ -173,12 +214,12 @@ function hideSplash() { clearTimeout(splashTimer); $("#splash").classList.add("h
 $("#splash-retry").onclick = () => { showSplash(); if (ws) try { ws.close(); } catch {} wsBackoff = 300; start(); };
 $("#splash-repair").onclick = () => { hideSplash(); unpaired(); };
 function paintOtp() {
-  const el = $("#pair-code");
-  const v = el.value.replace(/\D/g, "").slice(0, 6);
-  if (el.value !== v) el.value = v;
+  otpCells().forEach((c) => {
+    const d = c.value.replace(/\D/g, "").slice(-1);
+    c.value = d;
+    c.classList.toggle("on", !!d);
+  });
 }
-$("#pair-code").addEventListener("focus", paintOtp);
-$("#pair-code").addEventListener("blur", paintOtp);
 function sheet(html) {
   $("#sheet-body").innerHTML = html; $("#sheet").classList.remove("hidden");
 }
@@ -230,7 +271,7 @@ function showPair() {
   $("#pair-error").textContent = "";
   paintOtp();
   $("#pair").scrollTop = 0;
-  setTimeout(() => { const el = $("#pair-code"); if (el) { try { el.focus({ preventScroll: true }); } catch { el.focus(); } } }, 200);
+  setTimeout(() => otpFocus(otpCode().length), 200);
 }
 
 $("#install-done").onclick = () => showPair();
@@ -1173,7 +1214,7 @@ if ($("#wol-btn")) $("#wol-btn").onclick = async () => {
 applyLang();
 $("#pair-name").value = guessName();
 const hashCode = (location.hash.match(/pair=(\d{6})/) || [])[1];
-if (hashCode) { showPair(); $("#pair-code").value = hashCode; pair(hashCode); }
+if (hashCode) { showPair(); otpSet(hashCode); pair(hashCode); }
 else if (token) start().then(() => { if (bootCam) { bootCam = false; openCam(); } });
 else if (standalone) showPair();        /* ya está en el inicio: directo al código */
 else showInstall();                    /* primera visita: primero se añade a inicio */

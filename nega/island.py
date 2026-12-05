@@ -1,7 +1,10 @@
 """La isla: una píldora arriba en el centro de la pantalla. Se abre al pasar el ratón."""
 import base64
 import time
-import tkinter as tk
+try:
+    import tkinter as tk
+except Exception:      # runtime sin Tcl/Tk (versión portable): la isla clásica no está
+    tk = None
 import webbrowser
 
 import segno
@@ -17,6 +20,8 @@ RED = "#ff6b6b"
 
 
 class Island:
+    # tkinter es opcional: con Electron (lo normal) esta isla ni se usa.
+
     def __init__(self, server, panel_url):
         self.srv = server
         self.panel_url = panel_url
