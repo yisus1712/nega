@@ -227,8 +227,8 @@ _PS_SCRIPT = r'''param(
   [Parameter(Mandatory=$true)][string]$AppRoot,
   [Parameter(Mandatory=$true)][int]$MainPid,
   [Parameter(Mandatory=$true)][int]$Port,
-  [Parameter(Mandatory=$true)][string]$Sha,
-  [Parameter(Mandatory=$true)][string]$Tag,
+  [string]$Sha = '',
+  [string]$Tag = '',
   [int]$ReopenSettings = 1
 )
 $ErrorActionPreference = "Continue"
@@ -236,6 +236,26 @@ $log = Join-Path $env:TEMP "nega-update.log"
 "$(Get-Date -Format o) | inicio stage=$Stage app=$AppRoot sha=$Sha" | Set-Content -Path $log -Encoding UTF8
 
 function Log($m) { "$(Get-Date -Format o) | $m" | Add-Content -Path $log -Encoding UTF8 }
+
+$script:relanzado = $false
+function Relanzar {
+  if ($script:relanzado) { return }
+  $script:relanzado = $true
+  $exePath = Join-Path $AppRoot "Nega.exe"
+  $argsList = @("--sin-panel")
+  if ($ReopenSettings -eq 1) { $argsList += "--abrir-ajustes" }
+  if (Test-Path $exePath) {
+    try { Start-Process -FilePath $exePath -ArgumentList $argsList -WorkingDirectory $AppRoot; Log "relanzado exe" }
+    catch { Log ("no pude relanzar el exe: " + $_) }
+  } else {
+    $pyw = Join-Path $AppRoot ".venv\Scripts\pythonw.exe"
+    if (-not (Test-Path $pyw)) { $pyw = Join-Path $AppRoot ".venv\Scripts\python.exe" }
+    if (Test-Path $pyw) {
+      Start-Process -FilePath $pyw -ArgumentList (@("-m", "nega") + $argsList) -WorkingDirectory $AppRoot -WindowStyle Hidden
+      Log "relanzado python"
+    } else { Log "no hay ejecutable que relanzar" }
+  }
+}
 
 # 1. Esperar a que el proceso principal termine (así devuelve la barra de Windows)
 for ($i = 0; $i -lt 40; $i++) {
@@ -267,6 +287,7 @@ for ($i = 0; $i -lt 40; $i++) {
 }
 Start-Sleep -Milliseconds 400
 
+try {
 # 4. Copiar el código nuevo (datos\ se queda como está)
 $reqHash = ""
 if (Test-Path (Join-Path $AppRoot "requirements.txt")) {
@@ -313,24 +334,27 @@ try {
   @{ sha = $Sha; tag = $Tag; applied = (Get-Date -Format o) } | ConvertTo-Json | Set-Content -Path $stateFile -Encoding UTF8
 } catch { Log "no pude guardar update.json" }
 
-# 7. Abrir Nega otra vez
-$exePath = Join-Path $AppRoot "Nega.exe"
-$argsList = @("--sin-panel")
-if ($ReopenSettings -eq 1) { $argsList += "--abrir-ajustes" }
-if (Test-Path $exePath) {
-  Start-Process -FilePath $exePath -ArgumentList $argsList -WorkingDirectory $AppRoot
-  Log "relanzado exe"
-} else {
-  $pyw = Join-Path $AppRoot ".venv\Scripts\pythonw.exe"
-  if (-not (Test-Path $pyw)) { $pyw = Join-Path $AppRoot ".venv\Scripts\python.exe" }
-  Start-Process -FilePath $pyw -ArgumentList (@("-m", "nega") + $argsList) -WorkingDirectory $AppRoot -WindowStyle Hidden
-  Log "relanzado python"
+} catch {
+  Log ("fallo durante la actualización: " + $_)
+} finally {
+  # pase lo que pase, Nega vuelve a abrirse sola
+  Relanzar
 }
 
 # 8. Limpieza
 Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
 Remove-Item -Force $PSCommandPath -ErrorAction SilentlyContinue
 '''
+
+
+def _log_note(msg):
+    """Deja una línea en %TEMP%\nega-update\apply.log para diagnosticar fallos."""
+    try:
+        TMP_DIR.mkdir(parents=True, exist_ok=True)
+        with open(TMP_DIR / "apply.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} | {msg}\n")
+    except Exception:
+        pass
 
 
 def _download(url, dest, timeout=120):
@@ -396,12 +420,20 @@ def apply(port, cfg=None, reopen_settings=True):
             "-ReopenSettings", "1" if reopen_settings else "0",
         ]
         flags = 0x08000000 | 0x00000200 | 0x01000000  # NO_WINDOW | NEW_GROUP | BREAKAWAY
-        devnull = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        # stdout/stderr a fichero: si el asistente no arranca, queda el motivo en
+        # %TEMP%\nega-update\apply.err.log en vez de desaparecer sin rastro.
         try:
-            subprocess.Popen(cmd, cwd=str(TMP_DIR), creationflags=flags, close_fds=True, **devnull)
+            fo = open(TMP_DIR / "apply.out.log", "w", encoding="utf-8", errors="replace")
+            fe = open(TMP_DIR / "apply.err.log", "w", encoding="utf-8", errors="replace")
         except OSError:
+            fo = fe = subprocess.DEVNULL
+        streams = {"stdin": subprocess.DEVNULL, "stdout": fo, "stderr": fe}
+        try:
+            subprocess.Popen(cmd, cwd=str(TMP_DIR), creationflags=flags, close_fds=True, **streams)
+        except OSError as e:
+            _log_note(f"breakaway no permitido ({e}); reintento sin él")
             subprocess.Popen(cmd, cwd=str(TMP_DIR), creationflags=0x08000000 | 0x00000200,
-                             close_fds=True, **devnull)
+                             close_fds=True, **streams)
         with _lock:
             _applying = True
             _last_error = ""
