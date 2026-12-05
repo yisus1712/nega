@@ -183,6 +183,10 @@ header { padding-top: calc(12px + env(safe-area-inset-top, 0px)); }
 #install .sub { color: rgba(235,238,242,.6); font-size: 15px; line-height: 1.45; margin: 10px 4px 18px; max-width: 360px; text-align: center; }
 #install .steps { width: min(100%, 420px); margin-bottom: 20px; }
 #install .foot { margin-top: 16px; }
+#install .codebox { width: min(100%, 420px); background: var(--surface2); border: 1px solid var(--border);
+  border-radius: 16px; padding: 14px; text-align: center; margin-bottom: 18px; }
+#install .codebox b { display: block; font: 700 28px/1.1 Consolas, monospace; letter-spacing: .26em; color: var(--accent); }
+#install .codebox span { display: block; margin-top: 6px; font-size: 13px; color: var(--muted); }
 .splash-logo { width: min(66vw, 300px); filter: drop-shadow(0 18px 40px rgba(255,255,255,.14)); animation: breathe 2.6s ease-in-out infinite; }
 #splash-text { color: rgba(235,238,242,.62); font-size: 17px; font-weight: 500; margin-top: 18px; }
 #splash-text::after { content: ""; display: inline-block; width: 1.2em; text-align: left; animation: dots 1.4s steps(4) infinite; }

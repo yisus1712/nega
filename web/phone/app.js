@@ -77,6 +77,10 @@ let bootCam = /[#&]cam=1/.test(location.hash);   /* hay que leerlo antes de limp
 })();
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+/* En el móvil la app no se usa hasta estar en la pantalla de inicio (como app).
+   En un PC se deja pasar: ahí es solo una vista previa. */
+const needInstall = isMobile && !standalone;
 window.info = { lyrics: false };
 function toast(msg) {
   const el = $("#toast"); el.textContent = msg; el.classList.add("show");
@@ -134,11 +138,12 @@ function guessName() {
   if (/iPad/.test(ua)) return "iPad";
   return "Móvil";
 }
+let lastPairCode = "";
 function unpaired() {
   token = null; LS.del("token");
   if (ws) { try { ws.close(); } catch {} }
   $("#app").classList.add("hidden"); $("#splash").classList.add("hidden");
-  if (standalone) showPair(); else showInstall();
+  if (needInstall) showInstall(); else showPair();
 }
 async function pair(code) {
   $("#pair-error").textContent = "";
@@ -150,8 +155,11 @@ async function pair(code) {
     if (!r.ok) throw new Error(await r.text());
     const d = await r.json();
     token = d.token; LS.set("token", token);
+    lastPairCode = String(code || "");
     history.replaceState(null, "", "/");
     LS.del("installSeen");
+    /* si aún no está en la pantalla de inicio, se queda en ese paso */
+    if (needInstall) { showInstall(); return; }
     await start();
   } catch (e) {
     $("#pair-error").textContent = e.message && e.message.length < 120 ? e.message : t("badCode");
@@ -252,14 +260,18 @@ function showInstall() {
     ? ["Open the browser menu <b>⋮</b> and choose <b>Install app</b>.", "Confirm with <b>Install</b>.", "Open <b>Nega</b> from its new icon and type the code from your PC."]
     : ["Abre el menú del navegador <b>⋮</b> y elige <b>Instalar aplicación</b>.", "Confirma con <b>Instalar</b>.", "Abre <b>Nega</b> desde su icono y escribe el código de tu PC."];
   const steps = isIOS ? iosSteps : andSteps;
+  const codeTxt = String(lastPairCode || "").replace(/(\d{3})(\d{3})/, "$1 $2");
+  const codeHtml = codeTxt
+    ? `<div class="codebox"><b>${codeTxt}</b><span>${en ? "Type this code the first time you open Nega from its icon." : "Escribe este código la primera vez que abras Nega desde su icono."}</span></div>`
+    : "";
   $("#install-body").innerHTML =
-    `<p class="sub">${en ? "One last step: put Nega on your Home Screen. It opens full screen, like an app, and asks for the code only once." : "Un último paso: pon Nega en tu pantalla de inicio. Se abrirá a pantalla completa, como una app, y solo pide el código una vez."}</p>` +
-    `<div class="steps">${steps.map((s, i) => `<div class="step"><b class="n">${i + 1}</b>${s}</div>`).join("")}</div>`;
+    `<p class="sub">${en ? "To use Nega on your phone you have to add it to the Home Screen first. Then open it from its icon: full screen, like an app." : "Para usar Nega en el móvil hay que ponerla antes en la pantalla de inicio. Después ábrela desde su icono: a pantalla completa, como una app."}</p>` +
+    `<div class="steps">${steps.map((s, i) => `<div class="step"><b class="n">${i + 1}</b>${s}</div>`).join("")}</div>` +
+    codeHtml;
   $("#install-native-txt").textContent = en ? "Install Nega" : "Instalar Nega";
-  $("#install-done-txt").textContent = en ? "I already added it" : "Ya la he añadido";
   $("#install-foot").textContent = en
-    ? "If it does not appear, tap «I already added it» and type the code: it also works in the browser."
-    : "Si no te aparece la opción, toca «Ya la he añadido» y escribe el código: también funciona en el navegador.";
+    ? "Nega only works from its Home Screen icon: in the browser it cannot open full screen or use the camera."
+    : "Nega se usa desde su icono de pantalla de inicio: en el navegador no puede abrirse a pantalla completa ni usar la cámara.";
   $("#install-native").style.display = installPrompt ? "" : "none";
 }
 
@@ -274,12 +286,12 @@ function showPair() {
   setTimeout(() => otpFocus(otpCode().length), 200);
 }
 
-$("#install-done").onclick = () => showPair();
 $("#install-native").onclick = async () => {
-  if (!installPrompt) return showPair();
+  if (!installPrompt) { showInstall(); return; }
   try { installPrompt.prompt(); await installPrompt.userChoice; } catch {}
   installPrompt = null;
-  showPair();
+  /* ya instalada: la pantalla vuelve a pintarse con el paso de abrirla desde el icono */
+  showInstall();
 };
 
 /* ---------- pestañas ---------- */
@@ -1261,8 +1273,14 @@ if ($("#wol-btn")) $("#wol-btn").onclick = async () => {
 applyLang();
 $("#pair-name").value = guessName();
 const hashCode = (location.hash.match(/pair=(\d{6})/) || [])[1];
-if (hashCode) { showPair(); otpSet(hashCode); pair(hashCode); }
-else if (token) start().then(() => { if (bootCam) { bootCam = false; openCam(); } });
-else if (standalone) showPair();        /* ya está en el inicio: directo al código */
-else showInstall();                    /* primera visita: primero se añade a inicio */
+if (hashCode) {
+  /* aunque venga del QR, en el móvil primero se pone en el inicio */
+  lastPairCode = hashCode;
+  otpSet(hashCode);
+  if (needInstall) showInstall(); else showPair();
+  pair(hashCode);
+} else if (needInstall) {
+  showInstall();                       /* primera visita en el móvil: solo se instala */
+} else if (token) start().then(() => { if (bootCam) { bootCam = false; openCam(); } });
+else showPair();
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
