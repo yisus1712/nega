@@ -840,6 +840,30 @@ function setArt(m) {
   $("#c-art").style.backgroundImage = url; $("#m-art").style.backgroundImage = url;
   $("#c-art").classList.toggle("on", !!k); $("#m-art").classList.toggle("has-art", !!k); $("#m-art").textContent = k ? "" : "♪";
 }
+/* El texto largo se desliza de lado a lado dentro de la burbuja (como en la isla de
+   iPhone) en lugar de quedarse cortado con «…». No cambia el tamaño de la isla. */
+function setCompactText(el, txt) {
+  if (!el) return;
+  if (el._txt === txt) return;          /* mismo texto: no reiniciamos el deslizamiento */
+  el._txt = txt;
+  el.classList.remove("mq");
+  el.style.removeProperty("--mq");
+  if (!txt) { el.textContent = ""; return; }
+  el.innerHTML = `<span class="mq-in">${esc(txt)}</span>`;
+  const inner = el.firstElementChild;
+  if (!inner) return;
+  requestAnimationFrame(() => {
+    if (open || !el.isConnected || el.firstElementChild !== inner) return;
+    const room = el.clientWidth;
+    const over = Math.ceil(inner.scrollWidth - room);
+    if (room > 30 && over > 6) {
+      el.style.setProperty("--mq", `-${over}px`);
+      el.style.setProperty("--mqd", `${Math.min(24, 5 + over / 26).toFixed(1)}s`);
+      el.classList.add("mq");
+    }
+  });
+}
+
 function renderCompact() {
   if (open) return;
   const m = S.media, a = S.audio || {}, timers = S.timers || [], obsSt = S.obs || {};
@@ -960,7 +984,7 @@ function renderCompact() {
   island.classList.toggle("live", mode === "live");
   island.classList.toggle("toast", mode === "toast");
   island.classList.toggle("has-music-wash", !!(m && m.title && S.liveMusic !== false && S.musicTint !== false && (mode === "wide" || mode === "wide-sm")));
-  if (txt !== null) text.textContent = txt;
+  if (txt !== null) setCompactText(text, txt);
   badge.textContent = bdg; badge.className = "c-badge " + bcls;
   if (island.className !== prev) { shape(true); wakeNotch(680); }
   if (mode === "toast" && !open) {
