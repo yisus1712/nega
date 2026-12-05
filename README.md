@@ -6,7 +6,9 @@ Todo va directo de tu teléfono a tu ordenador, en tu red local.
 
 ## Descargar (beta)
 
-**[Nega-Portable-1.2.0.zip](https://github.com/yisus1712/nega/releases/latest)** — descomprime, abre `iniciar.bat` y listo: lleva Python, la isla y todo lo necesario dentro. No hay que instalar nada más.
+**[Nega-Setup.exe](https://github.com/yisus1712/nega/releases/latest/download/Nega-Setup.exe)** — lo más fácil: descarga, doble clic y siguiente, siguiente. Lleva Python, la isla y todo lo necesario dentro, y crea el acceso directo en el escritorio.
+
+**[Nega-Portable-1.2.0.zip](https://github.com/yisus1712/nega/releases/latest/download/Nega-Portable-1.2.0.zip)** — si prefieres no instalar: descomprime, abre `iniciar.bat` y listo.
 
 La primera vez Windows pregunta por el firewall: marca **Redes privadas** y *Permitir*.
 
