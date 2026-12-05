@@ -83,6 +83,10 @@ body.pos-derecha #island { left: auto; right: 14px; transform: none; }
 .c-icon.red { background: var(--red); box-shadow: 0 0 10px rgba(255, 95, 95, .8); animation: pulse 1.6s infinite; }
 .c-icon.hide { display: none; }
 .c-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; opacity: .92; }
+/* el texto que no cabe se desliza despacio, sin partirse en dos líneas */
+.c-text > .c-line { display: inline-block; white-space: nowrap; max-width: none; vertical-align: middle; }
+.c-text > .c-line.marq { animation: cmarq var(--dur, 8s) ease-in-out .4s infinite alternate; }
+@keyframes cmarq { from { transform: translateX(0); } to { transform: translateX(var(--mx, 0)); } }
 /* Lo que no cabe no se desplaza: baja a una segunda línea y se lee entero */
 /* solo cerrada: abierta la isla tiene su propio tamaño */
 #island:not(.open).wide.two-line { width: 382px; height: 50px; }

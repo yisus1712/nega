@@ -860,19 +860,23 @@ function setCompactText(el, txt) {
   if (!el) return;
   if (el._txt === txt) return;          /* mismo texto: no se recoloca nada */
   el._txt = txt;
-  el.textContent = txt || "";
-  if (!txt) { island.classList.remove("two-line"); return; }
+  el.textContent = "";
+  island.classList.remove("two-line");
+  if (!txt) return;
+  /* Una sola línea siempre: si el texto no cabe, se desliza despacio de lado a lado
+     (antes bajaba a dos líneas y la burbuja crecía). */
+  const line = document.createElement("span");
+  line.className = "c-line";
+  line.textContent = txt;
+  el.appendChild(line);
   requestAnimationFrame(() => {
     if (open || !el.isConnected) return;
-    /* Sin desplazamiento: si el texto no cabe en una línea baja a una segunda y se
-       queda quieto. Se mide forzando una línea un instante para no encoger y volver
-       a crecer la burbuja con cada cambio de letra (eso mareaba). */
-    const tenia = island.classList.contains("two-line");
-    el.style.whiteSpace = "nowrap";
-    const over = Math.ceil(el.scrollWidth - el.clientWidth);
-    el.style.whiteSpace = "";
-    const dos = el.clientWidth > 30 && over > 6;
-    if (dos !== tenia) island.classList.toggle("two-line", dos);
+    const over = Math.ceil(line.scrollWidth - el.clientWidth);
+    if (over > 6) {
+      line.style.setProperty("--mx", `-${over}px`);
+      line.style.animationDuration = `${Math.max(4, over / 26).toFixed(1)}s`;
+      line.classList.add("marq");   /* ~26 px por segundo: se lee sin marear */
+    }
   });
 }
 
