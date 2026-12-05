@@ -565,7 +565,8 @@ img.addEventListener("pointerup", (e) => {
 });
 
 /* ---------- música ---------- */
-let mediaState = null, mediaAt = 0, seeking = false, artKey = null;
+let mediaState = null, mediaAt = 0, seeking = false, artKey = null, artTries = 0;
+const ART_NOTE = '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
 function onState(m) {
   if (m.media !== undefined) { mediaState = m.media; mediaAt = performance.now(); renderMedia(); }
   if (m.stats) renderStats(m.stats);
@@ -585,9 +586,23 @@ function renderMedia() {
   if (m && m.hasArt) {
     if (artKey !== m.artKey) {
       artKey = m.artKey;
-      api("/api/art?k=" + m.artKey).then((r) => r.blob()).then((b) => { art.style.backgroundImage = `url(${URL.createObjectURL(b)})`; art.innerHTML = ""; }).catch(() => {});
+      artTries = 0;
+      /* <img> directo con el token en la URL: el navegador la pinta y la cachea sola.
+         Si falla, se vuelve al icono y se reintenta en el siguiente estado. */
+      art.innerHTML = "";
+      art.style.backgroundImage = "";
+      const img = new Image();
+      img.className = "art-img";
+      img.alt = "";
+      img.onerror = () => {
+        if (artKey !== m.artKey) return;
+        art.innerHTML = ART_NOTE;
+        if (++artTries < 3) artKey = null;   /* reintenta con el siguiente estado; luego se rinde */
+      };
+      img.src = "/api/art?k=" + encodeURIComponent(m.artKey) + (token ? "&t=" + encodeURIComponent(token) : "");
+      art.appendChild(img);
     }
-  } else if (artKey !== null || !art.innerHTML) { artKey = null; art.style.backgroundImage = ""; art.innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>'; }
+  } else if (artKey !== null || !art.innerHTML) { artKey = null; art.style.backgroundImage = ""; art.innerHTML = ART_NOTE; }
   tickMedia();
   if (window.info.lyrics) loadLyrics(false);
 }

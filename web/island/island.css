@@ -86,11 +86,13 @@ body.pos-derecha #island { left: auto; right: 14px; transform: none; }
 /* Lo que no cabe se desliza dentro de la misma burbuja: el tamaño no cambia */
 .c-text.mq { text-overflow: clip; }
 .c-text > .mq-in { display: inline-block; will-change: transform; }
-.c-text.mq > .mq-in { animation: cmq var(--mqd, 7s) linear infinite; }
+.c-text.mq > .mq-in { animation: cmq var(--mqd, 9s) ease-in-out infinite; }
+/* Pausas largas en los dos extremos (24 % del ciclo) para que dé tiempo a leer,
+   y recorrido lento: la duración la calcula island.js según lo que sobresale. */
 @keyframes cmq {
-  0%, 10% { transform: translateX(0); }
-  46%, 54% { transform: translateX(var(--mq, 0)); }
-  90%, 100% { transform: translateX(0); }
+  0%, 12% { transform: translateX(0); }
+  50%, 62% { transform: translateX(var(--mq, 0)); }
+  100% { transform: translateX(0); }
 }
 @media (prefers-reduced-motion: reduce) {
   .c-text.mq > .mq-in { animation: none; }

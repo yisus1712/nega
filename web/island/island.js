@@ -858,7 +858,9 @@ function setCompactText(el, txt) {
     const over = Math.ceil(inner.scrollWidth - room);
     if (room > 30 && over > 6) {
       el.style.setProperty("--mq", `-${over}px`);
-      el.style.setProperty("--mqd", `${Math.min(24, 5 + over / 26).toFixed(1)}s`);
+      /* ~32 px/s en el recorrido y mínimo 6 s: antes iba tan rápido que no daba
+         tiempo a leer el final del título. */
+      el.style.setProperty("--mqd", `${Math.min(32, Math.max(6, over / 11)).toFixed(1)}s`);
       el.classList.add("mq");
     }
   });

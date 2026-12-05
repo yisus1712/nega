@@ -973,10 +973,10 @@ async function loadWol() {
 • MAC: ${w.mac || "34-5A-60-48-90-A0"}   (o ${w.macColon || "34:5A:60:48:90:A0"})
 • IP local: ${w.ip || "192.168.0.62"}   · Broadcast: ${bcast}
 
-Flujo desde la calle (como ya usas en el portátil):
-1. En tu móvil/navegador abres el enlace de Voice Monkey (o rutina) → Voice Monkey dispara la rutina en tu Echo de casa → la Skill WoL de Alexa (ej. "Wake on LAN / Wake on Voice") envía el Magic Packet hacia ${w.macColon || "34:5A:60:48:90:A0"}.
-2. Topología Router Vodafone → Extensor 1 (LAN) → Wi-Fi → Extensor 2 (LAN) → PC: como tu IP sigue en 192.168.0.x, ambos extensores trabajan en puente L2. Pulsa "🔍 Detectar señal de Alexa (15 s)" y lanza tu enlace/voz: si Nega detecta el paquete, el extensor deja pasar WoL al 100 %.
-3. Para que encienda también tras apagar del todo: activa "Wake on LAN / Power On By PCI-E" en BIOS, mantén "Inicio rápido" desactivado (botón arriba si sale activo) y reserva la IP 192.168.0.62 para ${w.macColon || "34:5A:60:48:90:A0"} en el router Vodafone.`;
+Cómo encender el PC desde fuera de casa:
+1. Desde el móvil abres tu enlace de Voice Monkey (o cualquier rutina) → se dispara la rutina en tu Echo → la Skill WoL de Alexa (p. ej. "Wake on LAN") envía el Magic Packet hacia ${w.macColon || "34:5A:60:48:90:A0"}.
+2. El paquete tiene que llegar hasta el PC: si hay repetidores o extensores por medio, deben dejar pasar el WoL (misma red y sin aislamiento de clientes). Pulsa "🔍 Detectar señal de Alexa (15 s)" y lanza el enlace: si Nega lo detecta, el camino está abierto.
+3. Para que encienda también tras apagar del todo: activa "Wake on LAN / Power On By PCI-E" en la BIOS, mantén "Inicio rápido" desactivado (botón de arriba si sale activo) y reserva la IP ${w.ip || "192.168.0.62"} para ${w.macColon || "34:5A:60:48:90:A0"} en el router.`;
   } catch {}
 }
 if ($("#wol-test")) $("#wol-test").onclick = async () => {
