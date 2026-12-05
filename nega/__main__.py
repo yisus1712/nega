@@ -17,6 +17,26 @@ except Exception:
         pass
 
 
+def _electron_bin(root):
+    """Devuelve el ejecutable de la isla. Se usa un enlace duro llamado Nega.exe para que en el
+    Administrador de tareas los procesos de la isla salgan como Nega.exe y no como electron.exe
+    (es el mismo archivo: no ocupa más disco)."""
+    dist = root / "isla" / "node_modules" / "electron" / "dist"
+    exe = dist / "electron.exe"
+    alias = dist / "Nega.exe"
+    try:
+        if exe.is_file():
+            if alias.exists():
+                alias.unlink()
+            os.link(exe, alias)
+            return alias
+    except Exception:
+        pass
+    if exe.is_file():
+        return exe
+    return alias
+
+
 def _port_busy(port):
     with socket.socket() as s:
         s.settimeout(0.3)
@@ -32,7 +52,7 @@ def _kill_orphan_islands(force=False):
     me = os.getpid()
     for p in psutil.process_iter(["name", "ppid"]):
         try:
-            if (p.info["name"] or "").lower() != "electron.exe":
+            if (p.info["name"] or "").lower() not in ("electron.exe", "nega.exe"):
                 continue
             cmd = " ".join(p.cmdline() or [])
             if "--port=" not in cmd or "isla" not in cmd.lower() or "--type=" in cmd:
@@ -124,7 +144,7 @@ def main():
     # Arrancar Electron lo antes posible en paralelo con la inicialización de atajos y barra de tareas.
     import subprocess
     root = Path(__file__).resolve().parent.parent
-    electron = root / "isla" / "node_modules" / "electron" / "dist" / "electron.exe"
+    electron = _electron_bin(root)
     first_proc = None
     procs = []
 

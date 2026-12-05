@@ -149,6 +149,7 @@ _TRAY_FRIENDLY = {
     "vgtray.exe": "Riot Vanguard",
     "riotclientservices.exe": "Riot Client",
     "electron.exe": "Nega",
+    "nega.exe": "Nega",
 }
 
 

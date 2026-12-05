@@ -73,5 +73,5 @@ def _in_use(cap, running, ignore_tokens):
 
 def state(ignore_csv=""):
     running = _running_names()
-    ign = {"nega", "electron.exe"} | {x.strip().lower() for x in str(ignore_csv or "").split(",") if x.strip()}
+    ign = {"nega", "nega.exe", "electron.exe"} | {x.strip().lower() for x in str(ignore_csv or "").split(",") if x.strip()}
     return {"mic": _in_use("microphone", running, ign), "cam": _in_use("webcam", running, ign)}
