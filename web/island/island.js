@@ -173,7 +173,8 @@ function drawNotchSvg() {
     }
     const washP2 = $("#notch-wash2");
     if (washP) {
-      if (isToastNow && !isOpenNow && !hudNoBg && fillD) {
+      const quietNow = island.classList.contains("toast-quiet");
+      if (isToastNow && !isOpenNow && !hudNoBg && !quietNow && fillD) {
         const tg = $("#toast-wash"), c = toastCol.trim() || S.accent || "#3ddc97";
         const c2 = toastCol2.trim() || c;
         if (tg) {
@@ -226,7 +227,8 @@ function targetBox() {
       : (island.classList.contains("music-open") ? (island.classList.contains("has-lyrics") ? 268 : 204) : 244);
     th = baseOpen + (island.classList.contains("has-open-toast") ? 42 : 0);
   } else if (island.classList.contains("toast")) {
-    tw = isFloat ? 456 : 444; th = Math.max(68, island.offsetHeight || 68);
+    if (island.classList.contains("toast-quiet")) { tw = 300; th = Math.max(44, island.offsetHeight || 44); }
+    else { tw = isFloat ? 456 : 444; th = Math.max(68, island.offsetHeight || 68); }
   } else if (isSide) {
     tw = 40; th = 136;
   } else if (island.classList.contains("hud-mode")) {
@@ -722,7 +724,9 @@ function apply() {
     // avisos internos ("Claude · … terminó"): usan los colores de la app que nombran
     const evApp = (String(txt).split(" · ")[0] || "").trim();
     const evBrand = evApp && !/^nega$/i.test(evApp) && BRAND_CATALOG.some((b) => b.re.test(evApp)) ? evApp : "Nega";
-    if (!/^Conectado/.test(txt)) { toast = { key: `ev-${top}`, app: evBrand, text: txt, until: Date.now() + 4500 }; scheduleToastClear(4500); }
+    const quiet = !!evs[0].quiet;
+    const ms = quiet ? 2400 : 4500;
+    if (!/^Conectado/.test(txt)) { toast = { key: `ev-${top}`, app: evBrand, text: txt, quiet, until: Date.now() + ms }; scheduleToastClear(ms); }
   }
   const ns = S.notifs || [];
   const nTop = ns[0] ? ns[0].id : 0;
@@ -756,6 +760,7 @@ function apply() {
   island.classList.toggle("sensing", !!sens);
   island.title = sens ? "En uso: " + [...micApps.map((a) => "micrófono (" + a + ")"), ...camApps.map((a) => "cámara (" + a + ")")].join(", ") : "";
   island.dataset.mode = sh.mode;
+  island.classList.toggle("toast-quiet", !!(toastLiveEarly && !open && toast && toast.quiet));
   if (toastLiveEarly && !open) island.classList.add("toast");
   else if (open) island.classList.remove("toast");
   const shapeSig = `${sc}|${S.slimWidth}|${S.topGap}|${S.sideMargin}|${S.cornerScale}|${sh.mode}|${sh.slim}|${sh.hideMax}|${S.idleShow}|${S.idleAlign}|${S.hideUntilHover}|${S.islandPos}|${S.islandMonitor}|${S.sideHeightPct}|${toastLiveEarly}`;

@@ -19,7 +19,10 @@ $iscc = @(
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw "No se encontró Inno Setup 6 (ISCC.exe)." }
 
-Write-Host "Generando Nega-Setup.exe..."
-& $iscc /Q "$root\scripts\Nega.iss"
+$ver = (Select-String -Path "$root\nega\__init__.py" -Pattern '__version__\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+if (-not $ver) { throw "No se pudo leer __version__ de nega\__init__.py" }
+
+Write-Host "Generando Nega-Setup.exe ($ver)..."
+& $iscc /Q "/DMyAppVersion=$ver" "$root\scripts\Nega.iss"
 if ($LASTEXITCODE -ne 0) { throw "ISCC falló con código $LASTEXITCODE" }
 Write-Host "Listo: $root\dist\Nega-Setup.exe"

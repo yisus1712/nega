@@ -1,6 +1,9 @@
 ; Instalador de Nega (Inno Setup 6)
 #define MyAppName "Nega"
-#define MyAppVersion "1.0.0"
+; la versión la pasa build-setup.ps1 leyéndola de nega/__init__.py
+#ifndef MyAppVersion
+  #define MyAppVersion "1.2.0"
+#endif
 #define MyAppPublisher "Nega"
 #define MyAppExeName "Nega.exe"
 ; raíz del proyecto: la carpeta padre de este script (funciona en cualquier equipo)
@@ -10,6 +13,7 @@
 AppId={{8F4B2C1A-9E3D-4A7B-B6C5-1D2E3F4A5B6C}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+VersionInfoVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}

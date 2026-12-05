@@ -306,6 +306,7 @@
       <div class="row"><div><b>Avisos de Windows en la isla</b><p>Muestra toast emergentes en la isla (incluso con ventanas maximizadas).</p></div><button class="sw" data-k="notif_island"></button></div>
       <div class="row"><div><b>No molestar</b><p>Los avisos se guardan en la lista pero no saltan en la isla.</p></div><button class="sw" data-k="notif_dnd"></button></div>
       <div class="row"><div><b>Hora exacta en los avisos</b><p>Muestra 14:32 en vez de "hace 5 min".</p></div><button class="sw" data-k="notif_exact_time"></button></div>
+      <div class="row"><div><b>Aviso de Bloq Mayús y Bloq Num</b><p>Un aviso pequeño y sin color en la isla cada vez que activas o desactivas esas teclas. Apagado por defecto.</p></div><button class="sw" data-k="notify_locks"></button></div>
       <div class="row"><div><b>Duración de las notificaciones</b><p>Segundos visible en la isla.</p></div><div class="rng"><input type="range" id="ndur" min="2" max="15"><span class="mono" id="ndurv"></span></div></div>
       <div class="row"><div><b>Modo notificaciones largas (10 s)</b><p>Atajo rápido para mantener los avisos más tiempo en pantalla.</p></div><button class="sw" data-k="long_notifs"></button></div>
       <div class="row"><div><b>Probar notificación</b><p>Envía un aviso de ejemplo a la isla para comprobar el tamaño, el icono y la legibilidad.</p></div><button class="btn light" id="test-notif">Probar notificación</button></div>
@@ -573,7 +574,7 @@ async function load() {
     dock_style: S.dockStyle || "isla", dock_pos: S.dockPos || "abajo", dock_autohide: S.dockAutohide, dock_autohide_mode: S.dockAutohideMode || (S.dockAutohide ? "max" : "off"), dock_magnify: S.dockMagnify !== false, dock_wave_all: S.dockWaveAll !== false,
     dock_all_screens: S.dockAllScreens !== false, apps_per_screen: !!S.appsPerScreen, hide_taskbar_only: !!S.hideTaskbarOnly,
     dock_previews: S.dockPreviews !== false, dock_media: S.dockMedia !== false, dock_media_style: S.dockMediaStyle || "vinilo", dock_media_title: S.dockMediaTitle !== false, dock_badges: S.dockBadges !== false,
-    dock_tray_all: !!S.dockTrayAll, notif_exact_time: !!S.notifExactTime, notif_dnd: !!S.notifDnd,
+    dock_tray_all: !!S.dockTrayAll, notif_exact_time: !!S.notifExactTime, notif_dnd: !!S.notifDnd, notify_locks: !!S.notifyLocks,
     idle_align: S.idleAlign || "centro", anim_idle: S.animIdle !== false, music_tint: S.musicTint !== false,
     island_monitor: S.islandMonitor || "primary", dock_below: !!S.dockBelow, hud_brightness: S.hudBrightness !== false,
     win_num_keys: !!S.winNumKeys, hide_taskbar_side: !!S.hideTaskbarSide, shelf_screenshots: !!S.shelfScreenshots,

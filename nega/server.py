@@ -185,9 +185,12 @@ class Server:
         self._save_timers()
         return t
 
-    def notify(self, text):
+    def notify(self, text, quiet=False):
         self.event_n += 1
-        self.events.append({"time": time.time(), "text": text})
+        ev = {"time": time.time(), "text": text}
+        if quiet:
+            ev["quiet"] = True
+        self.events.append(ev)
         self.events = self.events[-30:]
 
     def guard(self, req):
@@ -1273,6 +1276,7 @@ class Server:
             "islandOpenScale": cfg.get("island_open_scale", 100), "cornerScale": cfg.get("corner_scale", 100),
             "hudVolume": cfg.get("hud_volume", True), "hideInCapture": bool(cfg.get("hide_in_capture", False)),
             "notifDuration": cfg.get("notif_duration", 6), "agentNotify": cfg.get("agent_notify", True),
+            "notifyLocks": bool(cfg.get("notify_locks", False)),
             "dockStyle": cfg.get("dock_style", "isla"), "dockPos": cfg.get("dock_pos", "abajo"),
             "dockMagnify": cfg.get("dock_magnify", True), "dockMagnifyScale": cfg.get("dock_magnify_scale", 150),
             "dockWaveAll": cfg.get("dock_wave_all", True),
@@ -1491,7 +1495,7 @@ class Server:
                        "hud_strip_on", "hud_gpu", "hud_up", "hud_clock", "hud_bars", "hud_bg",
                        "nightlight_warn", "shelf_media_info", "shelf_screenshots", "api_notify_on",
                        "anim_idle", "dock_below", "hud_brightness", "hud_bluetooth", "dock_wave_all",
-                       "dock_media_title", "notif_dnd"):
+                       "dock_media_title", "notif_dnd", "notify_locks"):
                 self.store.config[k] = bool(v)
                 if k == "win_num_keys" and self.on_hotkeys_reload:
                     try:
@@ -2125,15 +2129,17 @@ class Server:
                             self.state["obs"] = await obs.poll(cfg.get("obs_url", ""), cfg.get("obs_pw", ""))
                         except Exception:
                             pass
-                if cfg.get("hud_caps_num", True):
-                    locks = system.key_locks()
+                # el aviso de Bloq Mayús/Num/Despl va aparte del HUD y viene apagado:
+                # es muy repetitivo y salta sin que el usuario lo pida
+                locks = system.key_locks()
+                if cfg.get("notify_locks", False):
                     if locks["caps"] != self._last_locks.get("caps"):
-                        self.notify("Bloq Mayús activado" if locks["caps"] else "Bloq Mayús desactivado")
+                        self.notify("Bloq Mayús activado" if locks["caps"] else "Bloq Mayús desactivado", quiet=True)
                     elif locks["num"] != self._last_locks.get("num"):
-                        self.notify("Bloq Num activado" if locks["num"] else "Bloq Num desactivado")
+                        self.notify("Bloq Num activado" if locks["num"] else "Bloq Num desactivado", quiet=True)
                     elif locks["scroll"] != self._last_locks.get("scroll"):
-                        self.notify("Bloq Despl activado" if locks["scroll"] else "Bloq Despl desactivado")
-                    self._last_locks = locks
+                        self.notify("Bloq Despl activado" if locks["scroll"] else "Bloq Despl desactivado", quiet=True)
+                self._last_locks = locks
                 if n % 10 == 0:
                     await self._ensure_http_listening()
                 if cfg.get("hud_bluetooth", True) and n % 10 == 0:

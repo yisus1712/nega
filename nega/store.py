@@ -97,6 +97,7 @@ DEFAULTS = {
     "hide_in_capture": False,
     "notif_duration": 6,
     "agent_notify": True,
+    "notify_locks": False,
     "dock": True,
     "dock_style": "muesca",
     "dock_magnify": True,

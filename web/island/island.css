@@ -1014,3 +1014,13 @@ body.pos-borde_izq.dragging #island:not(.open), body.pos-borde_der.dragging #isl
 .call-cam-foot #call-cam-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; }
 .call-cam-dot { width: 7px; height: 7px; border-radius: 50%; background: #ff5f5f; box-shadow: 0 0 0 3px rgba(255,95,95,.18); flex: none; }
 .call-cam-foot #call-cam-close { flex: none; }
+
+/* ---------- aviso discreto (Bloq Mayús, Bloq Num, Bloq Despl) ---------- */
+#island.toast.toast-quiet:not(.open), #island[data-mode="flotante"].toast.toast-quiet:not(.open) {
+  width: 300px !important; min-height: 44px !important; height: auto !important; max-height: 96px !important;
+  border-radius: 0 0 calc(18px * var(--corner)) calc(18px * var(--corner)) !important;
+}
+#island[data-mode="flotante"].toast.toast-quiet:not(.open) { border-radius: calc(18px * var(--corner)) !important; }
+#island.toast.toast-quiet .c-nicon { display: none !important; }
+#island.toast.toast-quiet #compact { padding: 10px 18px !important; min-height: 44px !important; gap: 0 !important; justify-content: center; }
+#island.toast.toast-quiet .c-text { font-size: 12.5px !important; opacity: .9; justify-content: center; text-align: center; }
