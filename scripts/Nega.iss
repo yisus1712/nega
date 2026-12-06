@@ -92,6 +92,11 @@ Type: files; Name: "{app}\Puente.exe"
 Type: files; Name: "{app}\puente.ico"
 Type: files; Name: "{app}\iniciar.bat"
 Type: files; Name: "{app}\iniciar-con-consola.bat"
+; Accesos directos del producto anterior (escritorio, inicio automatico y menu)
+Type: files; Name: "{autodesktop}\Puente.lnk"
+Type: files; Name: "{userstartup}\Puente.lnk"
+Type: files; Name: "{group}\Puente.lnk"
+Type: files; Name: "{group}\Desinstalar Puente.lnk"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--sin-panel"; IconFilename: "{app}\nega.ico"
