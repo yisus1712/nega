@@ -880,7 +880,7 @@ function setArt(m) {
    La letra de las canciones conserva su ida y vuelta de siempre (modo «lyric»).
    El ancho se mide del texto de verdad y se vuelve a medir cuando cambia la burbuja. */
 const MARQ_SPEED = 58;      /* px/s: ritmo de lectura, sin carreras */
-const MARQ_HOLD = 1200;     /* pausa con el principio a la vista antes de cada vuelta */
+const MARQ_HOLD = 1200;     /* pausa con el principio a la vista, solo antes de la primera vuelta */
 const MARQ_GAP = 40;        /* hueco entre el final del título y su repetición */
 const MARQ_LOOPS = 3;
 
@@ -902,10 +902,14 @@ function fitCompactLine(el) {
   const main = tx && tx.querySelector(".c-main");
   if (!tx || !main || !el.clientWidth) return;
   const bw = Math.round(el.clientWidth);
-  const tw = Math.round(main.getBoundingClientRect().width);
+  const twx = main.getBoundingClientRect().width;
+  const tw = Math.round(twx);
   if (!tw) return;
   /* misma medida (rAF, ResizeObserver, shape…): no se reinicia el recorrido */
   if (el._bw === bw && el._tw === tw && (el._anim || el._marqDone || tw <= bw + 1)) return;
+  /* el carrusel solo depende del ancho del título: si la burbuja cambia de tamaño pero el
+     título sigue sin caber, la vuelta en marcha continúa sin saltar al principio */
+  if (el._tw === tw && !el._lyric && (el._anim || el._marqDone) && tw > bw + 1) { el._bw = bw; return; }
   el._bw = bw; el._tw = tw;
   stopCompactMarquee(el);
   if (tw <= bw + 1) return;                       /* cabe entero: se queda quieto */
@@ -918,15 +922,15 @@ function fitCompactLine(el) {
   cp.style.paddingLeft = MARQ_GAP + "px";
   cp.textContent = main.textContent;
   tx.appendChild(cp);
-  const dist = tw + MARQ_GAP;
+  /* ancho exacto (con decimales): la copia cae justo donde empezó el original y el paso
+     de una vuelta a la siguiente no se nota; las 3 vueltas van seguidas, sin pararse */
+  const dist = twx + MARQ_GAP;
   const travel = Math.max(1500, Math.round((dist / MARQ_SPEED) * 1000));
-  const total = MARQ_HOLD + travel;
   el.classList.add("marq");
   const anim = tx.animate([
-    { transform: "translate3d(0px, 0, 0)", offset: 0 },
-    { transform: "translate3d(0px, 0, 0)", offset: MARQ_HOLD / total },
-    { transform: `translate3d(${-dist}px, 0, 0)`, offset: 1 },
-  ], { duration: total, iterations: MARQ_LOOPS, easing: "linear" });
+    { transform: "translate3d(0px, 0, 0)" },
+    { transform: `translate3d(${-dist}px, 0, 0)` },
+  ], { duration: travel, delay: MARQ_HOLD, iterations: MARQ_LOOPS, easing: "linear" });
   el._anim = anim;
   anim.onfinish = () => {
     if (el._anim !== anim) return;

@@ -679,10 +679,13 @@ function fitDockTitle(el) {
   const main = run && run.firstElementChild;
   if (!main || !el.clientWidth) return;
   const bw = Math.round(el.clientWidth);
-  const tw = Math.ceil(main.getBoundingClientRect().width);
+  const twx = main.getBoundingClientRect().width;
+  const tw = Math.ceil(twx);
   if (!tw) return;
   /* misma medida: no se reinicia la vuelta en marcha ni se repite el carrusel ya hecho */
   if (el._bw === bw && el._tw === tw && (el._anim || el._marqDone || tw - bw <= 2)) return;
+  /* solo cambia el hueco disponible y el título sigue sin caber: la vuelta continúa */
+  if (el._tw === tw && (el._anim || el._marqDone) && tw - bw > 2) { el._bw = bw; return; }
   el._bw = bw; el._tw = tw;
   stopDockMarquee(el);
   if (tw - bw <= 2) return;
@@ -692,13 +695,12 @@ function fitDockTitle(el) {
   cp.style.paddingLeft = DMARQ_GAP + "px";
   cp.textContent = main.textContent;
   run.appendChild(cp);
-  const dist = tw + DMARQ_GAP;
-  const total = DMARQ_HOLD + Math.max(1500, Math.round(dist / DMARQ_SPEED * 1000));
+  /* ancho exacto: la copia cae justo donde empezó el original; 3 vueltas seguidas */
+  const dist = twx + DMARQ_GAP;
   const anim = run.animate([
-    { transform: "translateX(0px)", offset: 0 },
-    { transform: "translateX(0px)", offset: DMARQ_HOLD / total },
-    { transform: `translateX(${-dist}px)`, offset: 1 },
-  ], { duration: total, iterations: DMARQ_LOOPS, easing: "linear" });
+    { transform: "translateX(0px)" },
+    { transform: `translateX(${-dist}px)` },
+  ], { duration: Math.max(1500, Math.round(dist / DMARQ_SPEED * 1000)), delay: DMARQ_HOLD, iterations: DMARQ_LOOPS, easing: "linear" });
   el._anim = anim;
   anim.onfinish = () => {
     if (el._anim !== anim) return;
