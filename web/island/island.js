@@ -1074,6 +1074,9 @@ function renderCompact() {
   else if (timers.length) { mode = "wide"; txt = "⏰ " + timers[0].text; bdg = fmt(timers[0].at - Date.now() / 1000); bcls = "amber"; icon.classList.add("hide"); }
   else if (m && m.title && S.liveMusic !== false) {
     mode = S.closedTitle ? "wide" : "wide-sm"; icon.classList.add(m.hasArt ? "hide" : "ok");
+    /* un aviso o una actividad (descarga, agente…) quita la carátula de la burbuja; al volver
+       la música hay que ponerla otra vez, porque setArt no repite si la canción es la misma */
+    $("#c-art").classList.toggle("on", !!(m.hasArt && artKey));
     isLyricLine = !!(S.closedTitle && S.line && m.playing);
     txt = S.closedTitle ? (isLyricLine ? S.line : m.title + (m.artist ? " · " + m.artist : "")) : "";
     eq.classList.add("on"); if (S.visualizer === "pixeles") eq.classList.add("px"); if (!m.playing) eq.classList.add("paused");

@@ -33,6 +33,11 @@ class TitleCarouselTests(unittest.TestCase):
         self.assertNotIn("@keyframes dmarq", self.dock)   # el vaivén de antes
         self.assertTrue(re.search(r'className = "mcopy"', self.dock))
 
+    def test_music_bubble_restores_album_art_after_an_activity(self):
+        music = self.island[self.island.index('mode = S.closedTitle ? "wide" : "wide-sm"'):]
+        music = music[:music.index("else if (S.hudStripOn")]
+        self.assertIn('$("#c-art").classList.toggle("on", !!(m.hasArt && artKey))', music)
+
 
 if __name__ == "__main__":
     unittest.main()
