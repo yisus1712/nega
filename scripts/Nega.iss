@@ -11,7 +11,7 @@
 #endif
 #ifndef MyAppId
   ; GUID del producto, SIN llaves: en [Setup] se escribe con llaves escapadas.
-  ; Es el mismo que usa Puente desde la 1.1: instalaciones existentes se
+  ; Es el AppId historico del producto: las instalaciones existentes se
   ; actualizan en el sitio en vez de aparecer dos veces en Aplicaciones.
   #define MyAppId "8F4B2C1A-9E3D-4A7B-B6C5-1D2E3F4A5B6C"
 #endif
@@ -32,7 +32,7 @@
 
 [Setup]
 ; '{{' es una llave literal en Inno; '}' se escribe tal cual.
-; {{{#MyAppId}} -> Inno recibe {{8F4B...} -> AppId = {8F4B...} (el de Puente/Nega 1.0)
+; {{{#MyAppId}} -> Inno recibe {{8F4B...} -> AppId = {8F4B...} (el historico)
 AppId={{{#MyAppId}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
@@ -75,18 +75,18 @@ Source: "{#SourceRoot}\LEEME.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\requirements.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\nega\*"; DestDir: "{app}\nega"; Excludes: "__pycache__\*,*.pyc"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceRoot}\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#SourceRoot}\scripts\*"; DestDir: "{app}\scripts"; Excludes: "build-setup.ps1,build-setup-perf.ps1,Nega.iss,Nega-perf.iss,NegaLauncher.cs,prepare-runtime.ps1,packaging.json,migrate-puente.ps1,*.cs"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceRoot}\scripts\*"; DestDir: "{app}\scripts"; Excludes: "build-setup.ps1,build-setup-perf.ps1,Nega.iss,Nega-perf.iss,NegaLauncher.cs,prepare-runtime.ps1,packaging.json,migrate-legacy.ps1,*.cs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceRoot}\isla\*"; DestDir: "{app}\isla"; Excludes: "node_modules\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceRoot}\isla\node_modules\*"; DestDir: "{app}\isla\node_modules"; Flags: recursesubdirs createallsubdirs restartreplace
 ; Runtime Python autonomo: el instalador es autosuficiente (sin .venv, sin Python del sistema)
 Source: "{#SourceRoot}\runtime\*"; DestDir: "{app}\runtime"; Excludes: "__pycache__\*,*.pyc"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; La migracion se ejecuta desde {tmp}: no se instala en {app}
-Source: "{#SourceRoot}\scripts\migrate-puente.ps1"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "{#SourceRoot}\scripts\migrate-legacy.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\nega\__pycache__"
 Type: filesandordirs; Name: "{app}\.venv"
-; Restos del producto anterior si la carpeta coincide (Puente -> Nega en el sitio)
+; Restos de la version anterior si la carpeta coincide (actualizacion en el sitio)
 Type: filesandordirs; Name: "{app}\puente"
 Type: files; Name: "{app}\Puente.exe"
 Type: files; Name: "{app}\puente.ico"
@@ -182,7 +182,7 @@ begin
   Exec('powershell.exe', PsCmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
-{ Migra Puente -> Nega: datos del usuario a la instalacion nueva, copia de
+{ Migra desde una instalacion anterior: datos del usuario a la nueva, copia de
   seguridad y limpieza de los archivos del producto anterior. }
 procedure RunMigration(const FromDirRaw: String);
 var
@@ -194,8 +194,8 @@ begin
   if FromDirRaw = '' then exit;
   if CompareText(AddBackslash(FromDirRaw), AddBackslash(ExpandConstant('{app}'))) = 0 then exit;
 
-  ExtractTemporaryFile('migrate-puente.ps1');
-  Script := ExpandConstant('{tmp}\migrate-puente.ps1');
+  ExtractTemporaryFile('migrate-legacy.ps1');
+  Script := ExpandConstant('{tmp}\migrate-legacy.ps1');
   Args :=
     '-NoProfile -ExecutionPolicy Bypass -File "' + Script + '"' +
     ' -From "' + FromDirRaw + '"' +
@@ -216,9 +216,9 @@ begin
   try
     Json := ExpandConstant('{app}\datos');
     ForceDirectories(Json);
-    LogCopy := 'Migracion Puente -> Nega: ' + FromDirRaw + ' -> ' + ExpandConstant('{app}') +
+    LogCopy := 'Migracion desde la version anterior: ' + FromDirRaw + ' -> ' + ExpandConstant('{app}') +
                ' (codigo ' + IntToStr(ResultCode) + ')' + #13#10;
-    SaveStringToFile(Json + '\migracion-puente.log', LogCopy, True);
+    SaveStringToFile(Json + '\migracion-anterior.log', LogCopy, True);
   except
   end;
 end;
@@ -236,9 +236,9 @@ var
   PrevDir, CustomDir: String;
 begin
   StopRunningNega(WizardDirValue());
-  { /MIGRARFROMPUENTE=<carpeta> permite probar la migracion con instalaciones
+  { /MIGRARDE=<carpeta> permite probar la migracion con instalaciones
     temporales sin tocar el registro real. }
-  CustomDir := ExpandConstant('{param:migrarfrompuente|}');
+  CustomDir := ExpandConstant('{param:migrarde|}');
   if CustomDir <> '' then
     PrevDir := CustomDir
   else

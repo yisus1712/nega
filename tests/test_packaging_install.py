@@ -170,29 +170,29 @@ class PerfInstallTests(InstallCase):
         self._uninstall()
 
 
-class PuenteMigrationTests(InstallCase):
+class LegacyMigrationTests(InstallCase):
     setup = SETUP
     label = "migracion"
 
-    def test_migration_from_puente(self):
-        old = self.tmp / "Puente"
+    def test_migration_from_previous_install(self):
+        old = self.tmp / "Nega-vieja"
         (old / "datos").mkdir(parents=True)
         (old / "datos" / "config.json").write_text('{"port": 8765, "nombre": "mi pc"}', encoding="utf-8")
         (old / "datos" / "devices.json").write_text('[{"id": "movil-viejo"}]', encoding="utf-8")
-        (old / "Puente.exe").write_bytes(b"MZ")
-        (old / "puente").mkdir()
-        (old / "puente" / "__init__.py").write_text("", encoding="utf-8")
+        (old / "Nega.exe").write_bytes(b"MZ")
+        (old / "nega").mkdir()
+        (old / "nega" / "__init__.py").write_text("", encoding="utf-8")
 
-        self._install(f"/MIGRARFROMPUENTE={old}")
+        self._install(f"/MIGRARDE={old}")
         self._assert_install_ok()
         config = self.dir / "datos" / "config.json"
-        self.assertTrue(config.is_file(), "la migracion debe traer los datos de Puente")
+        self.assertTrue(config.is_file(), "la migracion debe traer los datos de la version anterior")
         self.assertIn("mi pc", config.read_text(encoding="utf-8"))
         self.assertTrue((self.dir / "datos" / "devices.json").is_file())
-        self.assertFalse((old / "Puente.exe").exists(), "los archivos del producto anterior se retiran")
+        self.assertFalse((old / "Nega.exe").exists(), "los archivos del producto anterior se retiran")
         self.assertTrue((old / "datos" / "config.json").is_file(),
                         "los datos originales se conservan como red de seguridad")
-        backups = list((Path(os.environ["LOCALAPPDATA"]) / "Nega" / "backups").glob("puente-datos-*.zip"))
+        backups = list((Path(os.environ["LOCALAPPDATA"]) / "Nega" / "backups").glob("datos-anterior-*.zip"))
         self.assertTrue(backups, "la migracion debe dejar una copia de seguridad en zip")
         self._uninstall()
 

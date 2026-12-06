@@ -1,21 +1,21 @@
-# Migracion de Puente a Nega.
+# Migracion desde una instalacion anterior de Nega.
 #
-# Puente y Nega comparten AppId de Inno Setup, asi que el instalador de Nega
-# actualiza la MISMA entrada de "Aplicaciones instaladas". Pero cuando la carpeta
-# de instalacion cambia ({localappdata}\Programs\Puente -> ...\Nega) Inno deja
-# atras los archivos del producto anterior y, con ellos, la carpeta datos\ del
-# usuario (ajustes, moviles vinculados, Estante, Recibidos, certificados).
+# Nega conserva el AppId de su version anterior, asi que el instalador actualiza
+# la MISMA entrada de "Aplicaciones instaladas". Pero cuando la carpeta de
+# instalacion cambia de nombre, Inno deja atras los archivos del producto
+# anterior y, con ellos, la carpeta datos\ del usuario (ajustes, moviles
+# vinculados, Estante, Recibidos, certificados).
 #
 # Este script hace la unica parte que el instalador no puede hacer solo:
-#   1. copia de seguridad del datos\ antiguo (zip con fecha),
+#   1. copia de seguridad del datos\ anterior (zip con fecha),
 #   2. copia de datos\ a la instalacion nueva,
-#   3. retira los archivos de programa antiguos (nunca datos\),
+#   3. retira los archivos de programa anteriores (nunca datos\),
 #   4. comprueba que la copia quedo bien antes de borrar nada.
 #
 # Uso:
-#   powershell -File migrate-puente.ps1 -From "C:\...\Puente" -To "C:\...\Nega"
-#   powershell -File migrate-puente.ps1 -From ... -To ... -DryRun
-#   powershell -File migrate-puente.ps1 -From ... -To ... -KeepProgramFiles
+#   powershell -File migrate-legacy.ps1 -From "C:\...\Anterior" -To "C:\...\Nega"
+#   powershell -File migrate-legacy.ps1 -From ... -To ... -DryRun
+#   powershell -File migrate-legacy.ps1 -From ... -To ... -KeepProgramFiles
 #
 # Salida: JSON por stdout con {ok, migrated, backup, removed[], skipped[], errors[]}
 # Codigo de salida: 0 exito, 1 error de migracion, 2 error de uso.
@@ -61,12 +61,14 @@ if ($oldFull.TrimEnd('\') -ieq $new.TrimEnd('\')) {
   Emit 0
 }
 
-# Marcadores de que la carpeta es de verdad Puente/Nega y no una carpeta cualquiera
-$markers = @("Puente.exe", "Nega.exe", "puente", "nega", "unins000.exe")
+# Marcadores de que la carpeta es de verdad una instalacion del producto y no
+# una carpeta cualquiera (incluye los nombres de la version anterior, que es la
+# que hay que reconocer para poder migrarla).
+$markers = @("Nega.exe", "nega", "Puente.exe", "puente", "unins000.exe")
 $looksLikeProduct = $false
 foreach ($m in $markers) { if (Test-Path -LiteralPath (Join-Path $oldFull $m)) { $looksLikeProduct = $true; break } }
 if (-not $looksLikeProduct) {
-  $result.skipped += "la carpeta anterior no parece una instalacion de Puente/Nega"
+  $result.skipped += "la carpeta anterior no parece una instalacion de Nega"
   Emit 0
 }
 
@@ -89,7 +91,7 @@ if (Test-Path -LiteralPath $oldData) {
       $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
       $backupDir = Join-Path $env:LOCALAPPDATA "Nega\backups"
       New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
-      $zip = Join-Path $backupDir ("puente-datos-" + $stamp + ".zip")
+      $zip = Join-Path $backupDir ("datos-anterior-" + $stamp + ".zip")
       try {
         Compress-Archive -Path (Join-Path $oldData '*') -DestinationPath $zip -Force
         $result.backup = $zip
@@ -122,9 +124,10 @@ if ($DryRun) { Emit 0 }
 
 # 4. retirar los archivos de programa antiguos, nunca datos\
 if (-not $KeepProgramFiles) {
-  $programItems = @("Puente.exe", "puente.ico", "puente", "nega", "web", "isla", "runtime", ".venv",
+  $programItems = @("Nega.exe", "nega.ico", "nega", "web", "isla", "runtime", ".venv",
                     "scripts", "LEEME.md", "README.md", "requirements.txt", "requirements-dev.txt",
-                    "iniciar.bat", "iniciar-con-consola.bat", "Nega.exe", "nega.ico",
+                    "iniciar.bat", "iniciar-con-consola.bat",
+                    "Puente.exe", "puente.ico", "puente",
                     "unins000.exe", "unins000.dat", ".nega-recursos", ".playwright-mcp")
   foreach ($item in $programItems) {
     $p = Join-Path $oldFull $item

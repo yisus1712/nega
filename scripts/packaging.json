@@ -6,7 +6,6 @@
   "exeName": "Nega.exe",
   "iconFile": "nega.ico",
   "runtimeDir": "runtime",
-  "previousProducts": ["Puente", "puente"],
   "variants": {
     "standard": {
       "outputDir": "dist",
@@ -45,7 +44,7 @@
     "isla/package.json",
     "isla/node_modules/electron/dist/electron.exe",
     "scripts/al-estante.ps1",
-    "scripts/migrate-puente.ps1"
+    "scripts/migrate-legacy.ps1"
   ],
   "runtimeRequiredFiles": [
     "runtime/python.exe",

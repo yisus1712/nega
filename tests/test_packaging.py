@@ -3,7 +3,7 @@
 Cubre los puntos de la fase 3D que se pueden comprobar sin compilar instaladores:
 configuracion comun, ausencia de `.venv` y de datos personales en el paquete,
 deteccion y verificacion del runtime autonomo, compatibilidad de dependencias en
-las actualizaciones y el script de migracion Puente -> Nega sobre carpetas
+las actualizaciones y el script de migracion desde una instalacion anterior
 temporales (nunca sobre la instalacion real).
 """
 import json
@@ -132,7 +132,7 @@ class PackagingConfigTests(unittest.TestCase):
                     offenders.append(str(p.relative_to(ROOT)))
         self.assertEqual(offenders, [], f"datos personales dentro del paquete: {offenders}")
 
-    def test_install_deletes_old_venv_and_puente_leftovers(self):
+    def test_install_deletes_old_venv_and_legacy_leftovers(self):
         text = ISCC.read_text(encoding="utf-8-sig")
         self.assertIn(r'Name: "{app}\.venv"', text)
         self.assertIn(r'Name: "{app}\puente"', text)
@@ -310,18 +310,18 @@ class ApplyScriptFailureTests(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "nt", "requiere Windows/PowerShell")
 class MigrationTests(unittest.TestCase):
-    """Punto 6: actualizacion simulada de Puente a Nega sobre carpetas temporales."""
+    """Punto 6: actualizacion simulada desde una instalacion anterior."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="nega-mig-"))
-        self.old = self.tmp / "Puente"
+        self.old = self.tmp / "Nega-vieja"
         self.new = self.tmp / "Nega"
         (self.old / "datos").mkdir(parents=True)
         (self.old / "datos" / "config.json").write_text('{"port": 8765, "mascota": true}', encoding="utf-8")
         (self.old / "datos" / "devices.json").write_text('[{"id": "movil"}]', encoding="utf-8")
-        (self.old / "Puente.exe").write_bytes(b"MZ")
-        (self.old / "puente").mkdir()
-        (self.old / "puente" / "__init__.py").write_text("", encoding="utf-8")
+        (self.old / "Nega.exe").write_bytes(b"MZ")
+        (self.old / "nega").mkdir()
+        (self.old / "nega" / "__init__.py").write_text("", encoding="utf-8")
         (self.old / "unins000.exe").write_bytes(b"MZ")
 
     def tearDown(self):
@@ -329,7 +329,7 @@ class MigrationTests(unittest.TestCase):
 
     def _run(self, *extra):
         cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-               "-File", str(SCRIPTS / "migrate-puente.ps1"),
+               "-File", str(SCRIPTS / "migrate-legacy.ps1"),
                "-From", str(self.old), "-To", str(self.new)] + list(extra)
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         data = {}
@@ -350,8 +350,8 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual((self.new / "datos" / "config.json").read_text(encoding="utf-8"),
                          '{"port": 8765, "mascota": true}')
         self.assertTrue((self.new / "datos" / "devices.json").is_file())
-        self.assertFalse((self.old / "Puente.exe").exists())
-        self.assertFalse((self.old / "puente").exists())
+        self.assertFalse((self.old / "Nega.exe").exists())
+        self.assertFalse((self.old / "nega").exists())
         # los datos originales no se destruyen
         self.assertTrue((self.old / "datos" / "config.json").is_file())
         backup = data.get("backup") or ""
@@ -365,19 +365,19 @@ class MigrationTests(unittest.TestCase):
         self.assertFalse(data.get("migrated"))
         self.assertEqual((self.new / "datos" / "config.json").read_text(encoding="utf-8"),
                          '{"port": 9000}')
-        self.assertTrue((self.old / "Puente.exe").exists(), "sin migrar no se borra nada")
+        self.assertTrue((self.old / "Nega.exe").exists(), "sin migrar no se borra nada")
 
     def test_dry_run_changes_nothing(self):
         code, data = self._run("-DryRun")
         self.assertEqual(code, 0, data)
         self.assertTrue(data.get("dryRun"))
         self.assertFalse(self.new.exists())
-        self.assertTrue((self.old / "Puente.exe").exists())
+        self.assertTrue((self.old / "Nega.exe").exists())
         self.assertTrue((self.old / "datos" / "config.json").is_file())
 
     def test_same_folder_is_noop(self):
         cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-               "-File", str(SCRIPTS / "migrate-puente.ps1"),
+               "-File", str(SCRIPTS / "migrate-legacy.ps1"),
                "-From", str(self.old), "-To", str(self.old)]
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         data = {}
