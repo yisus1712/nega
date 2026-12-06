@@ -385,7 +385,9 @@ class TrayTap:
             try:
                 body = json.dumps(self.snapshot()).encode()
                 req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/local/traytap", data=body,
-                                             headers={"Content-Type": "application/json"}, method="POST")
+                                             headers={"Content-Type": "application/json",
+                                                      "X-Nega-Tap": os.environ.get("NEGA_TAP_TOKEN", "")},
+                                             method="POST")
                 urllib.request.urlopen(req, timeout=4).read()
             except Exception:
                 pass

@@ -446,6 +446,11 @@ def main():
             except Exception as e:
                 print("Barra de tareas:", e)
             _kill_orphan_islands()
+            # iconos reales de la bandeja para el Dock (proceso aparte; se cierra solo si Nega muere)
+            try:
+                srv.start_traytap()
+            except Exception as e:
+                print("Receptor de bandeja:", e)
 
         def _hide_taskbar_when_ready():
             """Oculta la barra nativa solo cuando la isla y todos los Dock tienen datos pintados."""

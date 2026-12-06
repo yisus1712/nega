@@ -307,6 +307,7 @@ class WindowsModulesTests(unittest.TestCase):
 
         fake_u32 = _FakeU32()
         with patch.object(tray_native, "u32", fake_u32), \
+             patch.object(tray_native, "_explorer_tray", return_value=1111), \
              patch.object(tray_native, "_find_chevron_button", return_value=(None, "", "")), \
              patch.object(tray_native, "_guard_peek_tray"), \
              patch.object(tray_native, "_uia_overflow_buttons", side_effect=lambda *_: [(MagicMock(), "RecompLauncher", "NotifyItemIcon", (140, 140, 180, 180))] if combos else []), \
@@ -323,6 +324,7 @@ class WindowsModulesTests(unittest.TestCase):
             tray_native._restore_shell_state(state)
 
         with patch.object(tray_native, "u32", fake_u32), \
+             patch.object(tray_native, "_explorer_tray", return_value=1111), \
              patch.object(tray_native, "_get_uia", return_value=(fake_uia, fake_U)), \
              patch.object(tray_native, "_uia_overflow_buttons", return_value=[(MagicMock(), "RecompLauncher", "NotifyItemIcon", (140, 140, 180, 180))]), \
              patch.object(winput, "combo", side_effect=lambda k: combos.append(k)), \

@@ -178,6 +178,11 @@ def expand_known_path(p: str) -> str:
     return os.path.expandvars(s)
 
 
+def _explorer_tray() -> int:
+    from . import taskbar as _tb
+    return _tb.explorer_tray_wnd() or 0
+
+
 def _item_id(prefix: str, key: str) -> str:
     h = hashlib.sha1(f"{prefix}:{key}".encode("utf-8", errors="ignore")).hexdigest()[:16]
     return f"{prefix}_{h}"
@@ -487,7 +492,7 @@ def _wake_overflow(uia, U, force: bool = False) -> tuple[int, dict | None]:
     if pre_ov and not force and u32.IsWindowVisible(wt.HWND(pre_ov)) and _uia_overflow_buttons(uia, U, pre_ov):
         return pre_ov, None
 
-    shell = u32.FindWindowW("Shell_TrayWnd", None)
+    shell = _explorer_tray()
     if not shell:
         _log("wake no Shell_TrayWnd")
         return 0, None
@@ -672,9 +677,8 @@ def _read_win11_overflow_uia(notify_entries: list[dict], wake: bool = True) -> l
                 _log(f"read 0 btns ov={ov}")
                 return []
 
-            from . import taskbar as _tb
-            parsed_meta = []
-            need_capture = False
+            # Sin recortes de la ventana de Windows: el icono real lo aporta el receptor de bandeja
+            # (nega.traytap, ver _apply_tap); si no lo hay, el del programa.
             for idx, (_el, name, aid, brc) in enumerate(btns):
                 m = _match_exe_for_label(name, notify_entries)
                 exe = m["exe"] if m else ""
@@ -682,51 +686,8 @@ def _read_win11_overflow_uia(notify_entries: list[dict], wake: bool = True) -> l
                 sys_tgt = (m.get("systemTarget") or "") if m else ""
                 if bn == "nega.exe" or (name or "").strip().lower().startswith("nega"):
                     sys_tgt = "nega"
-                low_nm = (name or "").lower()
-                is_dynamic = (
-                    not exe
-                    or bn in _DYNAMIC_LIVE_TRAY_EXES
-                    or "%" in low_nm
-                    or "silenc" in low_nm
-                    or "mute" in low_nm
-                )
-                hd_ok = bool(sys_tgt == "nega") or (not is_dynamic and bool(_tb.icon_png(exe, 64)))
-                if not hd_ok:
-                    need_capture = True
-                parsed_meta.append((idx, name, aid, brc, m, exe, bn, sys_tgt, hd_ok))
-
-            im = None
-            ov_rc = (0, 0, 1, 1)
-            if need_capture:
-                if not was_vis:
-                    # Ya está fuera de pantalla (-2400,-2400): restaurar alfa 255 brevemente para PrintWindow
-                    u32.SetLayeredWindowAttributes(wt.HWND(ov), 0, 255, LWA_ALPHA)
-                im, ov_rc = _capture_window_bitmap(ov)
-                if not was_vis:
-                    u32.SetLayeredWindowAttributes(wt.HWND(ov), 0, 0, LWA_ALPHA)
-            ov_w = max(1, ov_rc[2] - ov_rc[0])
-            ov_h = max(1, ov_rc[3] - ov_rc[1])
-            sx = (im.width / ov_w) if im else 1.0
-            sy = (im.height / ov_h) if im else 1.0
-
-            for idx, name, aid, brc, m, exe, bn, sys_tgt, hd_ok in parsed_meta:
                 iid = _item_id("uia", f"{idx}:{name}:{aid}")
                 has_live = False
-                if not hd_ok and im is not None:
-                    box = (
-                        int((brc[0] - ov_rc[0]) * sx),
-                        int((brc[1] - ov_rc[1]) * sy),
-                        int((brc[2] - ov_rc[0]) * sx),
-                        int((brc[3] - ov_rc[1]) * sy),
-                    )
-                    png = extract_live_cell_png(im, box, size=40)
-                    if png:
-                        with _CACHE_LOCK:
-                            _ICON_PNG_CACHE[iid] = png
-                        has_live = True
-                if hd_ok:
-                    with _CACHE_LOCK:
-                        _ICON_PNG_CACHE.pop(iid, None)
                 items_out.append({
                     "id": iid,
                     "name": (name or (m["name"] if m else "App"))[:60],
@@ -737,7 +698,7 @@ def _read_win11_overflow_uia(notify_entries: list[dict], wake: bool = True) -> l
                     "uiaIndex": idx,
                     "hasLiveIcon": has_live,
                 })
-            _log(f"read ok count={len(items_out)} img={bool(im)}")
+            _log(f"read ok count={len(items_out)}")
         except Exception as exc:
             _log(f"read err={exc!r}")
             return []
@@ -954,6 +915,7 @@ def list_tray_items(show_all: bool = False, hidden=None, extras: bool | None = N
                 with _CACHE_LOCK:
                     _SNAPSHOT_CACHE[key] = (time.monotonic(), list(items))
 
+    items = _apply_tap(items)
     if show_all:
         return items
     return [
@@ -963,13 +925,194 @@ def list_tray_items(show_all: bool = False, hidden=None, extras: bool | None = N
     ]
 
 
+# ---------------------------------------------------------------- iconos reales (receptor nega.traytap)
+# El receptor es un proceso aparte que ve los iconos que cada app registra con Shell_NotifyIcon y se
+# los pasa a NEGA (POST /api/local/traytap). Aquí se guardan y se emparejan con los elementos que
+# UI Automation y el registro enumeran. Si el receptor no está activo, cada elemento conserva el
+# icono de su programa (nunca un recorte de la bandeja de Windows).
+_TAP_LOCK = threading.Lock()
+_TAP: dict = {"t": 0.0, "rev": -1, "items": []}
+TAP_STALE_S = 20.0          # el receptor publica al menos cada 5 s
+_TAP_MAX_ITEMS = 256
+_TAP_MAX_PNG = 512 * 1024
+PNG_SIG = bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+
+
+def set_tap_snapshot(data: dict) -> int:
+    """Guarda la instantánea del receptor. Devuelve cuántos iconos se aceptaron."""
+    import base64
+    raw = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(raw, list):
+        raise ValueError("items")
+    items = []
+    for it in raw[:_TAP_MAX_ITEMS]:
+        if not isinstance(it, dict):
+            continue
+        png = b""
+        b64 = it.get("png") or ""
+        if isinstance(b64, str) and b64 and len(b64) <= _TAP_MAX_PNG * 4 // 3 + 4:
+            try:
+                png = base64.b64decode(b64, validate=True)
+            except Exception:
+                png = b""
+            if png[:8] != PNG_SIG:
+                png = b""
+        exe = str(it.get("exe") or "")
+        items.append({
+            "key": str(it.get("key") or "")[:80],
+            "hwnd": int(it.get("hwnd") or 0),
+            "uid": int(it.get("uid") or 0) & 0xFFFFFFFF,
+            "cb": int(it.get("cb") or 0) & 0xFFFF,
+            "version": int(it.get("version") or 0),
+            "pid": int(it.get("pid") or 0),
+            "exe": exe,
+            "bn": Path(exe).name.lower() if exe else "",
+            "tip": str(it.get("tip") or "")[:128],
+            "hidden": bool(it.get("hidden")),
+            "irev": int(it.get("irev") or 0),
+            "png": png,
+        })
+    with _TAP_LOCK:
+        _TAP.update(t=time.monotonic(), rev=int(data.get("rev") or 0), items=items)
+    return len(items)
+
+
+def tap_active() -> bool:
+    with _TAP_LOCK:
+        return bool(_TAP["t"]) and (time.monotonic() - _TAP["t"]) < TAP_STALE_S
+
+
+def _tip_key(s: str) -> str:
+    return (str(s or "").replace(chr(13), "").split(chr(10))[0]).strip().lower()
+
+
+def tap_match(bn: str, name: str = "", tip: str = "") -> dict | None:
+    """Icono registrado que corresponde a un elemento: mismo ejecutable y, si hay varios, mismo texto."""
+    if not tap_active():
+        return None
+    with _TAP_LOCK:
+        items = list(_TAP["items"])
+    bn = str(bn or "").lower()
+    labels = [k for k in (_tip_key(tip), _tip_key(name)) if len(k) >= 3]
+
+    def tip_hits(i):
+        t = _tip_key(i["tip"])
+        return bool(t) and any(t == k or k.startswith(t) or t.startswith(k) for k in labels)
+
+    cands = [i for i in items if bn and bn.endswith(".exe") and i["bn"] == bn]
+    if len(cands) > 1:
+        better = [i for i in cands if tip_hits(i)]
+        cands = better or [i for i in cands if i["png"] and not i["hidden"]] or cands
+    if not cands and labels:
+        cands = [i for i in items if tip_hits(i)]
+    cands.sort(key=lambda i: (i["hidden"], not i["png"]))
+    return cands[0] if cands else None
+
+
+_LAST_LIST: list[dict] = []
+
+
+def tap_delta() -> list[dict]:
+    """Iconos y textos actuales de la última lista entregada al Dock (sin volver a leer Windows)."""
+    with _CACHE_LOCK:
+        base = list(_LAST_LIST)
+    return [{"id": it.get("id"), "hasLiveIcon": bool(it.get("hasLiveIcon")), "iconRev": it.get("iconRev", 0),
+             "tip": it.get("tip") or ""} for it in _apply_tap(base, remember=False)]
+
+
+def _apply_tap(items: list[dict], remember: bool = True) -> list[dict]:
+    """Pone el icono real (y su texto vivo) a cada elemento que el receptor conoce."""
+    out = []
+    for it in items:
+        it = dict(it)
+        if it.get("systemTarget") == "bluetooth":
+            out.append(it)
+            continue
+        m = tap_match(it.get("bn") or "", it.get("name") or "", it.get("tip") or "")
+        iid = str(it.get("id") or "")
+        if m and m["png"]:
+            with _CACHE_LOCK:
+                _ICON_PNG_CACHE[iid] = m["png"]
+            it["hasLiveIcon"] = True
+            it["iconRev"] = m["irev"]
+            if m["tip"]:
+                it["tip"] = m["tip"][:120]
+            it["tap"] = {"hwnd": m["hwnd"], "uid": m["uid"], "cb": m["cb"], "version": m["version"], "pid": m["pid"]}
+        else:
+            with _CACHE_LOCK:
+                _ICON_PNG_CACHE.pop(iid, None)
+            it["hasLiveIcon"] = False
+            it.pop("tap", None)
+        out.append(it)
+    if remember:
+        with _CACHE_LOCK:
+            _LAST_LIST[:] = out
+    return out
+
+
+def tap_click(tap: dict, button: str, screen_x: int | None, screen_y: int | None, double: bool = False) -> bool:
+    """Clic en un icono de bandeja enviando a su ventana el mismo mensaje de retorno que envía Explorer.
+
+    Shell_NotifyIcon: la app registra (hWnd, uID, uCallbackMessage). Explorer notifica los clics así:
+    - NOTIFYICON_VERSION_4: wParam = MAKEWPARAM(x, y) en pantalla, lParam = MAKELPARAM(mensaje, uID);
+      tras soltar el botón izquierdo manda NIN_SELECT y tras el derecho WM_CONTEXTMENU.
+    - versiones anteriores: wParam = uID, lParam = mensaje del ratón.
+    Se usa PostMessage (como SendNotifyMessage en Explorer, sin esperar a la app) y se permite a la app
+    traer su ventana o menú al frente con AllowSetForegroundWindow."""
+    try:
+        hwnd = int(tap.get("hwnd") or 0)
+        cb = int(tap.get("cb") or 0)
+        uid = int(tap.get("uid") or 0) & 0xFFFF
+        ver = int(tap.get("version") or 0)
+        pid = int(tap.get("pid") or 0)
+    except Exception:
+        return False
+    if not hwnd or not cb or not u32.IsWindow(wt.HWND(hwnd)):
+        return False
+    if screen_x is None or screen_y is None:
+        pt = wt.POINT()
+        u32.GetCursorPos(ctypes.byref(pt))
+        screen_x, screen_y = pt.x, pt.y
+    x, y = int(screen_x) & 0xFFFF, int(screen_y) & 0xFFFF
+    right = str(button or "left").lower() == "right"
+    if right:
+        seq = [0x0204, 0x0205]          # WM_RBUTTONDOWN, WM_RBUTTONUP
+        tail = 0x007B                   # WM_CONTEXTMENU
+    elif double:
+        seq = [0x0201, 0x0202, 0x0203, 0x0202]   # down, up, WM_LBUTTONDBLCLK, up
+        tail = 0x0400                   # NIN_SELECT
+    else:
+        seq = [0x0201, 0x0202]          # WM_LBUTTONDOWN, WM_LBUTTONUP
+        tail = 0x0400                   # NIN_SELECT
+    try:
+        if pid:
+            u32.AllowSetForegroundWindow(wt.DWORD(pid))
+    except Exception:
+        pass
+    ok = True
+    if ver >= 4:
+        wp = (y << 16) | x
+        for m in seq + [tail]:
+            ok = bool(u32.PostMessageW(wt.HWND(hwnd), cb, wp, (uid << 16) | m)) and ok
+    else:
+        for m in seq:
+            ok = bool(u32.PostMessageW(wt.HWND(hwnd), cb, uid, m)) and ok
+    _log(f"tap_click hwnd={hwnd} uid={uid} ver={ver} btn={'right' if right else 'left'} dbl={double} ok={ok}")
+    return ok
+
+
 def get_tray_icon_png(item_id: str) -> bytes | None:
     with _CACHE_LOCK:
         return _ICON_PNG_CACHE.get(str(item_id or ""))
 
 
 def interact_tray_item(item_id: str = "", name: str = "", button: str = "left", screen_x: int | None = None, screen_y: int | None = None,
-                       bn: str = "", uia_index: int | None = None) -> tuple[bool, bool]:
+                       bn: str = "", uia_index: int | None = None, double: bool = False) -> tuple[bool, bool]:
+    # 1) Igual que Explorer: el mensaje de retorno que la app registró (lo conoce el receptor de bandeja)
+    m = tap_match(bn, name)
+    if m and tap_click(m, button, screen_x, screen_y, double=double):
+        return True, str(button or "left").lower() == "right"
+    # 2) Sin receptor: pulsar el botón real de Windows por UI Automation
     res = _interact_overflow(item_id, name, button, screen_x, screen_y, bn, uia_index)
     if not res[0] and bn and not str(item_id or "").startswith("tb_"):
         # puede que esté fijado en la barra de Windows en vez de en "iconos ocultos"
@@ -1202,7 +1345,7 @@ def _promoted_buttons(uia, U, shell: int, tries: int = 12):
 
 
 def _read_promoted(notify_entries: list[dict]) -> list[dict]:
-    shell = u32.FindWindowW("Shell_TrayWnd", None)
+    shell = _explorer_tray()
     if not shell:
         return []
     try:
@@ -1242,7 +1385,7 @@ def _read_promoted(notify_entries: list[dict]) -> list[dict]:
 
 
 def _interact_promoted(bn: str, name: str, btn: str) -> tuple[bool, bool]:
-    shell = u32.FindWindowW("Shell_TrayWnd", None)
+    shell = _explorer_tray()
     if not shell:
         return False, False
     try:
@@ -1346,6 +1489,7 @@ def _list_light(show_all, hidden, extras) -> list[dict]:
         promoted = []
     have = {(p.get("bn") or "").lower() for p in promoted}
     items = promoted + [it for it in base if it.get("src") != "tb" and (it.get("bn") or "").lower() not in have]
+    items = _apply_tap(items)
     hidden_set = {str(x).lower() for x in (hidden or ())}
     if show_all:
         return items

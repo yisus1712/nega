@@ -238,7 +238,8 @@ class ServerContractsTests(AioHTTPTestCase):
         dock_html = (root / "web" / "dock" / "index.html").read_text(encoding="utf-8")
         self.assertIn("#dock:not(.autohide) ~ #dock-edge { pointer-events: none; }", dock_html)
         self.assertIn("z-index: 20", dock_html)
-        self.assertIn(".traypop { width: 196px;", dock_html)
+        self.assertIn(".traypop { --tcols: 5; width: calc(var(--tcols) * 36px", dock_html)
+        self.assertNotIn("trayicon?v=3", dock_html)  # el icono se recarga solo cuando cambia su revisión
         self.assertNotIn("0 14px 36px", dock_html)
         self.assertNotIn("0 16px 42px", dock_html)
         self.assertNotIn("tray-cfg", dock_html)
@@ -271,9 +272,29 @@ class ServerContractsTests(AioHTTPTestCase):
                 res_clk = await r_clk.json()
             self.assertTrue(res_clk["ok"])
             self.assertTrue(res_clk["nativeMenu"])
-            m_int.assert_called_once_with("uia_disc", "Discord", "right", 900, 800, "", None)
+            m_int.assert_called_once_with("uia_disc", "Discord", "right", 900, 800, "", None, False)
         finally:
             tray_native._ICON_PNG_CACHE.pop("uia_disc", None)
+
+    async def test_traytap_endpoint_requires_session_secret(self):
+        from nega import tray_native
+        body = {"rev": 1, "items": [{"key": "w:1:0", "exe": r"C:\EarTrumpet.exe", "tip": "EarTrumpet: 12%", "png": ""}]}
+        self.srv._traytap_token = ""
+        r = await self.client.post("/api/local/traytap", json=body)
+        self.assertEqual(r.status, 403)
+        self.srv._traytap_token = "s3cret"
+        r = await self.client.post("/api/local/traytap", json=body, headers={"X-Nega-Tap": "otro"})
+        self.assertEqual(r.status, 403)
+        try:
+            r = await self.client.post("/api/local/traytap", json=body, headers={"X-Nega-Tap": "s3cret"})
+            self.assertEqual(r.status, 200)
+            self.assertEqual((await r.json())["n"], 1)
+            r = await self.client.post("/api/local/traytap", json={"items": "x"}, headers={"X-Nega-Tap": "s3cret"})
+            self.assertEqual(r.status, 400)
+        finally:
+            self.srv._traytap_token = ""
+            with tray_native._TAP_LOCK:
+                tray_native._TAP.update(t=0.0, rev=-1, items=[])
 
     async def test_bt_hud_ignores_hid_dongle_sleep_and_debounces_bt(self):
         msgs = []

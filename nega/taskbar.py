@@ -42,6 +42,38 @@ k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 k32.GetCurrentThreadId.restype = wt.DWORD
 dwm.DwmGetWindowAttribute.argtypes = (wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD)
 
+_EXPLORER_TRAY = [0]
+
+
+def explorer_tray_wnd():
+    """La barra principal de Explorer (Shell_TrayWnd de explorer.exe).
+
+    FindWindow("Shell_TrayWnd") devuelve la primera ventana de esa clase en orden Z; con el receptor
+    de iconos de bandeja de NEGA (nega.traytap) activo esa sería la ventana invisible del receptor.
+    Todo lo que NEGA hace con la barra de Windows (ocultar, restaurar, leer botones) va a la de Explorer."""
+    h = _EXPLORER_TRAY[0]
+    if h and u32.IsWindow(h):
+        buf = ctypes.create_unicode_buffer(32)
+        u32.GetClassNameW(h, buf, 32)
+        if buf.value == "Shell_TrayWnd":
+            return h
+    h = None
+    while True:
+        h = u32.FindWindowExW(None, h, "Shell_TrayWnd", None)
+        if not h:
+            _EXPLORER_TRAY[0] = 0
+            return 0
+        pid = wt.DWORD()
+        u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        try:
+            name = psutil.Process(pid.value).name().lower()
+        except Exception:
+            name = ""
+        if name == "explorer.exe":
+            _EXPLORER_TRAY[0] = h
+            return h
+
+
 GW_OWNER, GWL_EXSTYLE = 4, -20
 WS_EX_TOOLWINDOW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE = 0x80, 0x40000, 0x08000000
 DWMWA_CLOAKED = 14
@@ -678,7 +710,7 @@ sh32.SHAppBarMessage.restype = ctypes.c_size_t
 
 def _trays():
     out = []
-    main = u32.FindWindowW("Shell_TrayWnd", None)
+    main = explorer_tray_wnd()
     if main:
         out.append(main)
     h = None
@@ -691,7 +723,7 @@ def _trays():
 
 
 def get_autohide():
-    h = u32.FindWindowW("Shell_TrayWnd", None)
+    h = explorer_tray_wnd()
     if h:
         abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=h)
         return bool(sh32.SHAppBarMessage(ABM_GETSTATE, ctypes.byref(abd)) & ABS_AUTOHIDE)
@@ -705,7 +737,7 @@ def get_autohide():
 
 
 def set_autohide(on):
-    h = u32.FindWindowW("Shell_TrayWnd", None)
+    h = explorer_tray_wnd()
     if h:
         abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=h)
         abd.lParam = (ABS_AUTOHIDE | ABS_ALWAYSONTOP) if on else ABS_ALWAYSONTOP
@@ -845,7 +877,7 @@ def open_win_tray():
     has_pt = bool(u32.GetCursorPos(ctypes.byref(pt)))
     guard_peek(10)
     peek_windows_taskbar(True)
-    main = u32.FindWindowW("Shell_TrayWnd", None)
+    main = explorer_tray_wnd()
     if main:
         try:
             u32.SetForegroundWindow(main)
@@ -1266,7 +1298,7 @@ def _hook_loop():
     _hook_loop.proc = proc  # que no lo borre el recolector
     refresh_trays(force=True)
     exp_pid = 0
-    main = u32.FindWindowW("Shell_TrayWnd", None)
+    main = explorer_tray_wnd()
     if main:
         p = wt.DWORD()
         u32.GetWindowThreadProcessId(main, ctypes.byref(p))

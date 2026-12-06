@@ -182,19 +182,22 @@
   .traypins:empty { min-width: 0; }
   .traypins.drop { background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px rgba(255,255,255,.22); min-width: 34px; min-height: 30px; }
   .sys.trayic { position: relative; }
-  .sys.trayic img, .sys.trayic .ph { width: 18px; height: 18px; object-fit: contain; pointer-events: none; }
+  /* iconos de bandeja a 16 px lógicos, como Windows: el icono real llega ya al tamaño del DPI del sistema */
+  .sys.trayic img, .sys.trayic .ph { width: 16px; height: 16px; object-fit: contain; pointer-events: none; }
   .sys.trayic .ph { border-radius: 5px; background: #2a2d33; display: grid; place-items: center; font-weight: 700; font-size: 10px; }
   .sys.trayic .tbadge { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: #ff453a; }
-  .traypop { width: 196px; padding: 6px; border-radius: 12px; }
+  .traypop { --tcols: 5; width: calc(var(--tcols) * 36px + (var(--tcols) - 1) * 4px + 16px); padding: 8px; border-radius: 12px; }
   .traypop.on  { animation: popin .18s cubic-bezier(.22, 1, .36, 1); }
   .traypop.out { animation: popout .14s ease-in both; pointer-events: none; }
   @keyframes popout { to { opacity: 0; transform: translateY(6px); } }
-  .traygrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; max-height: 170px; overflow-y: auto; scrollbar-width: none; }
+  .traygrid { display: grid; grid-template-columns: repeat(var(--tcols), 36px); grid-auto-rows: 36px; gap: 4px; max-height: calc(4 * 36px + 3 * 4px); overflow-y: auto; scrollbar-width: none; }
   .traygrid::-webkit-scrollbar { display: none; }
-  .trayit { position: relative; height: 34px; border-radius: 7px; display: grid; place-items: center; transition: background .12s; }
-  .trayit:hover { background: rgba(255,255,255,.11); }
-  .trayit img { width: 18px; height: 18px; object-fit: contain; pointer-events: none; }
-  .trayit .ph { width: 18px; height: 18px; border-radius: 5px; background: #2a2d33; display: grid; place-items: center; font-weight: 700; font-size: 10px; pointer-events: none; }
+  .trayit { position: relative; width: 36px; height: 36px; border-radius: 8px; display: grid; place-items: center; transition: background .12s; }
+  .trayit:hover { background: rgba(255,255,255,.09); }
+  .trayit:active { background: rgba(255,255,255,.06); }
+  .trayit:focus-visible { outline: 2px solid rgba(255,255,255,.55); outline-offset: -2px; }
+  .trayit img { width: 16px; height: 16px; object-fit: contain; pointer-events: none; }
+  .trayit .ph { width: 16px; height: 16px; border-radius: 4px; background: #2a2d33; display: grid; place-items: center; font-weight: 700; font-size: 10px; pointer-events: none; }
   .trayit .tbadge { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: #ff453a; box-shadow: 0 0 0 1.5px rgba(15,15,18,.96); pointer-events: none; }
   .trayempty { grid-column: 1 / -1; text-align: center; padding: 12px 6px; font-size: 11.5px; color: var(--muted); }
 
@@ -1337,6 +1340,33 @@ async function trayPin(bn, pin) {
   if ($("#traypop").classList.contains("on") && _trayCache) { _buildTrayGrid(_trayCache); positionTrayPop(); }
   await act({ a: "tray_pin", bn, pin });
 }
+// La URL cambia solo cuando cambia el icono (revisión que da el receptor de bandeja): sin
+// recargas periódicas ni imágenes congeladas.
+function trayIconUrl(a) {
+  const rev = a.hasLiveIcon ? `&r=${a.iconRev || 0}` : "";
+  return `/api/local/trayicon?v=4&id=${encodeURIComponent(a.id || "")}&p=${encodeURIComponent(a.exe || "")}&bn=${encodeURIComponent(a.bn || "")}&sys=${encodeURIComponent(a.systemTarget || "")}${rev}`;
+}
+function refreshTrayImgs(root) {
+  if (!root) return;
+  for (const b of root.querySelectorAll("button[data-id]")) {
+    const cur = (_trayCache || []).find((x) => x.id === b.dataset.id);
+    if (!cur) continue;
+    const rev = String(cur.hasLiveIcon ? (cur.iconRev || 0) : "x");
+    if (rev === b.dataset.rev) continue;
+    b.dataset.rev = rev;
+    const url = trayIconUrl(cur);
+    const im = b.querySelector("img");
+    if (im) { const n = new Image(); n.onload = () => { im.src = url; }; n.src = url; }
+  }
+}
+// Cambios que avisa el receptor (silenciar, volumen, texto…): actualizar en el sitio, sin releer Windows
+function applyTrayDelta(items) {
+  if (!Array.isArray(items) || !_trayCache) return;
+  const byId = new Map(items.map((x) => [x.id, x]));
+  _trayCache = _trayCache.map((a) => { const d = byId.get(a.id); return d ? { ...a, hasLiveIcon: d.hasLiveIcon, iconRev: d.iconRev, tip: d.tip || a.tip } : a; });
+  refreshTrayImgs($("#traypins"));
+  refreshTrayImgs($("#traygrid"));
+}
 function makeTrayBtn(a, inBar) {
   const b = document.createElement("button");
   b.className = inBar ? "sys trayic" : "trayit";
@@ -1348,14 +1378,19 @@ function makeTrayBtn(a, inBar) {
   b.innerHTML = `<span class="ph">${esc((a.name || "?")[0].toUpperCase())}</span>${(a.badge && !a.hasLiveIcon) ? `<span class="tbadge"></span>` : ""}`;
   const im = new Image();
   im.onload = () => { const ph = b.querySelector(".ph"); if (ph) ph.replaceWith(im); };
-  im.src = `/api/local/trayicon?v=3&id=${encodeURIComponent(a.id || "")}&p=${encodeURIComponent(a.exe || "")}&bn=${encodeURIComponent(a.bn || "")}&sys=${encodeURIComponent(a.systemTarget || "")}&t=${Math.floor(Date.now() / 1500)}`;
+  b.dataset.id = a.id || "";
+  b.dataset.rev = String(a.hasLiveIcon ? (a.iconRev || 0) : "x");
+  im.src = trayIconUrl(a);
   b.onmouseenter = () => { const cur = (_trayCache || []).find((x) => x.id === a.id) || a; tip(b, cur.tip || cur.name || ""); };
   b.onmouseleave = () => tip(null);
-  b.onclick = () => {
+  b.onclick = (e) => {
     tip(null);
     if (!inBar) closeTrayPop();
     if (a.systemTarget === "nega" && host.openSettings) { host.openSettings(); return; }
-    act({ a: "tray_click", id: a.id, name: a.name, exe: a.exe, bn: a.bn, systemTarget: a.systemTarget || "", native: !!a.native, uiaIndex: a.native ? a.uiaIndex : undefined, button: "left" });
+    // la posición en pantalla viaja con el clic: la app abre su ventana o menú junto al icono
+    const dpr = window.devicePixelRatio || 1;
+    act({ a: "tray_click", id: a.id, name: a.name, exe: a.exe, bn: a.bn, systemTarget: a.systemTarget || "", native: !!a.native, uiaIndex: a.native ? a.uiaIndex : undefined, button: "left",
+          double: e.detail === 2, sx: Math.round(e.screenX * dpr), sy: Math.round(e.screenY * dpr) });
   };
   b.oncontextmenu = async (e) => {
     e.preventDefault();
@@ -1384,13 +1419,8 @@ function renderTrayPins(apps) {
     for (const a of list) box.appendChild(makeTrayBtn(a, true));
     shape();
   } else {
-    // icono vivo (p. ej. el volumen de EarTrumpet): refrescar la imagen
-    const stamp = Math.floor(Date.now() / 1500);
-    list.forEach((a, i) => {
-      if (!a.hasLiveIcon) return;
-      const im = box.children[i] && box.children[i].querySelector("img");
-      if (im) im.src = im.src.replace(/&t=\d+/, "&t=" + stamp);
-    });
+    // icono vivo (p. ej. el altavoz de EarTrumpet): solo si su revisión cambió
+    refreshTrayImgs(box);
   }
 }
 async function pollTrayPins() {
@@ -1451,9 +1481,11 @@ function _buildTrayGrid(apps) {
   const grid = $("#traygrid");
   grid.innerHTML = "";
   if (!list.length) {
+    $("#traypop").style.setProperty("--tcols", "5");
     grid.innerHTML = `<div class="trayempty">No hay iconos ocultos</div>`;
     return;
   }
+  $("#traypop").style.setProperty("--tcols", String(Math.max(1, Math.min(5, list.length))));
   for (const a of list) grid.appendChild(makeTrayBtn(a, false));
 }
 function positionTrayPop() {
@@ -1461,10 +1493,12 @@ function positionTrayPop() {
   if (!tp || !btn) return;
   const wasOn = tp.classList.contains("on");
   // Usar dimensiones fijas/conocidas para evitar forzar layout antes de mostrar
-  // .traypop tiene width:196px fijo; alto: estimamos por número de items en grid
-  const pw = 196;
-  const rows = Math.max(1, Math.ceil((tp.querySelector("#traygrid")?.children.length || 5) / 5));
-  const ph = rows * 36 + 20; // 36px por fila + 20px padding
+  // medidas conocidas sin forzar el diseño: celdas de 36 px, 4 px de separación, 8 px de margen
+  const cols = Math.max(1, Math.min(5, parseInt(tp.style.getPropertyValue("--tcols"), 10) || 5));
+  const n = tp.querySelector("#traygrid")?.children.length || 1;
+  const pw = cols * 36 + (cols - 1) * 4 + 16;
+  const rows = Math.max(1, Math.min(4, Math.ceil(n / cols)));
+  const ph = rows * 36 + (rows - 1) * 4 + 16;
   const tr = btn.getBoundingClientRect();
   const dp = _qs.get("pos") || D.dockPos || "abajo";
   if (dp === "izquierda" || dp === "derecha") {
@@ -1518,7 +1552,7 @@ async function poll1() {
 function connectWs() {
   try {
     const ws = new WebSocket(`ws://${location.host}/api/local/ws`);
-    ws.onmessage = (ev) => { try { if (JSON.parse(ev.data).t === "config_changed") poll1(); } catch {} };
+    ws.onmessage = (ev) => { try { const m = JSON.parse(ev.data); if (m.t === "config_changed") poll1(); else if (m.t === "tray_icons") applyTrayDelta(m.items); } catch {} };
     ws.onclose = () => setTimeout(connectWs, 3000);
     ws.onerror = () => { try { ws.close(); } catch {} };
   } catch { setTimeout(connectWs, 4000); }

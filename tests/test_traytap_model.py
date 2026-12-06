@@ -61,5 +61,104 @@ class TrayModelTests(unittest.TestCase):
         self.assertEqual(self.m.items, {})
 
 
+def _png(color=(255, 0, 0, 255)):
+    import io
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGBA", (16, 16), color).save(b, "PNG")
+    return b.getvalue()
+
+
+class TapMatchTests(unittest.TestCase):
+    """Emparejado de los iconos del receptor con lo que enumeran UIA y el registro."""
+
+    def setUp(self):
+        import base64
+        from nega import tray_native as tn
+        self.tn = tn
+        self.b64 = lambda c: base64.b64encode(_png(c)).decode()
+
+    def tearDown(self):
+        with self.tn._TAP_LOCK:
+            self.tn._TAP.update(t=0.0, rev=-1, items=[])
+
+    def _snap(self, items, rev=1):
+        return self.tn.set_tap_snapshot({"rev": rev, "items": items})
+
+    def test_eartrumpet_gets_real_icon_and_live_tip(self):
+        self._snap([{"key": "w:1:0", "hwnd": 1, "uid": 0, "cb": 0x401, "version": 4, "pid": 9,
+                     "exe": r"C:\Program Files\EarTrumpet\EarTrumpet.exe", "tip": "EarTrumpet: 12% - Altavoces",
+                     "irev": 3, "png": self.b64((0, 0, 255, 255))}])
+        out = self.tn._apply_tap([{"id": "tb_x", "name": "EarTrumpet", "bn": "eartrumpet.exe"}])
+        self.assertTrue(out[0]["hasLiveIcon"])
+        self.assertEqual(out[0]["iconRev"], 3)
+        self.assertEqual(out[0]["tip"], "EarTrumpet: 12% - Altavoces")
+        self.assertEqual(self.tn.get_tray_icon_png("tb_x")[:8], self.tn.PNG_SIG)
+        self.assertEqual(out[0]["tap"]["cb"], 0x401)
+
+    def test_no_tap_means_program_icon_not_crop(self):
+        out = self.tn._apply_tap([{"id": "uia_1", "name": "WhatsApp", "bn": "whatsapp.root.exe"}])
+        self.assertFalse(out[0]["hasLiveIcon"])
+        self.assertIsNone(self.tn.get_tray_icon_png("uia_1"))
+
+    def test_two_icons_same_exe_matched_by_tooltip(self):
+        self._snap([
+            {"key": "a", "hwnd": 1, "uid": 1, "cb": 1, "exe": r"C:\x\batteryhub.exe", "tip": "Ratón 80%", "irev": 1, "png": self.b64((1, 1, 1, 255))},
+            {"key": "b", "hwnd": 1, "uid": 2, "cb": 1, "exe": r"C:\x\batteryhub.exe", "tip": "Teclado 40%", "irev": 1, "png": self.b64((2, 2, 2, 255))},
+        ])
+        self.assertEqual(self.tn.tap_match("batteryhub.exe", "Teclado 40%")["uid"], 2)
+
+    def test_unknown_exe_matched_by_tooltip_only(self):
+        self._snap([{"key": "g:1", "hwnd": 5, "uid": 0, "cb": 1, "exe": "", "tip": "Seguridad de Windows", "irev": 1, "png": self.b64((3, 3, 3, 255))}])
+        self.assertIsNotNone(self.tn.tap_match("uia:seguridad", "Seguridad de Windows - sin acciones"))
+        self.assertIsNone(self.tn.tap_match("uia:otra", "Otra cosa"))
+
+    def test_stale_snapshot_is_ignored(self):
+        self._snap([{"key": "a", "hwnd": 1, "uid": 1, "cb": 1, "exe": r"C:\a.exe", "tip": "A", "irev": 1, "png": self.b64((1, 1, 1, 255))}])
+        with self.tn._TAP_LOCK:
+            self.tn._TAP["t"] -= self.tn.TAP_STALE_S + 1
+        self.assertIsNone(self.tn.tap_match("a.exe", "A"))
+
+    def test_rejects_non_png_and_bad_payload(self):
+        import base64
+        self._snap([{"key": "a", "exe": r"C:\a.exe", "tip": "A", "png": base64.b64encode(b"GIF89a....").decode()}])
+        with self.tn._TAP_LOCK:
+            self.assertEqual(self.tn._TAP["items"][0]["png"], b"")
+        with self.assertRaises(ValueError):
+            self.tn.set_tap_snapshot({"items": "nope"})
+
+    def test_tap_click_messages_match_explorer(self):
+        from unittest.mock import patch
+        sent = []
+
+        class FakeU32:
+            def IsWindow(self, h):
+                return 1
+
+            def AllowSetForegroundWindow(self, pid):
+                return 1
+
+            def PostMessageW(self, h, msg, wp, lp):
+                sent.append((msg, wp, lp))
+                return 1
+
+        with patch.object(self.tn, "u32", FakeU32()):
+            # versión 4: wParam = x,y ; lParam = (uID << 16) | evento ; NIN_SELECT tras soltar
+            self.assertTrue(self.tn.tap_click({"hwnd": 7, "uid": 3, "cb": 0x8001, "version": 4, "pid": 1}, "left", 100, 200))
+            self.assertEqual([lp & 0xFFFF for _, _, lp in sent], [0x201, 0x202, 0x400])
+            self.assertTrue(all(lp >> 16 == 3 and wp == (200 << 16 | 100) and m == 0x8001 for m, wp, lp in sent))
+            sent.clear()
+            self.tn.tap_click({"hwnd": 7, "uid": 3, "cb": 0x8001, "version": 4, "pid": 1}, "right", 100, 200)
+            self.assertEqual([lp & 0xFFFF for _, _, lp in sent], [0x204, 0x205, 0x7B])
+            sent.clear()
+            # versión antigua: wParam = uID ; lParam = evento ; sin NIN_SELECT
+            self.tn.tap_click({"hwnd": 7, "uid": 3, "cb": 0x500, "version": 0, "pid": 1}, "left", 100, 200)
+            self.assertEqual(sent, [(0x500, 3, 0x201), (0x500, 3, 0x202)])
+            sent.clear()
+            # sin mensaje de retorno registrado no se inventa nada
+            self.assertFalse(self.tn.tap_click({"hwnd": 7, "uid": 3, "cb": 0, "version": 4}, "left", 1, 1))
+            self.assertEqual(sent, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -611,7 +611,9 @@ class Server:
             taskbar.hide_windows_taskbar()
             if res_px == 0:
                 taskbar.release_bottom()
+            self.start_traytap()
         else:
+            self.stop_traytap()
             self.restore_taskbar()
 
     def restore_taskbar(self):
@@ -968,6 +970,73 @@ class Server:
         self.local_only(req)
         from . import tray_native
         return web.json_response(tray_native.menu_state())
+
+    # ---------- receptor de iconos de bandeja (nega.traytap) ----------
+    def start_traytap(self):
+        """Lanza el receptor de iconos reales de bandeja (solo con el Dock activo y la opción encendida)."""
+        if os.environ.get("NEGA_NO_TRAYTAP"):
+            return False
+        cfg = self.store.config
+        if not cfg.get("dock") or not cfg.get("tray_real_icons", True):
+            return False
+        p = getattr(self, "_traytap_proc", None)
+        if p is not None and p.poll() is None:
+            return True
+        import subprocess
+        self._traytap_token = secrets.token_hex(24)
+        exe_p = Path(sys.executable)
+        pyw = exe_p.with_name("pythonw.exe")
+        env = dict(os.environ, NEGA_TAP_TOKEN=self._traytap_token)
+        try:
+            self._traytap_proc = subprocess.Popen(
+                [str(pyw if pyw.is_file() else exe_p), "-m", "nega.traytap", "--port", str(self.port), "--parent", str(os.getpid())],
+                cwd=str(Path(__file__).resolve().parent.parent), env=env, close_fds=True,
+                creationflags=0x08000000 | 0x00000200)  # CREATE_NO_WINDOW | NEW_PROCESS_GROUP
+            return True
+        except OSError as exc:
+            print("Receptor de bandeja:", exc)
+            return False
+
+    def stop_traytap(self):
+        p = getattr(self, "_traytap_proc", None)
+        if p is not None and p.poll() is None:
+            try:
+                p.terminate()
+            except Exception:
+                pass
+        self._traytap_proc = None
+
+    async def local_traytap(self, req):
+        """Instantánea del receptor de bandeja. Solo desde este PC y con el secreto de esta sesión."""
+        self.local_only(req)
+        tok = getattr(self, "_traytap_token", "")
+        if not tok or not secrets.compare_digest(req.headers.get("X-Nega-Tap", ""), tok):
+            raise web.HTTPForbidden(text="Receptor no autorizado")
+        if req.content_length and req.content_length > 8 * 1024 * 1024:
+            raise web.HTTPRequestEntityTooLarge(max_size=8 * 1024 * 1024, actual_size=req.content_length)
+        try:
+            data = await req.json()
+        except Exception:
+            raise web.HTTPBadRequest(text="JSON")
+        from . import tray_native
+        if not isinstance(data, dict):
+            raise web.HTTPBadRequest(text="JSON")
+        prev = getattr(self, "_traytap_rev", None)
+        try:
+            n = tray_native.set_tap_snapshot(data)
+        except ValueError:
+            raise web.HTTPBadRequest(text="items")
+        rev = data.get("rev")
+        if rev != prev:
+            self._traytap_rev = rev
+            # solo a las ventanas locales (Dock); nunca al móvil
+            delta = tray_native.tap_delta()
+            for ws in list(self.local_clients):
+                try:
+                    await ws.send_json({"t": "tray_icons", "items": delta})
+                except Exception:
+                    self.local_clients.discard(ws)
+        return web.json_response({"ok": True, "n": n})
 
     async def local_trayicon(self, req):
         self.local_only(req)
@@ -2164,6 +2233,7 @@ class Server:
                 None, tray_native.interact_tray_item, item_id, name, btn,
                 int(sx) if sx is not None else None, int(sy) if sy is not None else None,
                 bn, d.get("uiaIndex") if isinstance(d.get("uiaIndex"), int) else None,
+                bool(d.get("double")),
             )
             if not ok and btn == "left":
                 if sys_tgt == "bluetooth" or bn == "sys:bluetooth":
@@ -2839,6 +2909,7 @@ class Server:
         r.add_get("/api/local/winthumb", self.local_winthumb)
         r.add_get("/api/local/trayapps", self.local_trayapps)
         r.add_get("/api/local/trayicon", self.local_trayicon)
+        r.add_post("/api/local/traytap", self.local_traytap)
         r.add_get("/api/local/levels", self.local_levels)
         r.add_get("/api/local/menustate", self.local_menustate)
         r.add_get("/api/local/widgets_data", self.local_widgets_data)
