@@ -155,6 +155,57 @@ class StandardInstallTests(InstallCase):
         ok, _ = reg_query()
         self.assertFalse(ok, "la desinstalacion debe quitar la entrada de Aplicaciones")
 
+    def test_upgrade_in_place_keeps_data_stops_receiver_and_migrates(self):
+        """Actualización sobre una instalación existente (mismo AppId y carpeta), como 1.2.0 -> 1.3.1."""
+        self._install()
+        datos = self.dir / "datos"
+        datos.mkdir(exist_ok=True)
+        # datos con el formato de 1.2.0: token del móvil en claro, auto_update antiguo en true.
+        # "dock": false para que la restauración de barra del instalador no toque la barra de este PC.
+        cfg_old = {"port": 8899, "dock": False, "auto_update": True, "island_theme": "mio", "tray_hidden": ["x.exe"]}
+        (datos / "config.json").write_text(json.dumps(cfg_old), encoding="utf-8")
+        (datos / "devices.json").write_text(json.dumps({"tokenviejo123": {"id": "ab12", "name": "Mi móvil", "added": 1, "last": 1}}),
+                                             encoding="utf-8")
+        (datos / "Recibidos").mkdir(exist_ok=True)
+        (datos / "Recibidos" / "foto.jpg").write_bytes(b"\xff\xd8datos-del-usuario")
+        before = {p.relative_to(datos): p.read_bytes() for p in datos.rglob("*") if p.is_file()}
+        # un receptor de bandeja "antiguo" en marcha con el python del runtime: el instalador debe pararlo
+        fake = subprocess.Popen([str(self.dir / "runtime" / "pythonw.exe"), "-c", "import time; time.sleep(300)",
+                                 "-m", "nega.traytap"], creationflags=0x08000000)
+        try:
+            self._install()
+            self.assertIsNotNone(fake.poll(), "el instalador debe cerrar el receptor de bandeja antes de copiar")
+        finally:
+            if fake.poll() is None:
+                fake.kill()
+        self._assert_install_ok()
+        after = {p.relative_to(datos): p.read_bytes() for p in datos.rglob("*") if p.is_file()}
+        self.assertEqual(before, after, "la actualización no debe tocar datos\\")
+        self.assertTrue((self.dir / "nega" / "traytap.py").is_file())
+        # la configuración antigua se carga y migra con el runtime instalado (sin arrancar NEGA)
+        code = ("import json,sys; sys.path.insert(0, r'" + str(self.dir) + "');"
+                "from nega.store import Store; s = Store();"
+                "print(json.dumps({'port': s.config['port'], 'auto': s.config['auto_update'], 'theme': s.config.get('island_theme'),"
+                "'hidden': s.config.get('tray_hidden'), 'tray_real': s.config.get('tray_real_icons', True),"
+                "'dev': s.check('tokenviejo123') is not None}))")
+        out = self._in_runtime(code)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        info = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertEqual(info["port"], 8899)
+        self.assertEqual(info["theme"], "mio")
+        self.assertEqual(info["hidden"], ["x.exe"])
+        self.assertFalse(info["auto"], "desde 1.3 las actualizaciones se instalan cuando el usuario lo pide")
+        self.assertTrue(info["tray_real"])
+        self.assertTrue(info["dev"], "el móvil vinculado sigue valiendo (su token se pasa a hash)")
+        dev_txt = (datos / "devices.json").read_text(encoding="utf-8")
+        self.assertNotIn("tokenviejo123", dev_txt, "el token en claro se sustituye por su hash")
+        # desinstalar y reinstalar conserva los datos
+        self._uninstall()
+        self.assertTrue((datos / "config.json").is_file())
+        self._install()
+        self.assertEqual((datos / "Recibidos" / "foto.jpg").read_bytes(), b"\xff\xd8datos-del-usuario")
+        self.assertEqual(json.loads((datos / "config.json").read_text(encoding="utf-8"))["port"], 8899)
+
 
 class PerfInstallTests(InstallCase):
     setup = SETUP_PERF

@@ -113,6 +113,8 @@ _TRAY_KNOWN = {
     "{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}": os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "SysWOW64"),
 }
 
+_GENERIC_HOST_EXES = {"electron.exe", "python.exe", "pythonw.exe", "node.exe", "java.exe", "javaw.exe",
+                      "rundll32.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe"}
 _SHELL_HOST_EXES = {
     "explorer.exe", "rundll32.exe", "taskmgr.exe", "mmc.exe", "svchost.exe",
     "textinputhost.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe",
@@ -782,8 +784,10 @@ def read_notify_icon_settings(show_all: bool = False) -> list[dict]:
                         # Coincidencia por ruta exacta primero; después por ejecutable (para updates de WhatsApp/Discord)
                         real_exe = by_full.get(exe.lower())
                         if not real_exe:
-                            if bn == "electron.exe":
-                                # No mezclar otro Electron (Orca/VSCode) con Nega
+                            if bn in _GENERIC_HOST_EXES:
+                                # Electron, Python, Node, Java… alojan programas distintos: solo cuenta la
+                                # ruta exacta (p. ej. "2S2H Discord Presence" con pythonw.exe no es el
+                                # pythonw.exe de Nega)
                                 continue
                             real_exe = by_bn.get(bn)
                         if not real_exe:
