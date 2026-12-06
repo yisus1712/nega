@@ -152,6 +152,23 @@ if ((Test-Path $setup) -and -not $Force) {
 
 $issFile = if ($Variant -like '*perf*') { "Nega-perf.iss" } else { "Nega.iss" }
 
+# ---------------------------------------------------------------- recursos incrustados
+# Descripcion e icono de los .exe se preparan UNA vez al empaquetar, no en el
+# primer arranque del usuario (antes costaba segundos modificar electron.exe).
+$pyForRes = Join-Path $root "runtime\python.exe"
+$icoRes = Join-Path $root "nega.ico"
+if ((Test-Path $pyForRes) -and (Test-Path $icoRes)) {
+  Write-Host "  preparando recursos de ejecutables (descripcion/icono)..."
+  Push-Location $root
+  try {
+    foreach ($t in @((Join-Path $root "runtime\pythonw.exe"),
+                     (Join-Path $root "runtime\python.exe"),
+                     (Join-Path $root "isla\node_modules\electron\dist\electron.exe"))) {
+      if (Test-Path $t) { & $pyForRes "-m" "nega.winres" "--icon" $icoRes $t | Out-Null }
+    }
+  } finally { Pop-Location }
+}
+
 Write-Host "== Compilando $setup =="
 & $iscc /Q `
   "/DMyAppVersion=$ver" `
