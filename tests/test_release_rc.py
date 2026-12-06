@@ -272,3 +272,26 @@ class GuardHeartbeatTests(unittest.TestCase):
         loop = loop[:loop.index("time.sleep(2)")]
         self.assertIn("srv.windows_ready.clear()", loop)
         self.assertIn("srv.restore_taskbar()", loop)
+
+
+class LocalOriginTests(unittest.TestCase):
+    def _req(self, origin):
+        from types import SimpleNamespace
+        h = {"Host": "127.0.0.1:8765"}
+        if origin:
+            h["Origin"] = origin
+        return SimpleNamespace(remote="127.0.0.1", headers=h)
+
+    def test_other_local_port_is_refused(self):
+        from nega import server
+        old = set(server._LOCAL_PORTS)
+        try:
+            server._LOCAL_PORTS.clear()
+            server._LOCAL_PORTS.add(8765)
+            self.assertTrue(server._is_local(self._req("http://127.0.0.1:8765")))
+            self.assertTrue(server._is_local(self._req(None)))
+            self.assertFalse(server._is_local(self._req("http://localhost:3000")))
+            self.assertFalse(server._is_local(self._req("https://evil.com")))
+        finally:
+            server._LOCAL_PORTS.clear()
+            server._LOCAL_PORTS.update(old)

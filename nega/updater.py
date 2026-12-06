@@ -573,6 +573,9 @@ def apply(port, cfg=None, reopen_settings=True):
             return {"ok": True, "updating": True, "kind": "installer", "tag": tag}
 
         # Último recurso: la release no trae instalador -> código fuente de esa etiqueta.
+        # GitHub no publica huella del zip de código, así que solo se usa si se activa a mano.
+        if not cfg.get("update_allow_source"):
+            raise RuntimeError("Esta versión no incluye instalador verificable. Descárgala desde su página de GitHub.")
         url = f"https://codeload.github.com/{repo}/zip/refs/tags/{tag}"
         zip_path = TMP_DIR / "nega.zip"
         err = _download_retry(url, zip_path, progress=_set_phase)

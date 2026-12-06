@@ -77,6 +77,11 @@ def _safe_remote_clip_path(p: Path, store_obj: Store) -> bool:
     return False
 
 
+# Puertos propios de NEGA en 127.0.0.1: una página de OTRO servidor local (p. ej. un
+# servidor de desarrollo en localhost:3000) no puede mandar órdenes a NEGA.
+_LOCAL_PORTS = set()
+
+
 def _is_local(req):
     if req.remote not in ("127.0.0.1", "::1"):
         return False
@@ -91,6 +96,8 @@ def _is_local(req):
             u = urllib.parse.urlparse(org)
             oh = (u.hostname or "").lower()
             if u.scheme not in ("http", "https") or oh not in ("127.0.0.1", "localhost", "::1"):
+                return False
+            if _LOCAL_PORTS and (u.port or (443 if u.scheme == "https" else 80)) not in _LOCAL_PORTS:
                 return False
         except Exception:
             return False
@@ -149,6 +156,7 @@ class Server:
         self.store = Store()
         cfg = self.store.config
         self.port = int(cfg["port"])
+        _LOCAL_PORTS.add(self.port)
         self.lan_port = int(cfg.get("lan_port", self.port + 1))
         self.cam_port = self.port + 1          # HTTPS solo para la cámara (iOS lo exige)
         self.cam = camera.CameraBridge()
