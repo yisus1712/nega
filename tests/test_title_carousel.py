@@ -17,7 +17,7 @@ class TitleCarouselTests(unittest.TestCase):
     def test_island_titles_loop_three_times_in_one_direction(self):
         self.assertIn("const MARQ_LOOPS = 3;", self.island)
         fit = self.island[self.island.index("function fitCompactLine"):self.island.index("function lyricPingPong")]
-        self.assertIn("iterations: MARQ_LOOPS", fit)
+        self.assertIn("carouselFrames(MARQ_LOOPS", fit)   # 3 vueltas en una sola animación
         self.assertIn("c-copy", fit)                  # la copia que entra por la derecha
         self.assertNotIn("Infinity", fit)             # los títulos no se mueven para siempre
         self.assertIn("_marqDone = true", fit)         # al acabar se queda quieto
@@ -29,7 +29,8 @@ class TitleCarouselTests(unittest.TestCase):
 
     def test_dock_title_loops_three_times_without_going_back(self):
         self.assertIn("DMARQ_LOOPS = 3", self.dock)
-        self.assertIn("iterations: DMARQ_LOOPS", self.dock)
+        self.assertIn("i < DMARQ_LOOPS", self.dock)          # una copia por vuelta
+        self.assertIn("cubic-bezier(.25,.4,.4,1)", self.dock)  # la última vuelta frena suave
         self.assertNotIn("@keyframes dmarq", self.dock)   # el vaivén de antes
         self.assertTrue(re.search(r'className = "mcopy"', self.dock))
 

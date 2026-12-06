@@ -673,7 +673,7 @@ function stopDockMarquee(el) {
   el._marqDone = false;
   const run = el.firstElementChild;
   if (run) {
-    const cp = run.querySelector(".mcopy"); if (cp) cp.remove();
+    run.querySelectorAll(".mcopy").forEach((cp) => cp.remove());
     const main = run.querySelector(".mmain"); if (main) main.style.paddingRight = "";
   }
 }
@@ -695,16 +695,24 @@ function fitDockTitle(el) {
   /* dos copias idénticas (título + hueco) y se desplaza la mitad exacta: sin costura visible
      aunque la fuente cambie o termine de cargar a mitad de vuelta */
   main.style.paddingRight = DMARQ_GAP + "px";
-  const cp = document.createElement("span");
-  cp.className = "mcopy";
-  cp.setAttribute("aria-hidden", "true");
-  cp.style.paddingRight = DMARQ_GAP + "px";
-  cp.textContent = main.textContent;
-  run.appendChild(cp);
+  for (let i = 0; i < DMARQ_LOOPS; i++) {
+    const cp = document.createElement("span");
+    cp.className = "mcopy";
+    cp.setAttribute("aria-hidden", "true");
+    cp.style.paddingRight = DMARQ_GAP + "px";
+    cp.textContent = main.textContent;
+    run.appendChild(cp);
+  }
+  /* LOOPS+1 copias iguales; cada vuelta avanza una (en % del ancho total, sin costura).
+     La última vuelta frena suave hasta el primer fotograma, sin parón brusco. */
+  const travel = Math.max(1500, Math.round((twx + DMARQ_GAP) / DMARQ_SPEED * 1000));
+  const unit = 100 / (DMARQ_LOOPS + 1), last = 1.6;
+  const total = travel * (DMARQ_LOOPS - 1 + last);
   const anim = run.animate([
-    { transform: "translateX(0)" },
-    { transform: "translateX(-50%)" },
-  ], { duration: Math.max(1500, Math.round((twx + DMARQ_GAP) / DMARQ_SPEED * 1000)), delay: DMARQ_HOLD, iterations: DMARQ_LOOPS, easing: "linear" });
+    { transform: "translateX(0%)", offset: 0, easing: "linear" },
+    { transform: `translateX(${-unit * (DMARQ_LOOPS - 1)}%)`, offset: travel * (DMARQ_LOOPS - 1) / total, easing: "cubic-bezier(.25,.4,.4,1)" },
+    { transform: `translateX(${-unit * DMARQ_LOOPS}%)`, offset: 1 },
+  ], { duration: total, delay: DMARQ_HOLD, iterations: 1 });
   el._anim = anim;
   anim.onfinish = () => {
     if (el._anim !== anim) return;

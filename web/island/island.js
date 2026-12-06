@@ -891,11 +891,27 @@ function stopCompactMarquee(el) {
   const tx = el.querySelector(".c-tx");
   if (tx) {
     tx.style.transform = "";
-    const cp = tx.querySelector(".c-copy");
-    if (cp) cp.remove();
+    tx.querySelectorAll(".c-copy").forEach((cp) => cp.remove());
     const main = tx.querySelector(".c-main");
     if (main) main.style.paddingRight = "";
   }
+}
+
+/* Las vueltas de un carrusel en una sola animación. Hay LOOPS+1 copias iguales del título
+   (cada una con su hueco) y cada vuelta avanza una copia: la posición se da en % del ancho
+   total, así que la costura no depende de ninguna medida (ni de cuándo carga la fuente).
+   Todas las vueltas van a la misma velocidad salvo la última, que frena suave hasta el
+   primer fotograma: empieza a la misma velocidad (pendiente 1,6 con 1,6 veces la duración)
+   y llega con velocidad cero, sin parón brusco. */
+function carouselFrames(loops, travel, pre, post) {
+  const n = loops + 1, unit = 100 / n, last = 1.6;
+  const total = travel * (loops - 1 + last);
+  const at = (travel * (loops - 1)) / total;
+  const frames = [{ transform: `${pre}0%${post}`, offset: 0, easing: "linear" }];
+  if (loops > 1) frames.push({ transform: `${pre}${-unit * (loops - 1)}%${post}`, offset: at, easing: "cubic-bezier(.25,.4,.4,1)" });
+  else frames[0].easing = "cubic-bezier(.25,.4,.4,1)";
+  frames.push({ transform: `${pre}${-unit * loops}%${post}`, offset: 1 });
+  return [frames, { duration: total, iterations: 1, fill: "none" }];
 }
 
 /* ancho del título sin el hueco del carrusel */
@@ -925,18 +941,18 @@ function fitCompactLine(el) {
      (-50 %). La costura la calcula el navegador con el ancho real del momento, así que no
      hay salto aunque la fuente (Nunito…) termine de cargar o cambie a mitad de vuelta */
   main.style.paddingRight = MARQ_GAP + "px";
-  const cp = document.createElement("span");
-  cp.className = "c-copy";
-  cp.setAttribute("aria-hidden", "true");
-  cp.style.paddingRight = MARQ_GAP + "px";
-  cp.textContent = main.textContent;
-  tx.appendChild(cp);
+  for (let i = 0; i < MARQ_LOOPS; i++) {
+    const cp = document.createElement("span");
+    cp.className = "c-copy";
+    cp.setAttribute("aria-hidden", "true");
+    cp.style.paddingRight = MARQ_GAP + "px";
+    cp.textContent = main.textContent;
+    tx.appendChild(cp);
+  }
   const travel = Math.max(1500, Math.round(((twx + MARQ_GAP) / MARQ_SPEED) * 1000));
   el.classList.add("marq");
-  const anim = tx.animate([
-    { transform: "translate3d(0, 0, 0)" },
-    { transform: "translate3d(-50%, 0, 0)" },
-  ], { duration: travel, delay: MARQ_HOLD, iterations: MARQ_LOOPS, easing: "linear" });
+  const [frames, timing] = carouselFrames(MARQ_LOOPS, travel, "translate3d(", ", 0, 0)");
+  const anim = tx.animate(frames, { ...timing, delay: MARQ_HOLD });
   el._anim = anim;
   anim.onfinish = () => {
     if (el._anim !== anim) return;
