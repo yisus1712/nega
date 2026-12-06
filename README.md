@@ -24,8 +24,9 @@ La primera vez Windows pregunta por el firewall: marca **Redes privadas** y *Per
 ## Requisitos
 
 - Windows 10/11 (x64).
-- Python 3.12 o superior (probado con 3.14). La versión ZIP ya lo trae: solo hace falta si ejecutas el código fuente.
-- Opcional: Node.js (para la isla completa con Electron) y [OBS Studio](https://obsproject.com) (para usar el móvil como webcam; si falta, Ajustes → *Cámara del móvil* lo instala con `winget`).
+- **Con el instalador no necesitas nada más**: ya trae Python y la isla completa (Electron) dentro.
+- Solo si ejecutas el código fuente: Python 3.12 o superior (probado con 3.14) y Node.js (para la isla completa con Electron).
+- Opcional: [OBS Studio](https://obsproject.com) (para usar el móvil como webcam; si falta, Ajustes → *Cámara del móvil* lo instala con `winget`).
 
 ## Instalación
 
