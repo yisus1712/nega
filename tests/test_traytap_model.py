@@ -58,6 +58,16 @@ class TrayModelTests(unittest.TestCase):
         self.m.apply(tt.NIM_MODIFY, 0, 0, tt.NIF_GUID | tt.NIF_STATE, 0, "", 0, 1, 0, g)
         self.assertEqual(self.m.items["g:" + g]["hwnd"], 555)
 
+    def test_prune_removes_icons_of_dead_windows(self):
+        # app cerrada de golpe o Explorer reiniciado: su ventana ya no existe y no hubo NIM_DELETE
+        self._add(hwnd=100, uid=1)
+        self._add(hwnd=200, uid=2)
+        rev = self.m.rev
+        self.assertTrue(self.m.prune(lambda h: h == 200))
+        self.assertEqual([it["hwnd"] for it in self.m.items.values()], [200])
+        self.assertGreater(self.m.rev, rev)
+        self.assertFalse(self.m.prune(lambda h: True))
+
     def test_setversion_recorded(self):
         self._add()
         self.m.apply(tt.NIM_SETVERSION, 100, 1, 0, 0, "", 0, 0, 4, "0" * 32)

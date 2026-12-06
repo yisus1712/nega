@@ -992,12 +992,33 @@ class Server:
                 [str(pyw if pyw.is_file() else exe_p), "-m", "nega.traytap", "--port", str(self.port), "--parent", str(os.getpid())],
                 cwd=str(Path(__file__).resolve().parent.parent), env=env, close_fds=True,
                 creationflags=0x08000000 | 0x00000200)  # CREATE_NO_WINDOW | NEW_PROCESS_GROUP
-            return True
         except OSError as exc:
             print("Receptor de bandeja:", exc)
             return False
+        self._traytap_stopping = False
+        threading.Thread(target=self._traytap_watch, args=(self._traytap_proc,), daemon=True).start()
+        return True
+
+    def _traytap_watch(self, proc):
+        """Si el receptor muere mientras NEGA sigue, Windows vuelve solo a su bandeja (la ventana del
+        receptor desaparece con el proceso). Aquí se relanza, como mucho 5 veces por hora, para que el
+        Dock recupere los iconos reales; si sigue cayendo se queda con los iconos de cada programa."""
+        rc = proc.wait()
+        if getattr(self, "_traytap_stopping", False) or self.quit_requested:
+            return
+        now = time.monotonic()
+        hist = [t for t in getattr(self, "_traytap_restarts", []) if now - t < 3600]
+        print(f"Receptor de bandeja terminó (código {rc}); reinicios en la última hora: {len(hist)}")
+        if len(hist) >= 5:
+            return
+        hist.append(now)
+        self._traytap_restarts = hist
+        time.sleep(3)
+        if not getattr(self, "_traytap_stopping", False) and not self.quit_requested:
+            self.start_traytap()
 
     def stop_traytap(self):
+        self._traytap_stopping = True
         p = getattr(self, "_traytap_proc", None)
         if p is not None and p.poll() is None:
             try:

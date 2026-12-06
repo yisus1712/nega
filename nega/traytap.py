@@ -166,6 +166,15 @@ class TrayModel:
             self.rev += 1
         return changed
 
+    def prune(self, alive):
+        """Borra los iconos de ventanas muertas. alive(hwnd) -> bool. Devuelve True si borró alguno."""
+        dead = [k for k, it in self.items.items() if it["hwnd"] and not alive(it["hwnd"])]
+        for k in dead:
+            del self.items[k]
+        if dead:
+            self.rev += 1
+        return bool(dead)
+
 
 # ---------------------------------------------------------------- iconos
 def hicon_to_png(hicon):
@@ -393,6 +402,12 @@ class TrayTap:
             except Exception:
                 pass
 
+    def _prune(self):
+        """Quita iconos cuya ventana ya no existe (app cerrada de golpe o Explorer reiniciado sin NIM_DELETE)."""
+        with self._lock:
+            if self.model.prune(lambda h: bool(u32.IsWindow(wt.HWND(h)))):
+                self._dirty.set()
+
     # --- mantenerse delante de la de Explorer (FindWindow usa el orden Z) y con su geometría
     def _keep_first(self):
         last_explorer = self.explorer
@@ -402,6 +417,7 @@ class TrayTap:
                 u32.PostMessageW(self.hwnd, 0x0010, 0, 0)  # WM_CLOSE -> DefWindowProc la destruye (no se reenvía)
                 time.sleep(5)
                 os._exit(0)   # red de seguridad: si el bucle no terminó, la ventana no puede quedarse huérfana
+            self._prune()
             ex = find_explorer_tray(self.pid)
             if ex and ex != last_explorer:
                 # Explorer se reinició: volver delante y pedir a las apps que registren sus iconos otra vez

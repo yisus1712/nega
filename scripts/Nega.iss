@@ -160,6 +160,8 @@ begin
         'if ($exe -eq ($p + ''isla\node_modules\electron\dist\electron.exe'') -and $cl -match ''--port='') { return $true }; ' +
         'if ($exe -eq ($p + ''runtime\python.exe'') -or $exe -eq ($p + ''runtime\pythonw.exe'') -or $exe -eq ($p + ''.venv\scripts\python.exe'') -or $exe -eq ($p + ''.venv\scripts\pythonw.exe'')) { ' +
           'if ($cl -match ''-m\s+nega\.watchdog'') { return $includeWatchdog }; ' +
+          { receptor de iconos de bandeja (1.3.1+): se cierra solo al morir Nega, pero no debe bloquear archivos }
+          'if ($cl -match ''-m\s+nega\.traytap'') { return $true }; ' +
           'if ($cl -match ''-m\s+nega(\s|$)'') { return $true }; ' +
         '}; ' +
         '$false ' +

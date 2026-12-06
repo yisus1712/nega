@@ -138,6 +138,11 @@ class PackagingConfigTests(unittest.TestCase):
         self.assertIn(r'Name: "{app}\puente"', text)
         self.assertIn('Puente.exe', text)
 
+    def test_installer_stops_tray_receiver(self):
+        # el receptor de bandeja usa el pythonw del runtime: hay que pararlo antes de copiar archivos
+        text = ISCC.read_text(encoding="utf-8-sig")
+        self.assertIn(r"-m\s+nega\.traytap", text)
+
     def test_build_script_refuses_to_overwrite(self):
         script = (SCRIPTS / "build-setup.ps1").read_text(encoding="utf-8-sig")
         self.assertIn("-Force", script)
