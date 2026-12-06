@@ -1,0 +1,242 @@
+{
+  "label": "opt1_idle",
+  "note": "tras primera tanda de optimizaciones",
+  "seconds": 121.8,
+  "interval": 2.0,
+  "started": "2026-12-06 00:56:33",
+  "per_cat": {
+    "TOTAL": {
+      "cpu_mean": 65.388,
+      "cpu_median": 66.2,
+      "cpu_max": 105.85,
+      "cpu_p95": 99.24,
+      "uss_mean": 283.6,
+      "uss_max": 328.4,
+      "rss_mean": 711.6,
+      "priv_mean": 758.2,
+      "pids": [
+        0
+      ]
+    },
+    "backend": {
+      "cpu_mean": 5.882,
+      "cpu_median": 2.61,
+      "cpu_max": 19.3,
+      "cpu_p95": 14.92,
+      "uss_mean": 31.6,
+      "uss_max": 65.0,
+      "rss_mean": 57.7,
+      "priv_mean": 210.5,
+      "pids": [
+        18496,
+        21228
+      ]
+    },
+    "electron_gpu": {
+      "cpu_mean": 30.748,
+      "cpu_median": 27.61,
+      "cpu_max": 54.7,
+      "cpu_p95": 48.51,
+      "uss_mean": 58.5,
+      "uss_max": 61.3,
+      "rss_mean": 120.8,
+      "priv_mean": 125.9,
+      "pids": [
+        20260
+      ]
+    },
+    "electron_main": {
+      "cpu_mean": 0.876,
+      "cpu_median": 0.74,
+      "cpu_max": 9.02,
+      "cpu_p95": 2.24,
+      "uss_mean": 29.8,
+      "uss_max": 31.8,
+      "rss_mean": 104.4,
+      "priv_mean": 39.6,
+      "pids": [
+        20904
+      ]
+    },
+    "electron_renderer": {
+      "cpu_mean": 7.209,
+      "cpu_median": 0.74,
+      "cpu_max": 47.3,
+      "cpu_p95": 37.91,
+      "uss_mean": 38.7,
+      "uss_max": 107.9,
+      "rss_mean": 100.8,
+      "priv_mean": 49.4,
+      "pids": [
+        5372,
+        21980,
+        22372
+      ]
+    },
+    "electron_utility": {
+      "cpu_mean": 0.373,
+      "cpu_median": 0.0,
+      "cpu_max": 1.5,
+      "cpu_p95": 1.49,
+      "uss_mean": 8.9,
+      "uss_max": 9.3,
+      "rss_mean": 48.1,
+      "priv_mean": 13.7,
+      "pids": [
+        5064
+      ]
+    },
+    "watchdog": {
+      "cpu_mean": 0.0,
+      "cpu_median": 0.0,
+      "cpu_max": 0.0,
+      "cpu_p95": 0.0,
+      "uss_mean": 3.5,
+      "uss_max": 6.4,
+      "rss_mean": 10.2,
+      "priv_mean": 4.8,
+      "pids": [
+        21260,
+        21564
+      ]
+    }
+  },
+  "per_proc": {
+    "5064 electron_utility": {
+      "cpu_mean": 0.373,
+      "cpu_max": 1.5,
+      "uss_mean": 8.9
+    },
+    "5372 electron_renderer": {
+      "cpu_mean": 20.996,
+      "cpu_max": 47.3,
+      "uss_mean": 59.7
+    },
+    "18496 backend": {
+      "cpu_mean": 11.763,
+      "cpu_max": 19.3,
+      "uss_mean": 62.6
+    },
+    "20260 electron_gpu": {
+      "cpu_mean": 30.748,
+      "cpu_max": 54.7,
+      "uss_mean": 58.5
+    },
+    "20904 electron_main": {
+      "cpu_mean": 0.876,
+      "cpu_max": 9.02,
+      "uss_mean": 29.8
+    },
+    "21228 backend": {
+      "cpu_mean": 0.0,
+      "cpu_max": 0.0,
+      "uss_mean": 0.7
+    },
+    "21260 watchdog": {
+      "cpu_mean": 0.0,
+      "cpu_max": 0.0,
+      "uss_mean": 0.7
+    },
+    "21564 watchdog": {
+      "cpu_mean": 0.0,
+      "cpu_max": 0.0,
+      "uss_mean": 6.2
+    },
+    "21980 electron_renderer": {
+      "cpu_mean": 0.336,
+      "cpu_max": 3.0,
+      "uss_mean": 31.2
+    },
+    "22372 electron_renderer": {
+      "cpu_mean": 0.297,
+      "cpu_max": 2.25,
+      "uss_mean": 25.2
+    }
+  },
+  "http_requests": 511,
+  "http_per_min": 251.7,
+  "ws_messages": 0,
+  "ws_per_min": 0.0,
+  "top_paths": [
+    {
+      "p": "GET /api/local/dock",
+      "n": 341
+    },
+    {
+      "p": "GET /api/local/state",
+      "n": 304
+    },
+    {
+      "p": "GET /api/local/trayapps",
+      "n": 24
+    },
+    {
+      "p": "GET /api/local/trayicon",
+      "n": 24
+    },
+    {
+      "p": "GET /api/art",
+      "n": 2
+    }
+  ],
+  "ram_samples_total": [
+    286.9,
+    289.7,
+    291.1,
+    293.7,
+    296.3,
+    299.6,
+    302.6,
+    305.4,
+    307.9,
+    310.7,
+    313.0,
+    310.8,
+    313.7,
+    316.9,
+    319.5,
+    321.1,
+    319.9,
+    315.6,
+    316.9,
+    319.5,
+    321.1,
+    324.3,
+    326.1,
+    328.2,
+    327.5,
+    327.9,
+    328.4,
+    256.8,
+    257.0,
+    258.0,
+    259.0,
+    260.9,
+    262.4,
+    262.3,
+    261.1,
+    260.3,
+    260.8,
+    261.0,
+    261.5,
+    261.0,
+    260.6,
+    261.4,
+    261.5,
+    261.0,
+    261.1,
+    262.7,
+    263.1,
+    262.4,
+    262.4,
+    262.1,
+    263.0,
+    262.9,
+    263.7,
+    263.0,
+    267.1,
+    265.8,
+    264.6,
+    161.3
+  ]
+}

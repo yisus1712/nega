@@ -1,0 +1,166 @@
+t,pid,cat,name,cpu,uss,rss,priv,threads,handles
+2.0,1640,electron_main,Nega.exe,3.12,22.3,102.2,41.8,42,1027
+2.0,9288,electron_utility,Nega.exe,1.56,5.3,36.3,13.9,21,392
+2.0,11708,backend,pythonw.exe,13.28,45.1,88.1,423.6,38,896
+2.0,12508,electron_renderer,Nega.exe,21.87,40.3,100.7,53.4,23,342
+2.0,13216,electron_renderer,Nega.exe,0.78,32.1,95.0,48.4,23,335
+2.0,17648,electron_renderer,Nega.exe,0.0,33.1,96.9,49.1,23,333
+2.0,20196,electron_gpu,Nega.exe,52.33,83.9,141.1,176.8,31,1327
+2.0,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+2.0,21552,watchdog,Nega.exe,0.0,0.4,4.9,1.1,3,56
+2.0,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+2.0,0,TOTAL,(10 procs),92.94,264.3,680.6,818.0,210,4869
+4.1,1640,electron_main,Nega.exe,2.93,22.4,102.3,41.8,42,1027
+4.1,9288,electron_utility,Nega.exe,0.73,5.3,36.3,13.9,21,392
+4.1,11708,backend,pythonw.exe,8.79,45.3,88.3,423.7,39,902
+4.1,12508,electron_renderer,Nega.exe,8.06,40.9,101.0,53.9,23,339
+4.1,13216,electron_renderer,Nega.exe,0.73,31.8,94.8,48.2,23,335
+4.1,17648,electron_renderer,Nega.exe,0.0,32.9,96.7,49.0,23,333
+4.1,20196,electron_gpu,Nega.exe,19.05,84.0,141.2,181.3,31,1324
+4.1,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+4.1,21552,watchdog,Nega.exe,0.0,0.4,4.8,1.1,3,56
+4.1,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+4.1,0,TOTAL,(10 procs),40.29,264.8,680.8,822.8,211,4869
+6.2,1640,electron_main,Nega.exe,0.75,22.8,102.7,42.5,42,1028
+6.2,9288,electron_utility,Nega.exe,0.75,5.3,36.3,13.9,21,392
+6.2,11708,backend,pythonw.exe,19.47,45.1,88.1,423.5,39,909
+6.2,12508,electron_renderer,Nega.exe,0.0,40.9,100.4,53.9,23,341
+6.2,13216,electron_renderer,Nega.exe,1.5,32.0,95.0,48.4,23,335
+6.2,17648,electron_renderer,Nega.exe,0.75,33.6,96.9,49.8,23,333
+6.2,20196,electron_gpu,Nega.exe,35.19,84.0,141.2,181.3,31,1326
+6.2,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+6.2,21552,watchdog,Nega.exe,0.0,0.4,4.8,1.1,3,56
+6.2,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+6.2,0,TOTAL,(10 procs),58.41,265.9,680.8,824.3,211,4881
+8.3,1640,electron_main,Nega.exe,2.23,22.8,102.7,42.4,42,1028
+8.3,9288,electron_utility,Nega.exe,0.0,5.4,36.3,14.0,21,393
+8.3,11708,backend,pythonw.exe,17.13,45.3,88.3,423.7,40,918
+8.3,12508,electron_renderer,Nega.exe,1.49,41.6,102.1,54.6,23,347
+8.3,13216,electron_renderer,Nega.exe,0.74,31.5,94.4,47.8,23,335
+8.3,17648,electron_renderer,Nega.exe,0.74,33.8,96.7,49.9,23,333
+8.3,20196,electron_gpu,Nega.exe,31.28,83.8,141.0,181.3,31,1327
+8.3,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+8.3,21552,watchdog,Nega.exe,0.0,0.4,4.8,1.1,3,56
+8.3,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+8.3,0,TOTAL,(10 procs),53.61,266.4,681.7,824.7,212,4898
+10.4,1640,electron_main,Nega.exe,2.95,22.8,102.7,42.4,42,1027
+10.4,9288,electron_utility,Nega.exe,0.74,5.3,36.3,13.9,21,392
+10.4,11708,backend,pythonw.exe,12.56,45.2,88.2,423.7,39,912
+10.4,12508,electron_renderer,Nega.exe,2.95,41.4,101.5,54.3,23,346
+10.4,13216,electron_renderer,Nega.exe,0.0,31.7,94.4,48.0,23,335
+10.4,17648,electron_renderer,Nega.exe,0.0,33.8,96.1,49.9,23,333
+10.4,20196,electron_gpu,Nega.exe,17.73,83.8,141.0,181.3,31,1327
+10.4,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+10.4,21552,watchdog,Nega.exe,0.0,0.4,4.8,1.1,3,56
+10.4,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+10.4,0,TOTAL,(10 procs),36.93,266.2,680.4,824.5,211,4889
+12.5,1640,electron_main,Nega.exe,0.74,22.8,102.7,42.4,42,1027
+12.5,9288,electron_utility,Nega.exe,0.0,5.4,36.3,14.0,21,392
+12.5,11708,backend,pythonw.exe,12.63,45.2,88.2,423.7,39,916
+12.5,12508,electron_renderer,Nega.exe,27.49,41.5,101.6,54.4,23,346
+12.5,13216,electron_renderer,Nega.exe,1.49,31.4,94.0,47.8,23,335
+12.5,17648,electron_renderer,Nega.exe,1.49,33.3,95.5,49.2,23,333
+12.5,20196,electron_gpu,Nega.exe,25.26,83.7,140.9,181.3,31,1327
+12.5,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+12.5,21552,watchdog,Nega.exe,0.0,0.4,4.8,1.1,3,56
+12.5,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+12.5,0,TOTAL,(10 procs),69.1,265.5,679.4,823.8,211,4893
+14.7,1640,electron_main,Nega.exe,1.46,22.5,102.4,41.9,42,1027
+14.7,9288,electron_utility,Nega.exe,0.0,5.4,36.3,13.9,21,392
+14.7,11708,backend,pythonw.exe,10.22,45.1,88.2,423.7,39,917
+14.7,12508,electron_renderer,Nega.exe,27.74,41.6,101.8,54.5,23,347
+14.7,13216,electron_renderer,Nega.exe,0.73,31.5,93.7,47.8,23,335
+14.7,17648,electron_renderer,Nega.exe,2.92,32.6,94.4,48.4,23,333
+14.7,20196,electron_gpu,Nega.exe,56.21,84.0,141.3,181.0,31,1329
+14.7,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+14.7,21552,watchdog,Nega.exe,0.0,0.4,4.8,1.1,3,56
+14.7,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+14.7,0,TOTAL,(10 procs),99.28,264.9,678.3,822.2,211,4897
+16.8,1640,electron_main,Nega.exe,7.4,22.5,102.4,41.9,42,1027
+16.8,9288,electron_utility,Nega.exe,0.74,5.4,36.3,13.9,21,392
+16.8,11708,backend,pythonw.exe,13.32,45.3,88.3,423.7,39,920
+16.8,12508,electron_renderer,Nega.exe,26.65,41.6,101.7,54.4,23,346
+16.8,13216,electron_renderer,Nega.exe,2.96,31.6,93.7,48.0,23,335
+16.8,17648,electron_renderer,Nega.exe,3.7,31.9,93.4,47.7,23,333
+16.8,20196,electron_gpu,Nega.exe,59.96,84.0,141.3,176.8,31,1329
+16.8,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+16.8,21552,watchdog,Nega.exe,0.0,0.4,4.8,1.1,3,56
+16.8,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+16.8,0,TOTAL,(10 procs),114.73,264.5,677.3,817.4,211,4899
+18.9,1640,electron_main,Nega.exe,5.83,22.7,102.4,42.6,42,1027
+18.9,9288,electron_utility,Nega.exe,0.0,5.4,36.3,13.9,21,392
+18.9,11708,backend,pythonw.exe,16.75,45.2,88.2,423.8,41,927
+18.9,12508,electron_renderer,Nega.exe,27.68,41.5,103.2,54.3,23,346
+18.9,13216,electron_renderer,Nega.exe,2.91,31.8,93.9,48.3,23,335
+18.9,17648,electron_renderer,Nega.exe,2.19,31.1,92.6,47.0,23,333
+18.9,20196,electron_gpu,Nega.exe,50.99,84.1,141.3,181.8,31,1329
+18.9,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+18.9,21552,watchdog,Nega.exe,0.0,0.4,4.8,1.1,3,56
+18.9,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+18.9,0,TOTAL,(10 procs),106.35,264.0,678.1,822.7,213,4906
+21.0,1640,electron_main,Nega.exe,2.99,22.9,102.7,42.7,42,1030
+21.0,9288,electron_utility,Nega.exe,0.0,5.4,36.3,13.9,21,399
+21.0,11708,backend,pythonw.exe,14.22,45.2,88.2,423.6,41,933
+21.0,12508,electron_renderer,Nega.exe,26.19,41.5,103.3,54.3,23,346
+21.0,13216,electron_renderer,Nega.exe,1.5,31.9,93.9,48.5,23,335
+21.0,17648,electron_renderer,Nega.exe,2.99,31.2,92.6,47.1,23,333
+21.0,20196,electron_gpu,Nega.exe,52.38,83.9,141.1,181.8,31,1329
+21.0,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+21.0,21552,watchdog,Nega.exe,0.0,0.4,4.7,1.1,3,56
+21.0,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+21.0,0,TOTAL,(10 procs),100.27,264.2,678.2,822.9,213,4922
+23.1,1640,electron_main,Nega.exe,1.47,23.0,102.8,42.8,42,1030
+23.1,9288,electron_utility,Nega.exe,0.0,5.4,36.3,13.9,21,399
+23.1,11708,backend,pythonw.exe,9.58,45.2,88.2,423.8,41,932
+23.1,12508,electron_renderer,Nega.exe,24.32,41.3,103.1,54.1,23,347
+23.1,13216,electron_renderer,Nega.exe,0.0,32.1,93.8,48.5,23,335
+23.1,17648,electron_renderer,Nega.exe,0.0,31.2,92.7,47.1,23,333
+23.1,20196,electron_gpu,Nega.exe,26.53,83.9,141.1,181.8,31,1329
+23.1,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+23.1,21552,watchdog,Nega.exe,0.0,0.4,4.7,1.1,3,56
+23.1,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+23.1,0,TOTAL,(10 procs),61.9,264.3,678.1,823.0,213,4922
+25.2,1640,electron_main,Nega.exe,0.74,23.1,102.6,42.9,42,1029
+25.2,9288,electron_utility,Nega.exe,0.74,5.4,36.3,13.9,21,398
+25.2,11708,backend,pythonw.exe,17.08,45.2,88.2,423.5,39,929
+25.2,12508,electron_renderer,Nega.exe,23.02,41.4,103.2,54.2,23,346
+25.2,13216,electron_renderer,Nega.exe,1.49,32.0,93.3,48.4,23,335
+25.2,17648,electron_renderer,Nega.exe,0.74,30.9,92.4,46.6,23,333
+25.2,20196,electron_gpu,Nega.exe,28.96,83.7,140.9,177.5,31,1329
+25.2,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+25.2,21552,watchdog,Nega.exe,0.0,0.4,4.7,1.1,3,56
+25.2,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+25.2,0,TOTAL,(10 procs),72.77,263.9,677.0,818.0,211,4916
+27.4,1640,electron_main,Nega.exe,2.95,22.8,102.0,42.4,42,1029
+27.4,9288,electron_utility,Nega.exe,0.0,5.4,36.3,13.9,21,398
+27.4,11708,backend,pythonw.exe,11.8,45.3,88.3,423.8,44,940
+27.4,12508,electron_renderer,Nega.exe,26.54,41.2,102.9,54.0,23,346
+27.4,13216,electron_renderer,Nega.exe,14.75,32.0,93.2,48.4,23,335
+27.4,17648,electron_renderer,Nega.exe,19.91,31.0,92.4,46.6,23,333
+27.4,20196,electron_gpu,Nega.exe,51.61,84.1,141.3,177.3,31,1329
+27.4,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+27.4,21552,watchdog,Nega.exe,0.0,0.4,4.7,1.1,3,56
+27.4,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+27.4,0,TOTAL,(10 procs),127.56,264.0,676.5,817.4,216,4927
+29.5,1640,electron_main,Nega.exe,0.73,22.7,101.9,42.3,42,1029
+29.5,9288,electron_utility,Nega.exe,0.0,5.4,36.3,13.9,21,398
+29.5,11708,backend,pythonw.exe,12.41,45.1,88.2,423.5,39,933
+29.5,12508,electron_renderer,Nega.exe,26.29,41.2,102.9,54.0,23,346
+29.5,13216,electron_renderer,Nega.exe,31.4,32.0,93.0,48.3,23,335
+29.5,17648,electron_renderer,Nega.exe,27.75,31.0,92.4,46.6,23,333
+29.5,20196,electron_gpu,Nega.exe,47.47,84.0,141.2,177.3,31,1329
+29.5,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+29.5,21552,watchdog,Nega.exe,0.0,0.4,4.6,1.1,3,56
+29.5,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+29.5,0,TOTAL,(10 procs),146.05,263.6,675.9,816.9,211,4920
+31.6,1640,electron_main,Nega.exe,0.75,23.2,102.6,43.2,42,1029
+31.6,9288,electron_utility,Nega.exe,0.0,5.4,36.4,13.9,21,398
+31.6,11708,backend,pythonw.exe,14.91,45.2,88.2,423.7,39,933
+31.6,12508,electron_renderer,Nega.exe,25.35,41.1,102.8,54.1,23,346
+31.6,13216,electron_renderer,Nega.exe,26.84,32.0,93.1,48.4,23,335
+31.6,17648,electron_renderer,Nega.exe,24.61,31.2,92.6,46.9,23,333
+31.6,20196,electron_gpu,Nega.exe,37.28,84.1,141.2,177.3,31,1329
+31.6,20208,watchdog,pythonw.exe,0.0,1.2,10.1,8.8,3,104
+31.6,21552,watchdog,Nega.exe,0.0,0.4,4.6,1.1,3,56
+31.6,22132,backend,Nega.exe,0.0,0.6,5.3,1.1,3,57
+31.6,0,TOTAL,(10 procs),129.74,264.4,676.9,818.5,211,4920

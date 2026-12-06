@@ -1,0 +1,199 @@
+{
+  "label": "gpu_on",
+  "note": "isla visible, GPU y renderers",
+  "seconds": 31.7,
+  "interval": 2.0,
+  "started": "2026-12-06 00:51:41",
+  "per_cat": {
+    "TOTAL": {
+      "cpu_mean": 87.329,
+      "cpu_median": 92.94,
+      "cpu_max": 146.05,
+      "cpu_p95": 129.74,
+      "uss_mean": 264.7,
+      "uss_max": 266.4,
+      "rss_mean": 678.7,
+      "priv_mean": 821.1,
+      "pids": [
+        0
+      ]
+    },
+    "backend": {
+      "cpu_mean": 6.805,
+      "cpu_median": 4.395,
+      "cpu_max": 19.47,
+      "cpu_p95": 17.08,
+      "uss_mean": 22.9,
+      "uss_max": 45.3,
+      "rss_mean": 46.8,
+      "priv_mean": 212.4,
+      "pids": [
+        11708,
+        22132
+      ]
+    },
+    "electron_gpu": {
+      "cpu_mean": 39.482,
+      "cpu_median": 37.28,
+      "cpu_max": 59.96,
+      "cpu_p95": 56.21,
+      "uss_mean": 83.9,
+      "uss_max": 84.1,
+      "rss_mean": 141.1,
+      "priv_mean": 179.7,
+      "pids": [
+        20196
+      ]
+    },
+    "electron_main": {
+      "cpu_mean": 2.469,
+      "cpu_median": 2.23,
+      "cpu_max": 7.4,
+      "cpu_p95": 5.83,
+      "uss_mean": 22.8,
+      "uss_max": 23.2,
+      "rss_mean": 102.5,
+      "priv_mean": 42.4,
+      "pids": [
+        1640
+      ]
+    },
+    "electron_renderer": {
+      "cpu_mean": 10.472,
+      "cpu_median": 2.92,
+      "cpu_max": 31.4,
+      "cpu_p95": 27.68,
+      "uss_mean": 35.1,
+      "uss_max": 41.6,
+      "rss_mean": 96.8,
+      "priv_mean": 50.1,
+      "pids": [
+        12508,
+        13216,
+        17648
+      ]
+    },
+    "electron_utility": {
+      "cpu_mean": 0.351,
+      "cpu_median": 0.0,
+      "cpu_max": 1.56,
+      "cpu_p95": 0.75,
+      "uss_mean": 5.4,
+      "uss_max": 5.4,
+      "rss_mean": 36.3,
+      "priv_mean": 13.9,
+      "pids": [
+        9288
+      ]
+    },
+    "watchdog": {
+      "cpu_mean": 0.0,
+      "cpu_median": 0.0,
+      "cpu_max": 0.0,
+      "cpu_p95": 0.0,
+      "uss_mean": 0.8,
+      "uss_max": 1.2,
+      "rss_mean": 7.4,
+      "priv_mean": 5.0,
+      "pids": [
+        20208,
+        21552
+      ]
+    }
+  },
+  "per_proc": {
+    "1640 electron_main": {
+      "cpu_mean": 2.469,
+      "cpu_max": 7.4,
+      "uss_mean": 22.8
+    },
+    "9288 electron_utility": {
+      "cpu_mean": 0.351,
+      "cpu_max": 1.56,
+      "uss_mean": 5.4
+    },
+    "11708 backend": {
+      "cpu_mean": 13.61,
+      "cpu_max": 19.47,
+      "uss_mean": 45.2
+    },
+    "12508 electron_renderer": {
+      "cpu_mean": 19.709,
+      "cpu_max": 27.74,
+      "uss_mean": 41.3
+    },
+    "13216 electron_renderer": {
+      "cpu_mean": 5.855,
+      "cpu_max": 31.4,
+      "uss_mean": 31.8
+    },
+    "17648 electron_renderer": {
+      "cpu_mean": 5.853,
+      "cpu_max": 27.75,
+      "uss_mean": 32.2
+    },
+    "20196 electron_gpu": {
+      "cpu_mean": 39.482,
+      "cpu_max": 59.96,
+      "uss_mean": 83.9
+    },
+    "20208 watchdog": {
+      "cpu_mean": 0.0,
+      "cpu_max": 0.0,
+      "uss_mean": 1.2
+    },
+    "21552 watchdog": {
+      "cpu_mean": 0.0,
+      "cpu_max": 0.0,
+      "uss_mean": 0.4
+    },
+    "22132 backend": {
+      "cpu_mean": 0.0,
+      "cpu_max": 0.0,
+      "uss_mean": 0.6
+    }
+  },
+  "http_requests": -895,
+  "http_per_min": -1693.8,
+  "ws_messages": -1,
+  "ws_per_min": -1.9,
+  "top_paths": [
+    {
+      "p": "GET /api/local/dock",
+      "n": 122
+    },
+    {
+      "p": "GET /api/local/state",
+      "n": 75
+    },
+    {
+      "p": "GET /api/local/trayapps",
+      "n": 16
+    },
+    {
+      "p": "GET /api/local/trayicon",
+      "n": 16
+    },
+    {
+      "p": "GET /api/art",
+      "n": 3
+    }
+  ],
+  "ram_samples_total": [
+    264.3,
+    264.8,
+    265.9,
+    266.4,
+    266.2,
+    265.5,
+    264.9,
+    264.5,
+    264.0,
+    264.2,
+    264.3,
+    263.9,
+    264.0,
+    263.6,
+    264.4
+  ]
+}

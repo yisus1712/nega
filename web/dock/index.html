@@ -1070,9 +1070,21 @@ const dockUrl = () => (_monMx != null && _monMy != null)
   : "/api/local/dock";
 window.__setMonPt = (mx, my) => { _monMx = String(mx); _monMy = String(my); poll1(); };
 $("#dobs").onclick = () => act({ a: "openisland", tab: "activity" });
+let _dockSig = "", _pollBusy = false;
 async function poll() {
-  try { D = await fetch(dockUrl()).then((r) => r.json()); render(); renderSys(); } catch {}
-  setTimeout(poll, 900);
+  /* una sola cadena de sondeo: si otra ya está en marcha, esta se retira */
+  if (_pollBusy) return;
+  _pollBusy = true;
+  /* barra oculta o ventana tapada: no merece la pena sondear a ritmo normal */
+  if (document.hidden) { _pollBusy = false; setTimeout(poll, 10000); return; }
+  try {
+    const txt = await fetch(dockUrl()).then((r) => r.text());
+    /* si nada cambió (ventanas, pines, tema…) no se vuelve a construir el DOM */
+    if (txt !== _dockSig) { _dockSig = txt; D = JSON.parse(txt); render(); }
+    renderSys();
+  } catch {}
+  _pollBusy = false;
+  setTimeout(poll, 1700);
 }
 
 /* ---------- eventos lupa suaves ---------- */
@@ -1380,7 +1392,7 @@ async function pollTrayPins() {
   } catch {}
 }
 setTimeout(pollTrayPins, 1200);
-setInterval(() => { if (!document.hidden) pollTrayPins(); }, 4000);
+setInterval(() => { if (!document.hidden) pollTrayPins(); }, 10000);
 // soltar en la barra = sacar el icono de "ocultos"; soltar en el desplegable = volver a ocultarlo
 function trayDropData(e) { try { return JSON.parse(e.dataTransfer.getData("text/nega-tray") || "null"); } catch { return null; } }
 $("#dock").addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/nega-tray")) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; $("#traypins").classList.add("drop"); } });
@@ -1486,7 +1498,13 @@ $("#dock").oncontextmenu = (e) => {
   c.querySelector('[data-dc="tm"]').onclick = () => { c.classList.remove("on"); shape(); act({ a: "launch", path: "taskmgr.exe" }); };
   c.querySelector('[data-dc="cfg"]').onclick = () => { c.classList.remove("on"); shape(); if (host.openSettings) host.openSettings(); else act({ a: "openpanel" }); };
 };
-async function poll1() { try { D = await fetch(dockUrl()).then((r) => r.json()); render(); renderSys(); } catch {} }
+async function poll1() {
+  try {
+    const txt = await fetch(dockUrl()).then((r) => r.text());
+    if (txt !== _dockSig) { _dockSig = txt; D = JSON.parse(txt); render(); }
+    renderSys();
+  } catch {}
+}
 function connectWs() {
   try {
     const ws = new WebSocket(`ws://${location.host}/api/local/ws`);

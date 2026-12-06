@@ -144,6 +144,8 @@ class Server:
         self.island_on = bool(cfg.get("island", True))
         self.local_agent = local_agent.LocalAgentManager(self.store, broadcast_fn=self.broadcast)
         self.state["update"] = updater.cached_status()
+        # contadores para el perfilado (GET/DELETE no cambian nada, solo cuentan)
+        self._perf = {"t0": time.time(), "http": 0, "ws": 0, "paths": {}}
         self.new_code()
 
     # ---------- vinculación ----------
@@ -540,9 +542,29 @@ class Server:
             out.append({"name": p.get("name"), "path": p.get("path"), "exe": exe})
         return web.json_response(out)
 
+    async def local_perfstats(self, req):
+        """Contadores de tráfico interno, para medir sin adivinar."""
+        self.local_only(req)
+        perf = getattr(self, "_perf", {}) or {}
+        up = max(0.5, time.time() - perf.get("t0", time.time()))
+        http, ws = perf.get("http", 0), perf.get("ws", 0)
+        out = {"uptime": round(up, 1), "http": http, "ws": ws,
+               "http_per_min": round(http / up * 60, 1), "ws_per_min": round(ws / up * 60, 1),
+               "paths": [{"p": k, "n": v} for k, v in sorted((perf.get("paths") or {}).items(), key=lambda kv: -kv[1])[:20]],
+               "clients": len(self.clients), "local_clients": len(self.local_clients),
+               "msgs": (perf.get("msgs") or {})}
+        if req.query.get("reset") == "1":
+            self._perf = {"t0": time.time(), "http": 0, "ws": 0, "paths": {}}
+        return web.json_response(out)
+
     async def local_dock(self, req):
         self.local_only(req)
         cfg = self.store.config
+        # dos barras (una por pantalla) piden a la vez: se reutiliza el resultado 400 ms
+        _ck = (req.query.get("mx"), req.query.get("my"))
+        _c = getattr(self, "_dock_cache", None)
+        if _c and _c[0] > time.time() and _c[1] == _ck:
+            return web.json_response(_c[2])
         dock_mon_pt = None
         if "mx" in req.query and "my" in req.query:
             try:
@@ -563,7 +585,7 @@ class Server:
             for app in list(self.unread):
                 if app.lower() in name or name in app.lower() or app.lower() in active["title"].lower():
                     self.unread.pop(app, None)
-        return web.json_response({"windows": wins, "pins": self.dock_pins(), "audio": self.state["audio"],
+        out = {"windows": wins, "pins": self.dock_pins(), "audio": self.state["audio"],
                                   "appCounts": self.unread, "startMenu": cfg.get("start_menu", "nega"), "clock": cfg.get("clock", "sistema"),
                                   "notifs": len(self.notifs.items), "dock": bool(cfg.get("dock")),
                                   "update": self.state.get("update") or updater.cached_status(),
@@ -605,7 +627,9 @@ class Server:
                                   "theme": cfg.get("theme", "negro"),
                                   "font": cfg.get("font", "segoe"),
                                   "media": self.state.get("media"),
-                                  "net": await asyncio.get_running_loop().run_in_executor(None, taskbar.net_label)})
+                                  "net": await asyncio.get_running_loop().run_in_executor(None, taskbar.net_label)}
+        self._dock_cache = (time.time() + 0.4, _ck, out)
+        return web.json_response(out)
 
     # ---------- endpoints locales de automatización y widgets ----------
     def _cli_guard(self, req):
@@ -2120,6 +2144,12 @@ class Server:
 
     # ---------- bucle de estado ----------
     async def broadcast(self, msg):
+        perf = getattr(self, "_perf", None)
+        if perf is not None:
+            perf["ws"] += 1
+            t = str((msg or {}).get("t") or "?")
+            perf.setdefault("msgs", {})
+            perf["msgs"][t] = perf["msgs"].get(t, 0) + 1
         for ws in list(self.clients):
             try:
                 await ws.send_json(msg)
@@ -2272,7 +2302,10 @@ class Server:
                     want_gpu = busy or bool(cfg.get("hud_strip_on")) or any(
                         r.get("mode") == "hud" for r in (cfg.get("app_rules") or []) if isinstance(r, dict)
                     ) or (now < self._stats_demand_until)
-                    self.state["stats"] = await asyncio.get_running_loop().run_in_executor(None, system.stats, want_gpu)
+                    # los sensores solo a 1 Hz si alguien los está mirando (HUD, panel);
+                    # si no, basta con refrescarlos de vez en cuando (batería incluida)
+                    if want_gpu or n % 10 == 0:
+                        self.state["stats"] = await asyncio.get_running_loop().run_in_executor(None, system.stats, want_gpu)
                 if n % 10 == 1:
                     try:
                         self.state["conflicts"] = await asyncio.get_running_loop().run_in_executor(None, taskbar.detect_conflicts)
@@ -2437,6 +2470,12 @@ class Server:
     def app(self):
         @web.middleware
         async def _no_cache_ui(req, handler):
+            perf = getattr(self, "_perf", None)
+            if perf is not None and not req.path.startswith("/api/local/perfstats") and not req.get("_perf_counted"):
+                req["_perf_counted"] = True
+                perf["http"] += 1
+                k = req.method + " " + req.path
+                perf["paths"][k] = perf["paths"].get(k, 0) + 1
             resp = await handler(req)
             if req.path.startswith(("/island", "/dock", "/ajustes", "/panel", "/start", "/agent-ui")):
                 resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
@@ -2463,6 +2502,7 @@ class Server:
         r.add_get("/api/local/startapps", self.local_startapps)
         r.add_static("/dock-static/", WEB / "dock")
         r.add_get("/api/local/dock", self.local_dock)
+        r.add_get("/api/local/perfstats", self.local_perfstats)
         r.add_get("/api/local/audio_mixer", self.local_audio_mixer)
         r.add_get("/api/local/net", self.local_net)
         r.add_get("/api/local/diag", self.local_diag)

@@ -646,7 +646,12 @@ function stateUrl(lite = true) {
   return `/api/local/state?${p.toString()}`;
 }
 window.__setMonPt = (mx, my) => { _monMx = String(mx); _monMy = String(my); poll1(); };
+let _pollBusy = false;
 async function poll() {
+  if (_pollBusy) return;                 /* una sola cadena de sondeo por ventana */
+  _pollBusy = true;
+  /* ventana oculta o minimizada: no hay nada que pintar, se sondea muy de vez en cuando */
+  if (document.hidden) { _pollBusy = false; setTimeout(poll, 10000); return; }
   try {
     const r = await api(stateUrl(true));
     if (r.ok) {
@@ -655,10 +660,12 @@ async function poll() {
     }
   } catch {}
   $("#clock").textContent = clockStr(new Date());
+  _pollBusy = false;
   const busyNow = open || (toast && toast.until > Date.now()) || (S.timers && S.timers.length) || (S.activities && S.activities.length) || (S.media && S.media.playing) || S.hudStripOn;
-  setTimeout(poll, open ? 700 : (S.fgFull ? 2400 : (busyNow ? 1000 : 1800)));
+  setTimeout(poll, open ? 700 : (S.fgFull ? 2400 : (busyNow ? 1000 : 2600)));
 }
 let lastPos = null, lastMon = null, lastShPct = null, lastCap = null, lastMicHud = null, lastBat = null, lastOpenSeq = 0, lastShapeSig = "";
+let _notchSig = "";
 function connectWs() {
   try {
     const ws = new WebSocket(`ws://${location.host}/api/local/ws`);
@@ -706,9 +713,16 @@ function apply() {
   document.documentElement.style.setProperty("--gap", (S.topGap ?? 6) + "px");
   document.documentElement.style.setProperty("--slim-w", (S.slimWidth || 142) + "px");
   document.documentElement.style.setProperty("--side-gap", (S.sideMargin ?? 14) + "px");
-  updateGlassVars();
-  lastNotchKey = "";
-  wakeNotch(120);
+  /* la forma y el cristal del notch solo se recalculan si cambió algo que los afecte:
+     antes se reconstruía el SVG en cada sondeo de estado (cada ~1,8 s) */
+  const _nsig = [S.theme, S.mode, S.islandScale, S.islandOpenScale, S.cornerScale, S.topGap, S.slimWidth,
+    S.sideMargin, S.liquidGlass, S.glassOpacity, S.glassIntensity, S.glassColor, S.accent, S.glassMouseGlow].join("|");
+  if (_nsig !== _notchSig) {
+    _notchSig = _nsig;
+    updateGlassVars();
+    lastNotchKey = "";
+    wakeNotch(120);
+  }
   island.classList.toggle("idle-left", S.idleAlign === "izquierda");
   if (S.idleShow === "time_weather" && S.weatherCity && !weather) loadWeather();
   const fb = $("#r-quick button[data-focus]");
@@ -2173,7 +2187,11 @@ function paintLevels() {
   if (!micTest && $("#call-level")) $("#call-level").style.width = Math.round(lvMic * 100) + "%";
   if ($("#call-out-level")) $("#call-out-level").style.width = Math.round(lvOut * 100) + "%";
 }
-setInterval(pollLevels, 90);
+/* el vúmetro solo late cuando la pestaña de llamadas está abierta */
+setInterval(() => {
+  if (open && tab === "calls") pollLevels();
+  else if (lvMic || lvOut) { lvMic = lvOut = 0; paintLevels(); }
+}, 120);
 if ($("#call-mic-btn")) $("#call-mic-btn").onclick = () => act({ a: "mic" }).then(poll1);
 if ($("#call-out-sel")) $("#call-out-sel").onchange = (e) => act({ a: "audio_device", id: e.target.value }).then(poll1);
 if ($("#call-in-sel")) $("#call-in-sel").onchange = (e) => act({ a: "audio_device", id: e.target.value }).then(poll1);

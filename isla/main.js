@@ -527,7 +527,7 @@ app.whenReady().then(async () => {
     try { if (notchWin && !notchWin.isDestroyed() && notchWin.isVisible()) notchWin.setAlwaysOnTop(true, "screen-saver"); } catch {}
     try { if (start && !start.isDestroyed() && start.isVisible()) { start.setAlwaysOnTop(true, "screen-saver", 1); start.moveTop(); } } catch {}
   }, 3000);
-  // Sensor continuo en el borde de pantalla (24 ms) para desplegar y recoger la barra sin retardo ni bloqueos
+  // Sensor del borde de pantalla (40 ms): sigue siendo instantáneo al desplegar la barra, pero despierta menos
   const lastEdgePing = new WeakMap();
   const dockRevealed = new WeakMap();
   setInterval(() => {
@@ -564,7 +564,7 @@ app.whenReady().then(async () => {
         }
       } catch {}
     });
-  }, 24);
+  }, 40);
 });
 app.on("render-process-gone", (_e, wc, details) => {
   try {

@@ -1,0 +1,146 @@
+{
+  "label": "base_idle",
+  "note": "isla+dock visibles, sin panel, sin interaccion",
+  "seconds": 120.7,
+  "started": "2026-12-06 00:46:34",
+  "per_cat": {
+    "TOTAL": {
+      "cpu_mean": 62.19,
+      "cpu_median": 60.9,
+      "cpu_max": 203.6,
+      "priv_mean": 740.6,
+      "priv_max": 786.3,
+      "rss_mean": 710.0,
+      "rss_max": 751.0,
+      "pids": [
+        0
+      ],
+      "threads": 200,
+      "handles": 4691
+    },
+    "backend": {
+      "cpu_mean": 5.86,
+      "cpu_median": 0.0,
+      "cpu_max": 24.1,
+      "priv_mean": 210.4,
+      "priv_max": 422.8,
+      "rss_mean": 55.3,
+      "rss_max": 107.6,
+      "pids": [
+        11708,
+        22132
+      ],
+      "threads": 1,
+      "handles": 57
+    },
+    "electron_gpu": {
+      "cpu_mean": 28.61,
+      "cpu_median": 26.5,
+      "cpu_max": 89.4,
+      "priv_mean": 109.2,
+      "priv_max": 125.4,
+      "rss_mean": 116.9,
+      "rss_max": 121.6,
+      "pids": [
+        20196
+      ],
+      "threads": 30,
+      "handles": 1326
+    },
+    "electron_main": {
+      "cpu_mean": 1.56,
+      "cpu_median": 1.4,
+      "cpu_max": 20.0,
+      "priv_mean": 39.6,
+      "priv_max": 40.8,
+      "rss_mean": 105.5,
+      "rss_max": 109.0,
+      "pids": [
+        1640
+      ],
+      "threads": 43,
+      "handles": 1029
+    },
+    "electron_renderer": {
+      "cpu_mean": 6.57,
+      "cpu_median": 0.0,
+      "cpu_max": 56.0,
+      "priv_mean": 49.2,
+      "priv_max": 117.5,
+      "rss_mean": 102.5,
+      "rss_max": 170.8,
+      "pids": [
+        12508,
+        13216,
+        17648
+      ],
+      "threads": 21,
+      "handles": 333
+    },
+    "electron_utility": {
+      "cpu_mean": 0.59,
+      "cpu_median": 0.0,
+      "cpu_max": 4.3,
+      "priv_mean": 13.8,
+      "priv_max": 14.4,
+      "rss_mean": 49.0,
+      "rss_max": 50.8,
+      "pids": [
+        9288
+      ],
+      "threads": 21,
+      "handles": 406
+    },
+    "watchdog": {
+      "cpu_mean": 0.0,
+      "cpu_median": 0.0,
+      "cpu_max": 0.0,
+      "priv_mean": 4.9,
+      "priv_max": 8.8,
+      "rss_mean": 10.3,
+      "rss_max": 15.4,
+      "pids": [
+        20208,
+        21552
+      ],
+      "threads": 1,
+      "handles": 56
+    }
+  },
+  "http_requests": 613,
+  "http_per_min": 304.6,
+  "ws_messages": 1,
+  "ws_per_min": 0.5,
+  "top_paths": [
+    {
+      "p": "GET /api/local/dock",
+      "n": 472
+    },
+    {
+      "p": "GET /api/local/state",
+      "n": 300
+    },
+    {
+      "p": "GET /api/local/trayapps",
+      "n": 60
+    },
+    {
+      "p": "GET /api/local/trayicon",
+      "n": 60
+    },
+    {
+      "p": "GET /api/art",
+      "n": 4
+    },
+    {
+      "p": "GET /api/local/winthumb",
+      "n": 1
+    },
+    {
+      "p": "POST /api/local/action",
+      "n": 1
+    }
+  ],
+  "system_cpu_mean": 40.0,
+  "system_ram_mean": 67.3
+}
