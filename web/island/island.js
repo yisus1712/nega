@@ -873,36 +873,74 @@ function setArt(m) {
   $("#c-art").style.backgroundImage = url; $("#m-art").style.backgroundImage = url;
   $("#c-art").classList.toggle("on", !!k); $("#m-art").classList.toggle("has-art", !!k); $("#m-art").textContent = k ? "" : "♪";
 }
-/* El texto largo se desliza de lado a lado dentro de la burbuja (como en la isla de
-   iPhone) en lugar de quedarse cortado con «…». No cambia el tamaño de la isla. */
-/* Una sola línea siempre: si el texto no cabe, se desliza de izquierda a derecha justo
-   lo que sobra (a ritmo de lectura), se queda un momento con el final a la vista y vuelve.
-   La frase nunca se corta ni aparece «…»: el ancho se mide del texto de verdad y se vuelve
-   a medir cuando la burbuja cambia de tamaño. */
+/* El texto largo no se corta con «…». Los títulos (canciones, vídeos, avisos) pasan en
+   carrusel: avanzan siempre hacia la izquierda, salen por un lado y vuelven a entrar por
+   el otro sin retroceder. Lo hacen 3 veces y se quedan quietos en el primer fotograma,
+   cortados, para poder leerlos sin que sigan moviéndose.
+   La letra de las canciones conserva su ida y vuelta de siempre (modo «lyric»).
+   El ancho se mide del texto de verdad y se vuelve a medir cuando cambia la burbuja. */
+const MARQ_SPEED = 58;      /* px/s: ritmo de lectura, sin carreras */
+const MARQ_HOLD = 1200;     /* pausa con el principio a la vista antes de cada vuelta */
+const MARQ_GAP = 40;        /* hueco entre el final del título y su repetición */
+const MARQ_LOOPS = 3;
+
 function stopCompactMarquee(el) {
   if (el._anim) { try { el._anim.cancel(); } catch (e) { } el._anim = null; }
+  el._marqDone = false;
+  el.classList.remove("marq");
   const tx = el.querySelector(".c-tx");
-  if (tx) tx.style.transform = "";
+  if (tx) {
+    tx.style.transform = "";
+    const cp = tx.querySelector(".c-copy");
+    if (cp) cp.remove();
+  }
 }
 
 function fitCompactLine(el) {
   if (!el || open) return;
   const tx = el.querySelector(".c-tx");
-  if (!tx || !el.clientWidth) return;
+  const main = tx && tx.querySelector(".c-main");
+  if (!tx || !main || !el.clientWidth) return;
   const bw = Math.round(el.clientWidth);
-  const tw = Math.round(tx.scrollWidth);
+  const tw = Math.round(main.getBoundingClientRect().width);
   if (!tw) return;
   /* misma medida (rAF, ResizeObserver, shape…): no se reinicia el recorrido */
-  if (el._bw === bw && el._tw === tw && (el._anim || tw <= bw + 1)) return;
+  if (el._bw === bw && el._tw === tw && (el._anim || el._marqDone || tw <= bw + 1)) return;
   el._bw = bw; el._tw = tw;
   stopCompactMarquee(el);
   if (tw <= bw + 1) return;                       /* cabe entero: se queda quieto */
-  const dist = tw - bw;
-  const travel = Math.max(1500, Math.round((dist / 58) * 1000));  /* 58 px/s: ritmo de lectura, sin carreras */
-  const holdA = 1000;                             /* pausa para leer el principio */
-  const holdB = 1500;                             /* pausa con el final a la vista */
-  const outMs = 210;                              /* barrido hacia abajo al terminar */
-  const inMs = 260;                               /* entra de nuevo desde la izquierda */
+  if (el._lyric) return lyricPingPong(el, tx, tw - bw);
+  /* carrusel: una copia detrás del título, a MARQ_GAP px; al recorrer título + hueco la
+     copia queda justo donde empezó el original, así que cada vuelta enlaza sin salto */
+  const cp = document.createElement("span");
+  cp.className = "c-copy";
+  cp.setAttribute("aria-hidden", "true");
+  cp.style.paddingLeft = MARQ_GAP + "px";
+  cp.textContent = main.textContent;
+  tx.appendChild(cp);
+  const dist = tw + MARQ_GAP;
+  const travel = Math.max(1500, Math.round((dist / MARQ_SPEED) * 1000));
+  const total = MARQ_HOLD + travel;
+  el.classList.add("marq");
+  const anim = tx.animate([
+    { transform: "translate3d(0px, 0, 0)", offset: 0 },
+    { transform: "translate3d(0px, 0, 0)", offset: MARQ_HOLD / total },
+    { transform: `translate3d(${-dist}px, 0, 0)`, offset: 1 },
+  ], { duration: total, iterations: MARQ_LOOPS, easing: "linear" });
+  el._anim = anim;
+  anim.onfinish = () => {
+    if (el._anim !== anim) return;
+    /* tercera vuelta terminada: primer fotograma, cortado y quieto */
+    el._anim = null;
+    stopCompactMarquee(el);
+    el._marqDone = true;
+  };
+}
+
+/* letra de la canción: se desliza lo que sobra, espera con el final a la vista y vuelve */
+function lyricPingPong(el, tx, dist) {
+  const travel = Math.max(1500, Math.round((dist / MARQ_SPEED) * 1000));
+  const holdA = 1000, holdB = 1500, outMs = 210, inMs = 260;
   const total = holdA + travel + holdB + outMs + inMs;
   const at = (ms) => Math.min(0.9995, ms / total);
   const o3 = at(holdA + travel + holdB);
@@ -918,10 +956,12 @@ function fitCompactLine(el) {
   ], { duration: total, iterations: Infinity, easing: "linear" });
 }
 
-function setCompactText(el, txt) {
+function setCompactText(el, txt, lyric = false) {
   if (!el) return;
-  if (el._txt === txt) return;          /* mismo texto: no se recoloca nada */
+  /* mismo texto y sigue montado: no se recoloca nada (un aviso con HTML propio lo habría quitado) */
+  if (el._txt === txt && el._lyric === lyric && (!txt || el.querySelector(".c-line"))) return;
   el._txt = txt;
+  el._lyric = lyric;
   el._bw = 0; el._tw = 0;
   island.classList.remove("two-line");
   const tok = (el._swapTok = (el._swapTok || 0) + 1);
@@ -937,7 +977,10 @@ function setCompactText(el, txt) {
     line.className = "c-line";
     const tx = document.createElement("span");
     tx.className = "c-tx";
-    tx.textContent = txt;
+    const main = document.createElement("span");
+    main.className = "c-main";
+    main.textContent = txt;
+    tx.appendChild(main);
     line.appendChild(tx);
     el.appendChild(line);
     line.animate([{ opacity: 0, transform: "translateX(-14px)" }, { opacity: 1, transform: "translateX(0px)" }],
@@ -965,7 +1008,7 @@ function renderCompact() {
   const fgExe = (S.fgExe || "").toLowerCase();
   const rule = (S.appRules || []).find((r) => r.exe && fgExe.includes(r.exe.toLowerCase()));
   const eq = $("#eq"), icon = $("#c-icon"), text = $("#c-text"), badge = $("#c-badge");
-  let mode = "", txt = "", bdg = "", bcls = "";
+  let mode = "", txt = "", bdg = "", bcls = "", isLyricLine = false;
   icon.className = "c-icon"; eq.className = "eq";
   setArt(m);
   const ni = $("#c-nicon");
@@ -1027,7 +1070,8 @@ function renderCompact() {
   else if (timers.length) { mode = "wide"; txt = "⏰ " + timers[0].text; bdg = fmt(timers[0].at - Date.now() / 1000); bcls = "amber"; icon.classList.add("hide"); }
   else if (m && m.title && S.liveMusic !== false) {
     mode = S.closedTitle ? "wide" : "wide-sm"; icon.classList.add(m.hasArt ? "hide" : "ok");
-    txt = S.closedTitle ? (S.line && m.playing ? S.line : m.title + (m.artist ? " · " + m.artist : "")) : "";
+    isLyricLine = !!(S.closedTitle && S.line && m.playing);
+    txt = S.closedTitle ? (isLyricLine ? S.line : m.title + (m.artist ? " · " + m.artist : "")) : "";
     eq.classList.add("on"); if (S.visualizer === "pixeles") eq.classList.add("px"); if (!m.playing) eq.classList.add("paused");
   }
   else if (S.hudStripOn || (rule && rule.mode === "hud")) {
@@ -1079,7 +1123,7 @@ function renderCompact() {
   island.classList.toggle("live", mode === "live");
   island.classList.toggle("toast", mode === "toast");
   island.classList.toggle("has-music-wash", !!(m && m.title && S.liveMusic !== false && S.musicTint !== false && (mode === "wide" || mode === "wide-sm")));
-  if (txt !== null) setCompactText(text, txt);
+  if (txt !== null) setCompactText(text, txt, isLyricLine);
   badge.textContent = bdg; badge.className = "c-badge " + bcls;
   if (island.className !== prev) { shape(true); wakeNotch(680); }
   if (mode === "toast" && !open) {

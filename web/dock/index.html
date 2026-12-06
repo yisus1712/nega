@@ -91,16 +91,9 @@
   .dmed.notitle { padding-right: 4px; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .dmed .mtxt { font-size: 11.5px; font-weight: 500; white-space: nowrap; overflow: hidden; max-width: 96px; padding: 0 2px; cursor: default; }
-  /* el título pasa 3 veces completo y luego se queda quieto, cortado, en su posición inicial */
-  .dmed .mtxt .mrun { display: inline-block; white-space: nowrap; }
-  .dmed .mtxt .mrun.marq { animation: dmarq var(--mdur, 8s) linear 3; will-change: transform; }
-  @keyframes dmarq {
-    0%   { transform: translateX(0); }
-    14%  { transform: translateX(0); animation-timing-function: ease-in-out; }
-    46%  { transform: translateX(var(--mx, 0)); }
-    64%  { transform: translateX(var(--mx, 0)); animation-timing-function: ease-in-out; }
-    100% { transform: translateX(0); }
-  }
+  /* el título pasa en carrusel 3 veces (siempre hacia la izquierda, sin volver atrás)
+     y luego se queda quieto, cortado, en su posición inicial; la animación va en el JS */
+  .dmed .mtxt .mrun { display: inline-block; white-space: nowrap; will-change: transform; }
   .dmed .mplay { width: 24px; height: 24px; padding: 0; line-height: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none; }
   .dmed .mplay:hover { background: rgba(255,255,255,.15); }
   .dmed .mplay svg { width: 13px; height: 13px; display: block; margin: 0; }
@@ -673,29 +666,62 @@ window.addEventListener("blur", () => {
   }
 });
 
-/* ---------- título de la píldora de música: 3 pasadas y se queda quieto ---------- */
+/* ---------- título de la píldora de música: carrusel de 3 vueltas y se queda quieto ---------- */
+const DMARQ_SPEED = 40, DMARQ_HOLD = 1200, DMARQ_GAP = 28, DMARQ_LOOPS = 3;
+function stopDockMarquee(el) {
+  if (el._anim) { try { el._anim.cancel(); } catch (e) { } el._anim = null; }
+  el._marqDone = false;
+  const run = el.firstElementChild;
+  if (run) { const cp = run.querySelector(".mcopy"); if (cp) cp.remove(); }
+}
 function fitDockTitle(el) {
   const run = el && el.firstElementChild;
-  if (!run) return;
-  const over = Math.ceil(run.getBoundingClientRect().width - el.clientWidth);
-  if (over <= 2) { run.classList.remove("marq"); run.style.removeProperty("--mx"); return; }
-  const dist = over + 8;
-  run.style.setProperty("--mx", `-${dist}px`);
-  run.style.setProperty("--mdur", `${Math.max(3, (dist / 16) / 0.84).toFixed(2)}s`);
-  run.classList.remove("marq");
-  void run.offsetWidth;   /* reinicia la animación con la medida nueva */
-  run.classList.add("marq");
+  const main = run && run.firstElementChild;
+  if (!main || !el.clientWidth) return;
+  const bw = Math.round(el.clientWidth);
+  const tw = Math.ceil(main.getBoundingClientRect().width);
+  if (!tw) return;
+  /* misma medida: no se reinicia la vuelta en marcha ni se repite el carrusel ya hecho */
+  if (el._bw === bw && el._tw === tw && (el._anim || el._marqDone || tw - bw <= 2)) return;
+  el._bw = bw; el._tw = tw;
+  stopDockMarquee(el);
+  if (tw - bw <= 2) return;
+  const cp = document.createElement("span");
+  cp.className = "mcopy";
+  cp.setAttribute("aria-hidden", "true");
+  cp.style.paddingLeft = DMARQ_GAP + "px";
+  cp.textContent = main.textContent;
+  run.appendChild(cp);
+  const dist = tw + DMARQ_GAP;
+  const total = DMARQ_HOLD + Math.max(1500, Math.round(dist / DMARQ_SPEED * 1000));
+  const anim = run.animate([
+    { transform: "translateX(0px)", offset: 0 },
+    { transform: "translateX(0px)", offset: DMARQ_HOLD / total },
+    { transform: `translateX(${-dist}px)`, offset: 1 },
+  ], { duration: total, iterations: DMARQ_LOOPS, easing: "linear" });
+  el._anim = anim;
+  anim.onfinish = () => {
+    if (el._anim !== anim) return;
+    el._anim = null;
+    stopDockMarquee(el);
+    el._marqDone = true;
+  };
 }
 function setDockTitle(t) {
   const el = $("#mtxt");
   if (!el || el._txt === t) return;
   el._txt = t;
+  stopDockMarquee(el);
+  el._bw = 0; el._tw = 0;
   el.textContent = "";
   clearTimeout(el._fitT);
   if (!t) return;
   const run = document.createElement("span");
   run.className = "mrun";
-  run.textContent = t;
+  const main = document.createElement("span");
+  main.className = "mmain";
+  main.textContent = t;
+  run.appendChild(main);
   el.appendChild(run);
   requestAnimationFrame(() => requestAnimationFrame(() => fitDockTitle(el)));
   el._fitT = setTimeout(() => fitDockTitle(el), 350);   /* cuando el dock ya tiene su ancho */

@@ -1,0 +1,38 @@
+"""Títulos largos de la isla y del Dock: carrusel en un solo sentido, 3 vueltas y quietos.
+
+La prueba en navegador se hizo aparte; aquí se fija el contrato para que no vuelva el vaivén.
+"""
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class TitleCarouselTests(unittest.TestCase):
+    def setUp(self):
+        self.island = (ROOT / "web" / "island" / "island.js").read_text(encoding="utf-8")
+        self.dock = (ROOT / "web" / "dock" / "index.html").read_text(encoding="utf-8")
+
+    def test_island_titles_loop_three_times_in_one_direction(self):
+        self.assertIn("const MARQ_LOOPS = 3;", self.island)
+        fit = self.island[self.island.index("function fitCompactLine"):self.island.index("function lyricPingPong")]
+        self.assertIn("iterations: MARQ_LOOPS", fit)
+        self.assertIn("c-copy", fit)                  # la copia que entra por la derecha
+        self.assertNotIn("Infinity", fit)             # los títulos no se mueven para siempre
+        self.assertIn("_marqDone = true", fit)         # al acabar se queda quieto
+
+    def test_island_lyrics_keep_their_ping_pong(self):
+        self.assertIn("if (el._lyric) return lyricPingPong(", self.island)
+        self.assertIn("isLyricLine = !!(S.closedTitle && S.line && m.playing);", self.island)
+        self.assertIn("setCompactText(text, txt, isLyricLine)", self.island)
+
+    def test_dock_title_loops_three_times_without_going_back(self):
+        self.assertIn("DMARQ_LOOPS = 3", self.dock)
+        self.assertIn("iterations: DMARQ_LOOPS", self.dock)
+        self.assertNotIn("@keyframes dmarq", self.dock)   # el vaivén de antes
+        self.assertTrue(re.search(r'className = "mcopy"', self.dock))
+
+
+if __name__ == "__main__":
+    unittest.main()
