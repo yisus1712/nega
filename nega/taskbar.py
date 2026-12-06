@@ -928,68 +928,169 @@ def _uwp_icon_bytes(path, size=64):
     return None
 
 
-def icon_png(path, size=64):
-    """PNG del icono de un .exe o acceso directo (con la API de Windows, sin dependencias nuevas)."""
-    if not path or str(path).startswith("\\\\"):
+def _resolve_lnk_icon(path):
+    """Fuente del icono de un acceso directo SIN la flecha de Windows.
+
+    Se abre el .lnk con IShellLink/IPersistFile (API documentada del Shell) y se usa:
+    1) el icono que declara el propio acceso (GetIconLocation), 2) si no, su destino real
+    (GetPath), 3) si no hay archivo destino (apps empaquetadas, carpetas especiales), su
+    IDList para pedir la imagen al Shell con IShellItemImageFactory (sin superposiciones).
+    El .lnk no se modifica: solo se lee. Devuelve ("file", ruta, índice) o ("idl", pidl_bytes, 0).
+    """
+    try:
+        import comtypes
+        import comtypes.client
+        import comtypes.shelllink as sl
+        from comtypes.persist import IPersistFile
+        try:
+            ctypes.windll.ole32.CoInitializeEx(None, 2)
+        except Exception:
+            pass
+        lk = comtypes.client.CreateObject(sl.ShellLink, interface=sl.IShellLinkW)
+        lk.QueryInterface(IPersistFile).Load(path, 0)
+        ico, idx = lk.GetIconLocation()
+        ico = os.path.expandvars(ico or "")
+        if ico and Path(ico).is_file() and Path(ico).suffix.lower() in (".exe", ".dll", ".ico", ".icl", ".cpl", ".ocx"):
+            return ("file", ico, int(idx))
+        try:
+            tgt = os.path.expandvars(lk.GetPath(0) or "")
+        except Exception:
+            tgt = ""
+        if tgt and Path(tgt).is_file() and Path(tgt).suffix.lower() in (".exe", ".dll", ".ico"):
+            return ("file", tgt, 0)
+        pidl = lk.GetIDList()
+        if pidl:
+            return ("idl", pidl, 0)
+    except Exception:
+        pass
+    return None
+
+
+class _SIZE(ctypes.Structure):
+    _fields_ = [("cx", wt.LONG), ("cy", wt.LONG)]
+
+
+def _hbitmap_png(hbmp, size):
+    """HBITMAP de 32 bits (con alfa) del Shell -> PNG cuadrado de `size`."""
+    import io
+    from PIL import Image
+    gdi = _gdi()
+
+    class BITMAP(ctypes.Structure):
+        _fields_ = [("bmType", wt.LONG), ("bmWidth", wt.LONG), ("bmHeight", wt.LONG), ("bmWidthBytes", wt.LONG),
+                    ("bmPlanes", wt.WORD), ("bmBitsPixel", wt.WORD), ("bmBits", ctypes.c_void_p)]
+    bm = BITMAP()
+    gdi.GetObjectW.argtypes = (wt.HANDLE, ctypes.c_int, ctypes.c_void_p)
+    if not gdi.GetObjectW(hbmp, ctypes.sizeof(bm), ctypes.byref(bm)) or bm.bmWidth <= 0:
         return None
-    if path in _icon_cache:
-        return _icon_cache[path]
-    low = path.lower()
-    if not low.endswith(".lnk") and (
-        "windowsapps" in low or "systemapps" in low or "immersivecontrolpanel" in low
-        or (Path(path).parent / "AppxManifest.xml").is_file()
-    ):
-        uwp_data = _uwp_icon_bytes(path, size)
-        if uwp_data:
-            if len(_icon_cache) > 256:
-                _icon_cache.clear()
-            _icon_cache[path] = uwp_data
-            return uwp_data
-    data = None
+    w, h = bm.bmWidth, abs(bm.bmHeight)
+
+    class BIH(ctypes.Structure):
+        _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
+                    ("biBitCount", wt.WORD), ("biCompression", wt.DWORD), ("biSizeImage", wt.DWORD),
+                    ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD),
+                    ("biClrImportant", wt.DWORD)]
+    bih = BIH(ctypes.sizeof(BIH), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+    buf = (ctypes.c_ubyte * (w * h * 4))()
+    hdc = u32.GetDC(None)
+    try:
+        gdi.GetDIBits.argtypes = (wt.HDC, wt.HANDLE, wt.UINT, wt.UINT, ctypes.c_void_p, ctypes.c_void_p, wt.UINT)
+        if not gdi.GetDIBits(hdc, hbmp, 0, h, buf, ctypes.byref(bih), 0):
+            return None
+    finally:
+        u32.ReleaseDC(None, hdc)
+    img = Image.frombuffer("RGBA", (w, h), bytes(buf), "raw", "BGRA", 0, 1)
+    if img.getextrema()[3][1] == 0:
+        img = img.convert("RGB").convert("RGBA")
+    else:
+        # el Shell entrega alfa premultiplicado: deshacerlo para no oscurecer los bordes
+        px = img.load()
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = px[x, y]
+                if 0 < a < 255:
+                    px[x, y] = (min(255, r * 255 // a), min(255, g * 255 // a), min(255, b * 255 // a), a)
+    bb = img.getbbox()
+    if bb is None:
+        return None
+    if (w, h) != (size, size):
+        img = img.resize((size, size), Image.LANCZOS)
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
+def _shell_image_png(pidl_or_path, size=64):
+    """Imagen del Shell (IShellItemImageFactory, SIIGBF_ICONONLY): sin flecha ni otras superposiciones."""
+    import comtypes
+    from comtypes import GUID, COMMETHOD, HRESULT, IUnknown
+
+    class IShellItemImageFactory(IUnknown):
+        _iid_ = GUID("{BCC18B79-BA16-442F-80C4-8A59C30C463B}")
+        _methods_ = [COMMETHOD([], HRESULT, "GetImage", (["in"], _SIZE, "size"), (["in"], ctypes.c_int, "flags"),
+                               (["out"], ctypes.POINTER(wt.HBITMAP), "phbm"))]
+    try:
+        ctypes.windll.ole32.CoInitializeEx(None, 2)
+    except Exception:
+        pass
+    p = ctypes.POINTER(IShellItemImageFactory)()
+    iid = IShellItemImageFactory._iid_
+    if isinstance(pidl_or_path, str):
+        sh32.SHCreateItemFromParsingName.argtypes = (wt.LPCWSTR, ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.c_void_p)
+        hr = sh32.SHCreateItemFromParsingName(pidl_or_path, None, ctypes.byref(iid), ctypes.byref(p))
+    else:
+        sh32.SHCreateItemFromIDList.argtypes = (ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.c_void_p)
+        hr = sh32.SHCreateItemFromIDList(pidl_or_path, ctypes.byref(iid), ctypes.byref(p))
+    if hr != 0 or not p:
+        return None
+    big = max(size, 256)
+    hbmp = p.GetImage(_SIZE(big, big), 0x1 | 0x4)  # SIIGBF_BIGGERSIZEOK | SIIGBF_ICONONLY
+    if not hbmp:
+        return None
+    try:
+        return _hbitmap_png(hbmp, size)
+    finally:
+        _gdi().DeleteObject(hbmp)
+
+
+def _file_icon_png(path, index=0, size=64):
+    """Icono grande (256 si existe) de un .exe/.dll/.ico por índice, con su canal alfa."""
+    import io
+    from PIL import Image
+    gdi = _gdi()
     hicon = wt.HICON()
     hdc = mem = hbmp = old = None
-    gdi = _gdi()
+    data = None
     try:
-        import io
-        from PIL import Image
-        # icono grande (256) si existe; si no, el de 32
         u32.PrivateExtractIconsW.argtypes = (wt.LPCWSTR, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(wt.HICON), ctypes.c_void_p, wt.UINT, wt.UINT)
-        n = u32.PrivateExtractIconsW(path, 0, 256, 256, ctypes.byref(hicon), None, 1, 0) if not path.lower().endswith(".lnk") else 0
+        n = u32.PrivateExtractIconsW(path, int(index), 256, 256, ctypes.byref(hicon), None, 1, 0)
         if not n or not hicon:
-            uwp_data = _uwp_icon_bytes(path, size)
-            if uwp_data:
-                if len(_icon_cache) > 256:
-                    _icon_cache.clear()
-                _icon_cache[path] = uwp_data
-                return uwp_data
-            info = _SHFILEINFO()
-            sh32.SHGetFileInfoW.argtypes = (wt.LPCWSTR, wt.DWORD, ctypes.POINTER(_SHFILEINFO), wt.UINT, wt.UINT)
-            sh32.SHGetFileInfoW(path, 0, ctypes.byref(info), ctypes.sizeof(info), 0x100)  # SHGFI_ICON (grande)
-            hicon = info.hIcon
-        if hicon:
-            S = 256 if n else 32
-            hdc = u32.GetDC(None)
-            mem = gdi.CreateCompatibleDC(hdc) if hdc else None
-            if mem:
-                class BITMAPINFOHEADER(ctypes.Structure):
-                    _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
-                                ("biBitCount", wt.WORD), ("biCompression", wt.DWORD), ("biSizeImage", wt.DWORD),
-                                ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD),
-                                ("biClrImportant", wt.DWORD)]
-                bih = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), S, -S, 1, 32, 0, 0, 0, 0, 0, 0)
-                bits = ctypes.c_void_p()
-                hbmp = gdi.CreateDIBSection(mem, ctypes.byref(bih), 0, ctypes.byref(bits), None, 0)
-                if hbmp and bits.value:
-                    old = gdi.SelectObject(mem, hbmp)
-                    u32.DrawIconEx(mem, 0, 0, hicon, S, S, 0, None, 3)  # DI_NORMAL
-                    buf = ctypes.string_at(bits, S * S * 4)
-                    img = Image.frombuffer("RGBA", (S, S), buf, "raw", "BGRA", 0, 1)
-                    if img.getextrema()[3][1] == 0:  # iconos sin alfa
-                        img = Image.frombuffer("RGBX", (S, S), buf, "raw", "BGRX", 0, 1).convert("RGBA")
-                    img = img.resize((size, size), Image.LANCZOS)
-                    out = io.BytesIO()
-                    img.save(out, "PNG")
-                    data = out.getvalue()
+            return None
+        S = 256
+        hdc = u32.GetDC(None)
+        mem = gdi.CreateCompatibleDC(hdc) if hdc else None
+        if not mem:
+            return None
+
+        class BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
+                        ("biBitCount", wt.WORD), ("biCompression", wt.DWORD), ("biSizeImage", wt.DWORD),
+                        ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD),
+                        ("biClrImportant", wt.DWORD)]
+        bih = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), S, -S, 1, 32, 0, 0, 0, 0, 0, 0)
+        bits = ctypes.c_void_p()
+        hbmp = gdi.CreateDIBSection(mem, ctypes.byref(bih), 0, ctypes.byref(bits), None, 0)
+        if hbmp and bits.value:
+            old = gdi.SelectObject(mem, hbmp)
+            u32.DrawIconEx(mem, 0, 0, hicon, S, S, 0, None, 3)  # DI_NORMAL
+            buf = ctypes.string_at(bits, S * S * 4)
+            img = Image.frombuffer("RGBA", (S, S), buf, "raw", "BGRA", 0, 1)
+            if img.getextrema()[3][1] == 0:  # iconos sin alfa
+                img = Image.frombuffer("RGBX", (S, S), buf, "raw", "BGRX", 0, 1).convert("RGBA")
+            img = img.resize((size, size), Image.LANCZOS)
+            out = io.BytesIO()
+            img.save(out, "PNG")
+            data = out.getvalue()
     except Exception:
         data = None
     finally:
@@ -1003,10 +1104,68 @@ def icon_png(path, size=64):
             u32.ReleaseDC(None, hdc)
         if hicon:
             u32.DestroyIcon(hicon)
+    return data
+
+
+def _icon_png_uncached(path, size):
+    low = path.lower()
+    if low.endswith(".lnk"):
+        src = _resolve_lnk_icon(path)
+        if src and src[0] == "file":
+            tl = src[1].lower()
+            if "windowsapps" in tl or (Path(src[1]).parent / "AppxManifest.xml").is_file():
+                d = _uwp_icon_bytes(src[1], size)
+                if d:
+                    return d
+            d = _file_icon_png(src[1], src[2], size)
+            if d:
+                return d
+        elif src and src[0] == "idl":
+            try:
+                d = _shell_image_png(src[1], size)
+                if d:
+                    return d
+            except Exception:
+                pass
+            finally:
+                try:
+                    ctypes.windll.ole32.CoTaskMemFree(src[1])
+                except Exception:
+                    pass
+        # último recurso, sigue sin flecha: la imagen del Shell del propio .lnk
+        try:
+            return _shell_image_png(path, size)
+        except Exception:
+            return None
+    if "windowsapps" in low or "systemapps" in low or "immersivecontrolpanel" in low \
+            or (Path(path).parent / "AppxManifest.xml").is_file():
+        d = _uwp_icon_bytes(path, size)
+        if d:
+            return d
+    d = _file_icon_png(path, 0, size)
+    if d:
+        return d
+    d = _uwp_icon_bytes(path, size)
+    if d:
+        return d
+    try:
+        return _shell_image_png(path, size)
+    except Exception:
+        return None
+
+
+def icon_png(path, size=64):
+    """PNG del icono de un .exe o acceso directo, sin la flecha de acceso directo."""
+    if not path or str(path).startswith("\\\\"):
+        return None
+    key = (path, size)
+    if key in _icon_cache:
+        return _icon_cache[key]
+    data = _icon_png_uncached(path, size)
     if data:
         if len(_icon_cache) > 256:
             _icon_cache.clear()
-        _icon_cache[path] = data
+        _icon_cache[key] = data
     return data
 
 
