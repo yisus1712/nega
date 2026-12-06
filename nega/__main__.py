@@ -191,29 +191,10 @@ def main():
         loop.run_forever()
 
     threading.Thread(target=run, daemon=True, name="server").start()
-    ready.wait(15)
-    if err:
-        print("No pude arrancar el servidor:", err[0])
-        sys.exit(1)
 
-    print(f"Nega {srv.port} listo.")
-    for ip in srv.ips:
-        print(f"  Móvil:  http://{ip}:{srv.port}   (código {srv.current_code()})")
-    print(f"  Panel:  {panel_url}")
-    print("Cierra esta ventana o usa 'Salir de Nega' (clic derecho en la isla) para terminar.")
-
-    # El panel (/panel) ya no se abre solo al arrancar: las isla y el dock son
-    # suficientes. Se abre desde la isla, el menú del icono de la bandeja o el
-    # navegador cuando el usuario lo pide (--abrir-ajustes sigue abriendo ajustes).
-
-    if args.sin_isla:
-        srv.island_on = False
-
-    # Arrancar Electron lo antes posible en paralelo con la inicialización de atajos y barra de tareas.
     import subprocess
     root = Path(__file__).resolve().parent.parent
     electron = _electron_bin(root)
-    first_proc = None
     procs = []
 
     def launch():
@@ -243,8 +224,75 @@ def main():
         _boost_priority(p.pid)
         return p
 
+    # Lanzar Electron en paralelo: no esperar a que el servidor esté listo. La isla reintenta
+    # la carga hasta que el puerto responda, así que aparece en cuanto el servidor enlaza.
+    first_proc = None
+    def _launch_electron_when_ready():
+        nonlocal first_proc
+        ready.wait(15)
+        if err:
+            return
+        if electron.exists() and not args.isla_clasica:
+            try:
+                first_proc = launch()
+            except Exception:
+                first_proc = None
+
     if electron.exists() and not args.isla_clasica:
-        first_proc = launch()
+        threading.Thread(target=_launch_electron_when_ready, daemon=True, name="electron-launch").start()
+
+    ready.wait(10)
+    if err:
+        print("No pude arrancar el servidor:", err[0])
+        sys.exit(1)
+
+    print(f"Nega {srv.port} listo.")
+    for ip in srv.ips:
+        print(f"  Móvil:  http://{ip}:{srv.port}   (código {srv.current_code()})")
+    print(f"  Panel:  {panel_url}")
+    print("Cierra esta ventana o usa 'Salir de Nega' (clic derecho en la isla) para terminar.")
+
+    # El panel (/panel) ya no se abre solo al arrancar: las isla y el dock son
+    # suficientes. Se abre desde la isla, el menú del icono de la bandeja o el
+    # navegador cuando el usuario lo pide (--abrir-ajustes sigue abriendo ajustes).
+
+    if args.sin_isla:
+        srv.island_on = False
+
+    # Arrancar Electron lo antes posible en paralelo con la inicialización de atajos y barra de tareas.
+    import subprocess
+    root = Path(__file__).resolve().parent.parent
+    electron = _electron_bin(root)
+    procs = []
+
+    def launch():
+        cfg_now = srv.store.config
+        mode_now = cfg_now.get("dock_autohide_mode")
+        if mode_now not in ("max", "always", "off"):
+            mode_now = "max" if cfg_now.get("dock_autohide", True) else "off"
+        extra = [
+            f"--island={'1' if srv.island_on else '0'}",
+            f"--island-pos={cfg_now.get('island_pos', 'centro')}",
+            f"--island-mon={cfg_now.get('island_monitor', 'primary')}",
+            f"--side-pct={int(cfg_now.get('side_height_pct', 50))}",
+            f"--dock={'1' if cfg_now.get('dock') else '0'}",
+            f"--dock-all={'1' if cfg_now.get('dock_all_screens', True) else '0'}",
+            f"--dock-pos={cfg_now.get('dock_pos', 'abajo')}",
+            f"--dock-below={'1' if cfg_now.get('dock_below') else '0'}",
+            f"--dock-auto={'1' if mode_now != 'off' else '0'}",
+        ]
+        if cfg_now.get("island_cpu"):
+            extra.append("--cpu")
+        if args.abrir_ajustes:
+            extra.append("--open-settings")
+            args.abrir_ajustes = False
+        p = subprocess.Popen([str(electron), str(root / "isla"), f"--port={srv.port}", f"--ppid={os.getpid()}", *extra],
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        procs.append(p)
+        _boost_priority(p.pid)
+        return p
+
+    # (Electron ya se lanza en paralelo arriba; aquí no se relanza.)
 
     from . import audio, hotkeys, media, obs, system
     hk = srv.store.config.get("hotkeys") or {}
@@ -389,6 +437,12 @@ def main():
                 # al instante al iniciar sesión en vez de esperar el retraso de Windows)
                 if srv.STARTUP_LNK.exists() and not srv.logon_task_active():
                     srv.set_autostart(True)
+                # limpiar acceso duplicado de la carpeta Inicio si la tarea ya existe
+                if srv.logon_task_active() and srv.STARTUP_LNK.exists():
+                    try:
+                        srv.STARTUP_LNK.unlink(missing_ok=True)
+                    except Exception:
+                        pass
             except Exception:
                 pass
             try:
@@ -407,6 +461,18 @@ def main():
                     _wd = subprocess.Popen([_wd_exe, "-m", "nega.watchdog", str(os.getpid())],
                                            cwd=str(root), creationflags=0x00000008 | 0x00000200, close_fds=True)
                 _boost_priority(_wd.pid)
+                # Esperar a que la isla (Electron) haya arrancado antes de ocultar la barra de Windows.
+                # Si no arranca, NO se oculta la barra nativa (el usuario conserva acceso al escritorio).
+                for _ in range(40):
+                    if first_proc is not None:
+                        break
+                    time.sleep(0.2)
+                if first_proc is None:
+                    try:
+                        srv.restore_taskbar()
+                    except Exception:
+                        pass
+                    return
                 if srv.store.config.get("dock"):
                     cfg = srv.store.config
                     mode = cfg.get("dock_autohide_mode")
@@ -438,6 +504,11 @@ def main():
             _kill_orphan_islands()
 
         threading.Thread(target=_setup_taskbar_and_watchdog, daemon=True, name="boot-setup").start()
+        # Esperar a que el hilo de lanzamiento de Electron termine (máx. 8 s)
+        for _ in range(80):
+            if first_proc is not None or not (electron.exists() and not args.isla_clasica):
+                break
+            time.sleep(0.1)
         crashes = 0
         try:
             while True:

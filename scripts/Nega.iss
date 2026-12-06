@@ -65,7 +65,6 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Crear acceso directo en el Escritorio"; GroupDescription: "Accesos:"
-Name: "autostart"; Description: "Ejecutar Nega al iniciar sesión en Windows"; GroupDescription: "Inicio:"; Flags: unchecked
 Name: "sendto"; Description: "Añadir ""Enviar a -> Nega (móvil)"" en el Explorador"; GroupDescription: "Integración:"
 
 [Files]
@@ -102,7 +101,7 @@ Type: files; Name: "{group}\Desinstalar Puente.lnk"
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--sin-panel"; IconFilename: "{app}\nega.ico"
 Name: "{group}\Desinstalar {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--sin-panel"; IconFilename: "{app}\nega.ico"; Tasks: desktopicon
-Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--sin-panel"; IconFilename: "{app}\nega.ico"; Tasks: autostart
+; (autostart se gestiona con una tarea programada, creada abajo)
 Name: "{usersendto}\Nega (móvil)"; Filename: "powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\scripts\al-estante.ps1"""; IconFilename: "{app}\nega.ico"; Tasks: sendto
 
 [Run]

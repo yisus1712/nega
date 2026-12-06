@@ -490,7 +490,7 @@ class Server:
     <AllowStartOnDemand>true</AllowStartOnDemand>
     <Enabled>true</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>6</Priority>
+    <Priority>4</Priority>
   </Settings>
   <Actions Context="Author"><Exec><Command>{cmd}</Command><Arguments>{args}</Arguments><WorkingDirectory>{root}</WorkingDirectory></Exec></Actions>
 </Task>
