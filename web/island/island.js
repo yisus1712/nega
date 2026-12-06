@@ -917,8 +917,11 @@ function carouselFrames(loops, travel, pre, post) {
 }
 
 /* ancho del título sin el hueco del carrusel */
+/* Se mide en píxeles de la propia burbuja (offsetWidth), igual que su ancho (clientWidth):
+   getBoundingClientRect ya viene multiplicado por la escala de la isla y, con una escala
+   distinta de 1, el texto parecía más corto de lo que es y el final quedaba fuera. */
 function compactTextWidth(main) {
-  return main.getBoundingClientRect().width - (parseFloat(main.style.paddingRight) || 0);
+  return main.offsetWidth - (parseFloat(main.style.paddingRight) || 0);
 }
 
 function fitCompactLine(el) {
@@ -1063,7 +1066,7 @@ function stepCompactLyric(now) {
          y termina de mostrar la última palabra (con margen para el difuminado del borde) al
          82 % del tiempo de la frase, así el final se ve entero antes de que cambie */
       if (el._follow > 0 && tx) {
-        const tw = el._tw || 0, bw = el._bw || 0, end = el._follow + 16, lead = bw * 0.5;
+        const tw = el._tw || 0, bw = el._bw || 0, end = el._follow + 22, lead = bw * 0.5;
         const rev = Math.min(1, frac / 0.82);
         const want = Math.max(0, Math.min(end, ((rev * tw - lead) / Math.max(1, tw - lead)) * end));
         el._fx = (el._fx || 0) + (want - (el._fx || 0)) * 0.18;
