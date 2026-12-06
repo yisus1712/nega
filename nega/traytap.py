@@ -145,7 +145,8 @@ class TrayModel:
         if msg == NIM_SETVERSION:
             it["version"] = int(version)
             return False
-        it["hwnd"] = hwnd
+        if hwnd:   # los mensajes por GUID pueden llegar sin ventana (hWnd 0): no perder la que ya se conoce
+            it["hwnd"] = hwnd
         if flags & NIF_MESSAGE and it["cb"] != cb_msg:
             it["cb"] = cb_msg
         if flags & NIF_TIP and it["tip"] != tip:

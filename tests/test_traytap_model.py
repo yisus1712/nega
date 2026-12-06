@@ -51,6 +51,13 @@ class TrayModelTests(unittest.TestCase):
         self.assertEqual(len(self.m.items), 1)
         self.assertEqual(self.m.items["g:" + g]["hwnd"], 999)
 
+    def test_guid_message_without_window_keeps_window(self):
+        # WhatsApp: NIM_ADD con ventana y GUID, después NIM_MODIFY solo por GUID con hWnd 0
+        g = "ab" * 16
+        self._add(hwnd=555, flags=tt.NIF_ICON | tt.NIF_GUID | tt.NIF_MESSAGE, guid=g)
+        self.m.apply(tt.NIM_MODIFY, 0, 0, tt.NIF_GUID | tt.NIF_STATE, 0, "", 0, 1, 0, g)
+        self.assertEqual(self.m.items["g:" + g]["hwnd"], 555)
+
     def test_setversion_recorded(self):
         self._add()
         self.m.apply(tt.NIM_SETVERSION, 100, 1, 0, 0, "", 0, 0, 4, "0" * 32)
