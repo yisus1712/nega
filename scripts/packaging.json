@@ -1,0 +1,77 @@
+{
+  "_comment": "Fuente unica de configuracion del empaquetado de Nega. La usan build-setup.ps1, Nega.iss (via /D) y los tests de tests/test_packaging.py. Las dos variantes comparten AppId, contenido y estrategia de runtime autonomo: solo cambian la carpeta y el nombre del ejecutable.",
+  "appId": "8F4B2C1A-9E3D-4A7B-B6C5-1D2E3F4A5B6C",
+  "appName": "Nega",
+  "publisher": "Nega",
+  "exeName": "Nega.exe",
+  "iconFile": "nega.ico",
+  "runtimeDir": "runtime",
+  "previousProducts": ["Puente", "puente"],
+  "variants": {
+    "standard": {
+      "outputDir": "dist",
+      "outputBaseName": "Nega-Setup",
+      "label": "Nega"
+    },
+    "perf": {
+      "outputDir": "dist/perf",
+      "outputBaseName": "Nega-Setup-perf",
+      "label": "Nega (rendimiento)"
+    },
+    "release-candidate": {
+      "outputDir": "dist/release-candidate",
+      "outputBaseName": "Nega-Setup-RC",
+      "label": "Nega"
+    },
+    "release-candidate-perf": {
+      "outputDir": "dist/release-candidate",
+      "outputBaseName": "Nega-Setup-Perf-RC",
+      "label": "Nega (rendimiento)"
+    }
+  },
+  "requiredFiles": [
+    "Nega.exe",
+    "nega.ico",
+    "LEEME.md",
+    "requirements.txt",
+    "nega/__init__.py",
+    "nega/__main__.py",
+    "nega/server.py",
+    "nega/updater.py",
+    "nega/runtime_env.py",
+    "web/phone/index.html",
+    "isla/main.js",
+    "isla/preload.js",
+    "isla/package.json",
+    "isla/node_modules/electron/dist/electron.exe",
+    "scripts/al-estante.ps1",
+    "scripts/migrate-puente.ps1"
+  ],
+  "runtimeRequiredFiles": [
+    "runtime/python.exe",
+    "runtime/pythonw.exe",
+    "runtime/runtime-manifest.json"
+  ],
+  "requiredRuntimeModules": [
+    "aiohttp",
+    "psutil",
+    "PIL",
+    "segno",
+    "comtypes",
+    "pycaw",
+    "cryptography",
+    "numpy",
+    "winrt"
+  ],
+  "forbiddenInPackage": [
+    ".venv",
+    "datos",
+    "__pycache__",
+    ".pyc",
+    ".env",
+    "devices.json",
+    "config.json",
+    "lan-key.pem",
+    "lan-cert.pem"
+  ]
+}

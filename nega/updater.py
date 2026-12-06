@@ -22,9 +22,11 @@ import zipfile
 from pathlib import Path
 
 from . import __version__ as VERSION
+from . import runtime_env
 
 APP_ROOT = Path(__file__).resolve().parent.parent
 STATE_FILE = APP_ROOT / "datos" / "update.json"
+ERROR_FILE = APP_ROOT / "datos" / "update-error.json"
 TMP_DIR = Path(tempfile.gettempdir()) / "nega-update"
 
 API = "https://api.github.com"
@@ -72,6 +74,26 @@ def _load_state():
         return json.loads(STATE_FILE.read_text(encoding="utf-8"))
     except Exception:
         return {}
+
+
+def _last_update_error():
+    """Último fallo de actualización que dejó el asistente (si quedó alguno)."""
+    try:
+        data = json.loads(ERROR_FILE.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return ""
+    msg = str(data.get("message") or "").strip()
+    when = str(data.get("when") or "").strip()
+    if not msg:
+        return ""
+    return f"{msg} ({when})" if when else msg
+
+
+def clear_update_error():
+    try:
+        ERROR_FILE.unlink()
+    except Exception:
+        pass
 
 
 def _save_state(**kw):
@@ -141,6 +163,8 @@ def _status(**kw):
         "appRoot": str(APP_ROOT), "sameRoot": False,
         "auto": True, "autoDelay": 60, "version": VERSION,
         "checkedAt": _now(), "applying": _applying, "lastError": _last_error,
+        "lastUpdateError": _last_update_error(),
+        "runtime": runtime_env.installed_layout(APP_ROOT),
     }
     base.update(kw)
     return base
@@ -237,6 +261,19 @@ $log = Join-Path $env:TEMP "nega-update.log"
 
 function Log($m) { "$(Get-Date -Format o) | $m" | Add-Content -Path $log -Encoding UTF8 }
 
+# Deja el motivo del fallo donde Nega lo pueda leer y volver a abrir la app.
+function Fail-Update($msg) {
+  Log ("ERROR: " + $msg)
+  try {
+    $dir = Join-Path $AppRoot "datos"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    @{ when = (Get-Date -Format o); message = $msg; sha = $Sha } | ConvertTo-Json |
+      Set-Content -Path (Join-Path $dir "update-error.json") -Encoding UTF8
+  } catch { Log "no pude escribir update-error.json" }
+  Relanzar
+  exit 1
+}
+
 $script:relanzado = $false
 function Relanzar {
   if ($script:relanzado) { return }
@@ -249,8 +286,6 @@ function Relanzar {
     catch { Log ("no pude relanzar el exe: " + $_) }
   } else {
     $pyw = Join-Path $AppRoot "runtime\pythonw.exe"
-    if (-not (Test-Path $pyw)) { $pyw = Join-Path $AppRoot ".venv\Scripts\pythonw.exe" }
-    if (-not (Test-Path $pyw)) { $pyw = Join-Path $AppRoot ".venv\Scripts\python.exe" }
     if (Test-Path $pyw) {
       Start-Process -FilePath $pyw -ArgumentList (@("-m", "nega") + $argsList) -WorkingDirectory $AppRoot -WindowStyle Hidden
       Log "relanzado python"
@@ -272,13 +307,12 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | ForEach-Object {
   $isOwn = $false
   if ($exe -eq ($prefix + "nega.exe")) { $isOwn = $true }
   elseif ($exe -eq ($prefix + "isla\node_modules\electron\dist\electron.exe") -and $cl -match "--port=") { $isOwn = $true }
-  elseif (($exe -eq ($prefix + "runtime\python.exe") -or $exe -eq ($prefix + "runtime\pythonw.exe") -or $exe -eq ($prefix + ".venv\scripts\python.exe") -or $exe -eq ($prefix + ".venv\scripts\pythonw.exe")) -and $cl -match "-m\s+nega") { $isOwn = $true }
+  elseif (($exe -eq ($prefix + "runtime\python.exe") -or $exe -eq ($prefix + "runtime\pythonw.exe")) -and $cl -match "-m\s+nega") { $isOwn = $true }
   if ($isOwn -and $_.ProcessId -ne $PID) {
     try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
   }
 }
 $pyRestore = Join-Path $AppRoot "runtime\pythonw.exe"
-if (-not (Test-Path $pyRestore)) { $pyRestore = Join-Path $AppRoot ".venv\Scripts\pythonw.exe" }
 if (Test-Path $pyRestore) {
   try { Start-Process -FilePath $pyRestore -ArgumentList @("-m","nega.watchdog","--restore-now") -WorkingDirectory $AppRoot -WindowStyle Hidden -Wait } catch {}
 }
@@ -297,12 +331,29 @@ for ($i = 0; $i -lt 40; $i++) {
 }
 Start-Sleep -Milliseconds 400
 
+# 3b. Comprobar el runtime instalado y que el paquete encaja con él, ANTES de
+#     tocar nada. Las dependencias viajan dentro del instalador: si cambian, la
+#     actualización se rechaza y se pide el instalador completo (nunca se
+#     instalan paquetes a mano en la máquina del usuario).
+$rtPy = Join-Path $AppRoot "runtime\python.exe"
+if (-not (Test-Path $rtPy)) {
+  Fail-Update ("No encuentro el runtime autonomo de Nega en " + (Join-Path $AppRoot "runtime") + ". Instala el paquete completo de Nega.")
+}
+$env:NEGA_APP_ROOT = $AppRoot
+$env:NEGA_STAGE_REQ = (Join-Path $Stage "requirements.txt")
+$checkJson = & $rtPy -c "import json,os,sys; sys.path.insert(0, os.environ['NEGA_APP_ROOT']); from nega.runtime_env import verify, update_compatible; r = verify(); ok, msg = update_compatible(os.environ['NEGA_STAGE_REQ']); print(json.dumps({'ok': r['ok'], 'errors': r['errors'], 'warnings': r['warnings'], 'compat': ok, 'reason': msg}))" 2>&1
+$code = $LASTEXITCODE
+Log ("comprobacion runtime: " + ($checkJson -join ' '))
+if ($code -ne 0) {
+  Fail-Update ("El runtime instalado no supera la comprobacion de integridad: " + ($checkJson -join ' '))
+}
+try { $check = ($checkJson -join '') | ConvertFrom-Json } catch { Fail-Update "No pude interpretar la comprobacion del runtime." }
+if (-not $check.ok) { Fail-Update ("Runtime incompleto: " + ($check.errors -join '; ')) }
+if (-not $check.compat) { Fail-Update $check.reason }
+foreach ($w in @($check.warnings)) { if ($w) { Log ("aviso: " + $w) } }
+
 try {
 # 4. Copiar el código nuevo (datos\ se queda como está)
-$reqHash = ""
-if (Test-Path (Join-Path $AppRoot "requirements.txt")) {
-  $reqHash = (Get-FileHash (Join-Path $AppRoot "requirements.txt") -Algorithm SHA256).Hash
-}
 foreach ($dir in @("nega", "web", "scripts")) {
   $s = Join-Path $Stage $dir
   $d = Join-Path $AppRoot $dir
@@ -324,28 +375,33 @@ foreach ($f in @("Nega.exe", "nega.ico", "LEEME.md", "README.md", "requirements.
   if (Test-Path $sf) { Copy-Item -Force $sf (Join-Path $AppRoot $f) }
 }
 
-# 5. Dependencias nuevas, solo si cambió requirements.txt
-$newReq = Join-Path $AppRoot "requirements.txt"
-if (Test-Path $newReq) {
-  $newHash = (Get-FileHash $newReq -Algorithm SHA256).Hash
-  if ($newHash -ne $reqHash) {
-    $py = Join-Path $AppRoot ".venv\Scripts\python.exe"
-    if (Test-Path $py) {
-      Log "pip install"
-      & $py -m pip install --disable-pip-version-check -q -r $newReq 2>&1 | Add-Content -Path $log -Encoding UTF8
-    }
-  }
+# 5. Verificar que lo copiado es Nega completo y que el runtime sigue entero
+$faltan = @()
+foreach ($rel in @("nega\__init__.py", "nega\server.py", "web\phone\index.html", "isla\main.js")) {
+  if (-not (Test-Path (Join-Path $AppRoot $rel))) { $faltan += $rel }
 }
+if ($faltan.Count -gt 0) { throw ("la actualizacion dejo archivos sin copiar: " + ($faltan -join ', ')) }
+$post = & $rtPy -c "import json,os,sys; sys.path.insert(0, os.environ['NEGA_APP_ROOT']); from nega.runtime_env import verify; print(json.dumps(verify()))" 2>&1
+Log ("comprobacion posterior: " + ($post -join ' '))
+if ($LASTEXITCODE -ne 0) { throw "el runtime dejo de responder tras la actualizacion" }
 
 # 6. Guardar la versión aplicada (si no, volvería a actualizarse en bucle)
 $stateFile = Join-Path $AppRoot "datos\update.json"
 try {
   New-Item -ItemType Directory -Force -Path (Split-Path $stateFile) | Out-Null
   @{ sha = $Sha; tag = $Tag; applied = (Get-Date -Format o) } | ConvertTo-Json | Set-Content -Path $stateFile -Encoding UTF8
+  Remove-Item -Force (Join-Path $AppRoot "datos\update-error.json") -EA 0
 } catch { Log "no pude guardar update.json" }
 
 } catch {
   Log ("fallo durante la actualización: " + $_)
+  $msg = "La actualización no se completó: " + $_.Exception.Message
+  try {
+    $dir = Join-Path $AppRoot "datos"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    @{ when = (Get-Date -Format o); message = $msg; sha = $Sha } | ConvertTo-Json |
+      Set-Content -Path (Join-Path $dir "update-error.json") -Encoding UTF8
+  } catch {}
 } finally {
   # pase lo que pase, Nega vuelve a abrirse sola
   Relanzar
@@ -397,6 +453,11 @@ def apply(port, cfg=None, reopen_settings=True):
     with _lock:
         if _applying:
             return {"ok": True, "updating": True}
+    layout = runtime_env.installed_layout(APP_ROOT)
+    if layout == "none":
+        return {"ok": False, "error": (
+            "No encuentro el runtime autonomo de Nega (runtime\\python.exe). "
+            "Esta copia no se puede actualizar: instala el paquete completo de Nega.")}
     cfg = cfg or {}
     st = check(cfg, force=True)
     if not st.get("available"):

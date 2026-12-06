@@ -1,33 +1,59 @@
 ; Instalador de Nega (Inno Setup 6)
+;
+; Fuente unica para las dos variantes: los valores que cambian (AppId, carpeta de
+; salida, nombre del ejecutable) llegan como /D desde scripts\build-setup.ps1,
+; que a su vez lee scripts\packaging.json. Nega-perf.iss solo incluye este
+; archivo con otros valores, para que no existan dos listas de contenido que se
+; puedan desincronizar.
 #define MyAppName "Nega"
-; la versión la pasa build-setup.ps1 leyéndola de nega/__init__.py
 #ifndef MyAppVersion
   #define MyAppVersion "1.2.0"
 #endif
-#define MyAppPublisher "Nega"
-#define MyAppExeName "Nega.exe"
-; raíz del proyecto: la carpeta padre de este script (funciona en cualquier equipo)
-#define SourceRoot AddBackslash(SourcePath) + ".."
+#ifndef MyAppId
+  ; GUID del producto, SIN llaves: en [Setup] se escribe con llaves escapadas.
+  ; Es el mismo que usa Puente desde la 1.1: instalaciones existentes se
+  ; actualizan en el sitio en vez de aparecer dos veces en Aplicaciones.
+  #define MyAppId "8F4B2C1A-9E3D-4A7B-B6C5-1D2E3F4A5B6C"
+#endif
+#ifndef VariantLabel
+  #define VariantLabel "Nega"
+#endif
+#ifndef OutputDir
+  #define OutputDir "dist"
+#endif
 #ifndef OutputBaseName
   #define OutputBaseName "Nega-Setup"
 #endif
+#define MyAppPublisher "Nega"
+#define MyAppExeName "Nega.exe"
+#define AppIdBraced "{" + MyAppId + "}"
+; raiz del proyecto: la carpeta padre de este script (funciona en cualquier equipo)
+#define SourceRoot AddBackslash(SourcePath) + ".."
 
 [Setup]
-AppId={{8F4B2C1A-9E3D-4A7B-B6C5-1D2E3F4A5B6C}
+; '{{' es una llave literal en Inno; '}' se escribe tal cual.
+; {{{#MyAppId}} -> Inno recibe {{8F4B...} -> AppId = {8F4B...} (el de Puente/Nega 1.0)
+AppId={{{#MyAppId}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
 VersionInfoVersion={#MyAppVersion}
+VersionInfoDescription={#VariantLabel}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
+; No reutilizar la carpeta de una instalacion anterior: la migracion se encarga
+; de mover los datos a la carpeta nueva y de limpiar la vieja.
+UsePreviousAppDir=no
 AllowNoIcons=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-OutputDir={#SourceRoot}\dist
+OutputDir={#SourceRoot}\{#OutputDir}
 OutputBaseFilename={#OutputBaseName}
 SetupIconFile={#SourceRoot}\nega.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayName={#MyAppName} {#MyAppVersion}
 Compression=lzma2/fast
 SolidCompression=no
 WizardStyle=modern
@@ -47,16 +73,25 @@ Source: "{#SourceRoot}\Nega.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\nega.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\LEEME.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\requirements.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceRoot}\nega\*"; DestDir: "{app}\nega"; Excludes: "__pycache__\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceRoot}\nega\*"; DestDir: "{app}\nega"; Excludes: "__pycache__\*,*.pyc"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceRoot}\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#SourceRoot}\scripts\*"; DestDir: "{app}\scripts"; Excludes: "build-setup.ps1,build-setup-perf.ps1,Nega.iss,NegaLauncher.cs,prepare-runtime.ps1,*.cs"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceRoot}\scripts\*"; DestDir: "{app}\scripts"; Excludes: "build-setup.ps1,build-setup-perf.ps1,Nega.iss,Nega-perf.iss,NegaLauncher.cs,prepare-runtime.ps1,packaging.json,migrate-puente.ps1,*.cs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceRoot}\isla\*"; DestDir: "{app}\isla"; Excludes: "node_modules\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceRoot}\isla\node_modules\*"; DestDir: "{app}\isla\node_modules"; Flags: recursesubdirs createallsubdirs restartreplace
+; Runtime Python autonomo: el instalador es autosuficiente (sin .venv, sin Python del sistema)
 Source: "{#SourceRoot}\runtime\*"; DestDir: "{app}\runtime"; Excludes: "__pycache__\*,*.pyc"; Flags: ignoreversion recursesubdirs createallsubdirs
+; La migracion se ejecuta desde {tmp}: no se instala en {app}
+Source: "{#SourceRoot}\scripts\migrate-puente.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\nega\__pycache__"
 Type: filesandordirs; Name: "{app}\.venv"
+; Restos del producto anterior si la carpeta coincide (Puente -> Nega en el sitio)
+Type: filesandordirs; Name: "{app}\puente"
+Type: files; Name: "{app}\Puente.exe"
+Type: files; Name: "{app}\puente.ico"
+Type: files; Name: "{app}\iniciar.bat"
+Type: files; Name: "{app}\iniciar-con-consola.bat"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--sin-panel"; IconFilename: "{app}\nega.ico"
@@ -69,6 +104,20 @@ Name: "{usersendto}\Nega (móvil)"; Filename: "powershell.exe"; Parameters: "-No
 Filename: "{app}\{#MyAppExeName}"; Description: "Abrir {#MyAppName} ahora"; Flags: nowait postinstall skipifsilent
 
 [Code]
+var
+  MigrationRan: Boolean;
+
+function PreviousInstallDir(): String;
+var
+  Value: String;
+begin
+  Result := '';
+  if RegQueryStringValue(HKCU,
+       'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppIdBraced}_is1',
+       'Inno Setup: App Path', Value) then
+    Result := Value;
+end;
+
 procedure StopRunningNega(const AppDirRaw: String);
 var
   ResultCode: Integer;
@@ -84,16 +133,24 @@ begin
     '$port = 8765; ' +
     '$cfgPath = Join-Path $app ''datos\config.json''; ' +
     'if (Test-Path $cfgPath) { try { $cp = [int](Get-Content $cfgPath -Raw -EA 0 | ConvertFrom-Json).port; if ($cp -ge 1024 -and $cp -le 65535) { $port = $cp } } catch {} }; ' +
+    { Cerrar por la API solo si el puerto lo ocupa ESTA instalacion (nunca otro Nega ajeno) }
+    '$sendQuit = $false; ' +
     'try { ' +
+      '$conn = Get-NetTCPConnection -LocalPort $port -State Listen -EA 0 | Select-Object -First 1; ' +
+      'if ($conn) { $own = Get-Process -Id $conn.OwningProcess -EA 0; if ($own -and $own.Path -and $own.Path.ToLowerInvariant().StartsWith($p)) { $sendQuit = $true } } ' +
+    '} catch {}; ' +
+    'if ($sendQuit) { try { ' +
       '$body = (@{a=''quit''} | ConvertTo-Json -Compress); ' +
       'Invoke-RestMethod -Uri (''http://127.0.0.1:'' + $port + ''/api/local/action'') -Method Post -ContentType ''application/json'' -Body $body -TimeoutSec 3 | Out-Null ' +
-    '} catch {}; ' +
+    '} catch {} }; ' +
     'function Get-NegaProcs([bool]$includeWatchdog) { ' +
       '@(Get-CimInstance Win32_Process -EA 0 | Where-Object { ' +
         'if ($_.ProcessId -eq $PID) { return $false }; ' +
         '$exe = if ($_.ExecutablePath) { $_.ExecutablePath.ToLowerInvariant() } else { '''' }; ' +
         '$cl = if ($_.CommandLine) { $_.CommandLine.ToLowerInvariant() } else { '''' }; ' +
         'if ($exe -eq ($p + ''nega.exe'')) { return $true }; ' +
+        { instalaciones antiguas: alias duro de python dentro de .venv\Scripts }
+        'if ($exe -eq ($p + ''.venv\scripts\nega.exe'')) { return $true }; ' +
         'if ($exe -eq ($p + ''isla\node_modules\electron\dist\electron.exe'') -and $cl -match ''--port='') { return $true }; ' +
         'if ($exe -eq ($p + ''runtime\python.exe'') -or $exe -eq ($p + ''runtime\pythonw.exe'') -or $exe -eq ($p + ''.venv\scripts\python.exe'') -or $exe -eq ($p + ''.venv\scripts\pythonw.exe'')) { ' +
           'if ($cl -match ''-m\s+nega\.watchdog'') { return $includeWatchdog }; ' +
@@ -120,15 +177,70 @@ begin
   Exec('powershell.exe', PsCmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
+{ Migra Puente -> Nega: datos del usuario a la instalacion nueva, copia de
+  seguridad y limpieza de los archivos del producto anterior. }
+procedure RunMigration(const FromDirRaw: String);
+var
+  ResultCode: Integer;
+  Args, Script, LogCopy, Json: String;
+begin
+  if MigrationRan then exit;
+  MigrationRan := True;
+  if FromDirRaw = '' then exit;
+  if CompareText(AddBackslash(FromDirRaw), AddBackslash(ExpandConstant('{app}'))) = 0 then exit;
+
+  ExtractTemporaryFile('migrate-puente.ps1');
+  Script := ExpandConstant('{tmp}\migrate-puente.ps1');
+  Args :=
+    '-NoProfile -ExecutionPolicy Bypass -File "' + Script + '"' +
+    ' -From "' + FromDirRaw + '"' +
+    ' -To "' + ExpandConstant('{app}') + '"' +
+    ' -Quiet';
+  Log('Migracion desde: ' + FromDirRaw);
+  if not Exec('powershell.exe', Args, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    MsgBox('No se pudo ejecutar la migración de datos de la versión anterior.' + #13#10 +
+           'Tus datos siguen en su carpeta original: ' + FromDirRaw, mbError, MB_OK);
+    exit;
+  end;
+  if ResultCode <> 0 then
+    MsgBox('La migración de datos de la versión anterior no terminó bien.' + #13#10 +
+           'Tus datos siguen en su carpeta original: ' + FromDirRaw, mbError, MB_OK);
+
+  { Dejar rastro de la migracion dentro de la instalacion nueva }
+  try
+    Json := ExpandConstant('{app}\datos');
+    ForceDirectories(Json);
+    LogCopy := 'Migracion Puente -> Nega: ' + FromDirRaw + ' -> ' + ExpandConstant('{app}') +
+               ' (codigo ' + IntToStr(ResultCode) + ')' + #13#10;
+    SaveStringToFile(Json + '\migracion-puente.log', LogCopy, True);
+  except
+  end;
+end;
+
 function InitializeSetup(): Boolean;
 begin
-  StopRunningNega(ExpandConstant('{localappdata}\Programs\Nega\'));
+  { No se para nada aquí: la instalación anterior (mismo AppId) se cierra en
+    PrepareToInstall, y solo si es de este producto. Así un instalador de prueba
+    o de otra copia no puede parar el Nega que el usuario tenga abierto. }
   Result := True;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  PrevDir, CustomDir: String;
 begin
   StopRunningNega(WizardDirValue());
+  { /MIGRARFROMPUENTE=<carpeta> permite probar la migracion con instalaciones
+    temporales sin tocar el registro real. }
+  CustomDir := ExpandConstant('{param:migrarfrompuente|}');
+  if CustomDir <> '' then
+    PrevDir := CustomDir
+  else
+    PrevDir := PreviousInstallDir();
+  if (PrevDir <> '') and (CompareText(AddBackslash(PrevDir), AddBackslash(WizardDirValue())) <> 0) then
+    StopRunningNega(PrevDir);
+  RunMigration(PrevDir);
   Result := '';
 end;
 

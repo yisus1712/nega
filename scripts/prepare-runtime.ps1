@@ -105,4 +105,47 @@ print('RUNTIME_OK', sys.prefix, ssl.OPENSSL_VERSION)
 "@
 & $rtPy -c $check
 if ($LASTEXITCODE -ne 0) { throw "Fallo la verificacion del runtime portable." }
-Write-Host "Runtime portable verificado en $dst ($verTag)"
+
+# 7. Paquetes obligatorios declarados en scripts\packaging.json
+$cfgPath = Join-Path $Root "scripts\packaging.json"
+if (Test-Path $cfgPath) {
+  $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
+  $faltan = @()
+  foreach ($mod in $cfg.requiredRuntimeModules) {
+    $ok = (Test-Path (Join-Path $dstSp $mod)) -or (@(Get-ChildItem $dstSp -EA 0 -Filter "$mod-*").Count -gt 0)
+    if (-not $ok) { $faltan += $mod }
+  }
+  if ($faltan.Count -gt 0) { throw ("El runtime no trae paquetes obligatorios: " + ($faltan -join ', ')) }
+  Write-Host ("Paquetes obligatorios presentes: {0}" -f $cfg.requiredRuntimeModules.Count)
+}
+
+# 8. Sin rutas absolutas en el ._pth (el runtime es relativo a su carpeta)
+$pthFile = Join-Path $dst "$verTag._pth"
+$abs = Select-String -Path $pthFile -Pattern '^[A-Za-z]:\\|^\\' -EA 0
+if ($abs) { throw "El ._pth del runtime contiene rutas absolutas: $($abs.Line -join ', ')" }
+
+# 9. Manifiesto: lo que el actualizador usa para saber que el runtime sigue integro
+$reqPath = Join-Path $Root "requirements.txt"
+$reqHash = ""
+if (Test-Path $reqPath) { $reqHash = (Get-FileHash $reqPath -Algorithm SHA256).Hash.ToLower() }
+$pyVer = & $rtPy -c "import sys; print('%d.%d.%d' % sys.version_info[:3])"
+$packages = @()
+if (Test-Path $dstSp) {
+  $packages = @(Get-ChildItem $dstSp -Directory -EA 0 | Where-Object { $_.Name -ne '__pycache__' } | Select-Object -ExpandProperty Name | Sort-Object)
+}
+$manifest = [ordered]@{
+  schema                = 1
+  python                = "$pyVer"
+  pythonTag             = $verTag
+  baseBitness           = 64
+  requirements_sha256   = $reqHash
+  packages              = $packages
+  modules               = $cfg.requiredRuntimeModules
+  built                 = (Get-Date -Format o)
+  builder               = "scripts/prepare-runtime.ps1"
+}
+$manifestPath = Join-Path $dst "runtime-manifest.json"
+$manifest | ConvertTo-Json -Depth 5 | Set-Content -Path $manifestPath -Encoding UTF8
+
+Write-Host "Runtime portable verificado en $dst ($verTag, $($packages.Count) paquetes)"
+Write-Host "Manifiesto: $manifestPath"
