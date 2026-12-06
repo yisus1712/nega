@@ -893,7 +893,14 @@ function stopCompactMarquee(el) {
     tx.style.transform = "";
     const cp = tx.querySelector(".c-copy");
     if (cp) cp.remove();
+    const main = tx.querySelector(".c-main");
+    if (main) main.style.paddingRight = "";
   }
+}
+
+/* ancho del título sin el hueco del carrusel */
+function compactTextWidth(main) {
+  return main.getBoundingClientRect().width - (parseFloat(main.style.paddingRight) || 0);
 }
 
 function fitCompactLine(el) {
@@ -902,7 +909,7 @@ function fitCompactLine(el) {
   const main = tx && tx.querySelector(".c-main");
   if (!tx || !main || !el.clientWidth) return;
   const bw = Math.round(el.clientWidth);
-  const twx = main.getBoundingClientRect().width;
+  const twx = compactTextWidth(main);
   const tw = Math.round(twx);
   if (!tw) return;
   /* misma medida (rAF, ResizeObserver, shape…): no se reinicia el recorrido */
@@ -914,22 +921,21 @@ function fitCompactLine(el) {
   stopCompactMarquee(el);
   if (tw <= bw + 1) return;                       /* cabe entero: se queda quieto */
   if (el._lyric) return lyricPingPong(el, tx, tw - bw);
-  /* carrusel: una copia detrás del título, a MARQ_GAP px; al recorrer título + hueco la
-     copia queda justo donde empezó el original, así que cada vuelta enlaza sin salto */
+  /* carrusel: dos copias idénticas (título + hueco) y se desplaza exactamente la mitad
+     (-50 %). La costura la calcula el navegador con el ancho real del momento, así que no
+     hay salto aunque la fuente (Nunito…) termine de cargar o cambie a mitad de vuelta */
+  main.style.paddingRight = MARQ_GAP + "px";
   const cp = document.createElement("span");
   cp.className = "c-copy";
   cp.setAttribute("aria-hidden", "true");
-  cp.style.paddingLeft = MARQ_GAP + "px";
+  cp.style.paddingRight = MARQ_GAP + "px";
   cp.textContent = main.textContent;
   tx.appendChild(cp);
-  /* ancho exacto (con decimales): la copia cae justo donde empezó el original y el paso
-     de una vuelta a la siguiente no se nota; las 3 vueltas van seguidas, sin pararse */
-  const dist = twx + MARQ_GAP;
-  const travel = Math.max(1500, Math.round((dist / MARQ_SPEED) * 1000));
+  const travel = Math.max(1500, Math.round(((twx + MARQ_GAP) / MARQ_SPEED) * 1000));
   el.classList.add("marq");
   const anim = tx.animate([
-    { transform: "translate3d(0px, 0, 0)" },
-    { transform: `translate3d(${-dist}px, 0, 0)` },
+    { transform: "translate3d(0, 0, 0)" },
+    { transform: "translate3d(-50%, 0, 0)" },
   ], { duration: travel, delay: MARQ_HOLD, iterations: MARQ_LOOPS, easing: "linear" });
   el._anim = anim;
   anim.onfinish = () => {
@@ -2447,6 +2453,11 @@ window.addEventListener("keydown", (e) => { if (e.key === "Escape" && open) setO
 try {
   const cText = $("#c-text");
   if (cText) new ResizeObserver(() => fitCompactLine(cText)).observe(cText);
+  /* la fuente elegida (Nunito, Quicksand…) llega después: se vuelve a medir el título */
+  if (cText && document.fonts) {
+    document.fonts.addEventListener("loadingdone", () => fitCompactLine(cText));
+    document.fonts.ready.then(() => fitCompactLine(cText));
+  }
 } catch {}
 wakeNotch(400);
 poll();
