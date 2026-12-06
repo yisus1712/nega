@@ -88,12 +88,19 @@ body.pos-derecha #island { left: auto; right: 14px; transform: none; }
 .c-text > .c-line { display: inline-block; white-space: nowrap; max-width: none; vertical-align: middle; }
 .c-text > .c-line > .c-tx { display: inline-block; will-change: transform; }
 /* en la burbuja la marquesina se desvanece en los bordes: no se ve ningún corte */
-#compact .c-text { text-overflow: clip; -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 9px), transparent 100%); mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 9px), transparent 100%); }
+/* bordes difuminados de la burbuja. En una frase larga el borde izquierdo (--fl) aparece y se
+   va con transición, así el texto que se desplaza no se ve cortado en seco */
+@property --fl { syntax: "<length>"; inherits: false; initial-value: 0px; }
+#compact .c-text { text-overflow: clip; --fl: 0px; transition: --fl .45s ease;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 var(--fl), #000 calc(100% - 9px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 var(--fl), #000 calc(100% - 9px), transparent 100%); }
+#compact .c-text.follow { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 var(--fl), #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 var(--fl), #000 calc(100% - 20px), transparent 100%); }
 /* letra en la burbuja: cada palabra se rellena al cantarse; si la frase se ha desplazado,
    el borde izquierdo también se difumina */
 #compact .c-text .cw { font-weight: 700; --wp: 0%; --wq: calc(var(--wp) * 1.1 - 10%); color: transparent; -webkit-background-clip: text; background-clip: text;
   background-image: linear-gradient(90deg, var(--text, #fff) 0%, var(--text, #fff) var(--wq), color-mix(in srgb, var(--text, #fff) 42%, transparent) calc(var(--wq) + 10%), color-mix(in srgb, var(--text, #fff) 42%, transparent) 100%); }
-#compact .c-text.follow-l { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 9px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 9px), transparent 100%); }
+#compact .c-text.follow-l { --fl: 26px; }
 /* Lo que no cabe no se desplaza: baja a una segunda línea y se lee entero */
 /* solo cerrada: abierta la isla tiene su propio tamaño */
 #island:not(.open).wide.two-line { width: 382px; height: 50px; }
@@ -435,6 +442,9 @@ section[data-pane="music"].has-media .music.has-lyrics:has(.m-lyrics.synced) {
 .m-lyrics.synced .l.gap.cur i:nth-child(1) { --p: clamp(0, var(--gp, 0) * 3, 1); }
 .m-lyrics.synced .l.gap.cur i:nth-child(2) { --p: clamp(0, var(--gp, 0) * 3 - 1, 1); }
 .m-lyrics.synced .l.gap.cur i:nth-child(3) { --p: clamp(0, var(--gp, 0) * 3 - 2, 1); }
+/* el progreso de los puntos cambia en cada fotograma: con transición (y rebote) cada cambio
+   relanzaba la animación y los puntos daban saltos exagerados */
+.m-lyrics.synced .l.gap.cur i { transition: none; }
 .m-lyrics.synced .l.gap.cur.ending { animation: none; }
 .m-lyrics.synced .l.gap.cur.ending i { transform: translateY(-2px) scale(0); opacity: 0; transition: transform .3s cubic-bezier(.5,0,.75,0), opacity .3s; }
 @keyframes lyrBreath { 0%, 100% { scale: 1; } 50% { scale: 1.1; } }

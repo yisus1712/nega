@@ -1066,7 +1066,8 @@ function compactLyrics() {
 }
 function compactLyricAt(rows, pos) { let i = -1; while (i + 1 < rows.length && rows[i + 1][0] <= pos) i++; return i; }
 function compactLineText(rows, i) { return i >= 0 ? String(rows[i][1] || "").trim() : ""; }
-function compactWords(txt) {
+function compactWords(txt, wt) {
+  if (wt && wt.length) return wt.map(([a, b, t]) => `<span class="cw" data-ws="${a}" data-we="${b}" data-len="${t.length}">${esc(t)}</span>`).join(" ");
   return String(txt).split(/(\s+)/).map((tok) => !tok ? "" : (/^\s+$/.test(tok) ? tok : `<span class="cw" data-len="${tok.length}">${esc(tok)}</span>`)).join("");
 }
 function startCompactLyric() { if (!cmRaf) cmRaf = requestAnimationFrame(stepCompactLyric); }
@@ -1088,14 +1089,26 @@ function stepCompactLyric(now) {
       const t0 = Number(rows[i][0]) || 0;
       const next = i + 1 < rows.length ? Number(rows[i + 1][0]) : t0 + 4.5;
       const singDur = Math.max(0.45, Math.min(Math.max(0.45, next - t0), Math.max(2.6, words.length * 0.48)));
-      const frac = Math.max(0, Math.min(1, (pos - t0) / (singDur * 0.9)));  /* la última palabra se llega a ver encendida */
+      let frac = Math.max(0, Math.min(1, (pos - t0) / (singDur * 0.9)));  /* la última palabra se llega a ver encendida */
       const weights = words.map((w) => Math.max(2, Number(w.dataset.len) || 2));
       const total = weights.reduce((a, b) => a + b, 0) || 1;
-      let acc = 0;
-      for (let k = 0; k < words.length; k++) {
-        const a = acc / total; acc += weights[k]; const b = acc / total;
-        const wp = frac <= a ? 0 : (frac >= b ? 100 : ((frac - a) / Math.max(1e-4, b - a)) * 100);
-        words[k].style.setProperty("--wp", wp.toFixed(1) + "%");
+      if (words[0].dataset.ws !== undefined) {
+        /* palabras con su tiempo exacto; el desplazamiento sigue lo que ya está encendido */
+        let lit = 0;
+        for (let k = 0; k < words.length; k++) {
+          const wp = timedWp(words[k], pos);
+          words[k].style.setProperty("--wp", wp.toFixed(1) + "%");
+          lit += weights[k] * wp / 100;
+        }
+        /* va un poco por delante para que el final se vea antes de que termine la frase */
+        frac = Math.min(1, (lit / total) * 1.1);
+      } else {
+        let acc = 0;
+        for (let k = 0; k < words.length; k++) {
+          const a = acc / total; acc += weights[k]; const b = acc / total;
+          const wp = frac <= a ? 0 : (frac >= b ? 100 : ((frac - a) / Math.max(1e-4, b - a)) * 100);
+          words[k].style.setProperty("--wp", wp.toFixed(1) + "%");
+        }
       }
       /* frase larga: empieza a desplazarse cuando lo cantado llega a la mitad de la burbuja
          y termina de mostrar la última palabra (con margen para el difuminado del borde) al
@@ -1137,7 +1150,10 @@ function setCompactText(el, txt, lyric = false) {
     tx.className = "c-tx";
     const main = document.createElement("span");
     main.className = "c-main";
-    if (lyric && compactLyrics()) main.innerHTML = compactWords(txt); else main.textContent = txt;
+    if (lyric && compactLyrics()) {
+      const rows = compactLyrics(), i = compactLyricAt(rows, compactPos());
+      main.innerHTML = compactWords(txt, compactLineText(rows, i) === txt ? wordTimes(S.lyricsData, i) : null);
+    } else main.textContent = txt;
     el._words = null; el._fx = 0;
     tx.appendChild(main);
     line.appendChild(tx);
@@ -1597,7 +1613,40 @@ function renderKaraokeTokens(rawText) {
 /* Una frase de la letra sincronizada. Lo que va entre paréntesis son los coros (voces de
    fondo): van en una línea más pequeña debajo de la voz principal. El orden de relleno es el
    del texto original, así un coro del final se ilumina al final de la frase. */
-function renderLyricRow(raw) {
+/* Letras «Word Synced» de LRCLIB: cada palabra trae su momento exacto. Devuelve
+   [[inicio, fin, palabra], ...] de la frase idx, o null si esa letra no lo trae. Una palabra
+   alargada se rellena como mucho en 1,6 s, igual que se canta. */
+function wordTimes(L, idx) {
+  const ws = L && L.words && L.words[idx];
+  if (!ws || !ws.length) return null;
+  const lineEnd = (L.ends && L.ends[idx]) || (ws[ws.length - 1][0] + 1);
+  return ws.map((w, j) => {
+    const a = Number(w[0]) || 0;
+    const nx = j + 1 < ws.length ? Number(ws[j + 1][0]) : lineEnd;
+    return [a, a + Math.max(0.12, Math.min(1.6, nx - a)), String(w[1] || "").trim()];
+  }).filter((w) => w[2]);
+}
+/* relleno de una palabra con tiempos propios */
+const timedWp = (w, pos) => {
+  const a = +w.dataset.ws, b = +w.dataset.we;
+  return pos <= a ? 0 : (pos >= b ? 100 : ((pos - a) / Math.max(0.05, b - a)) * 100);
+};
+function renderTimedRow(wt) {
+  const main = [], back = [];
+  let bg = false;
+  wt.forEach(([a, b, tok], k) => {
+    let t = tok;
+    if (t.startsWith("(")) { bg = true; t = t.slice(1); }
+    const closes = t.endsWith(")");
+    if (closes) t = t.slice(0, -1);
+    if (t) (bg ? back : main).push(`<span class="w" data-k="${k}" data-ws="${a}" data-we="${b}" data-len="${t.length}">${esc(t)}</span>`);
+    if (closes) bg = false;
+  });
+  if (!main.length) return back.join(" ");
+  return main.join(" ") + (back.length ? `<span class="lbg">${back.join(" ")}</span>` : "");
+}
+function renderLyricRow(raw, wt) {
+  if (wt && wt.length) return renderTimedRow(wt);
   const segs = [], re = /\(([^()]*)\)/g;
   let last = 0, mt;
   while ((mt = re.exec(raw))) {
@@ -1633,6 +1682,15 @@ function updateLyricsKaraoke(pos) {
   const words = row._words || (row._words = [...row.querySelectorAll(".w")].sort((a, b) => (+a.dataset.k || 0) - (+b.dataset.k || 0)));
   if (!words.length) return;
   if (curIdx < 0 || curIdx >= lyr.synced.length) return;
+  if (words[0].dataset.ws !== undefined) {
+    for (const w of words) {
+      const wp = timedWp(w, pos);
+      w.style.setProperty("--wp", wp.toFixed(1) + "%");
+      w.classList.toggle("sung", wp >= 100);
+      w.classList.toggle("singing", wp > 0 && wp < 100);
+    }
+    return;
+  }
   const t0 = Number(lyr.synced[curIdx][0]) || 0;
   const rawNext = (curIdx + 1 < lyr.synced.length) ? Number(lyr.synced[curIdx + 1][0]) : (t0 + 4.5);
   const gap = Math.max(0.45, rawNext - t0);
@@ -1691,7 +1749,8 @@ function lyricsOver(L, pos) {
     if (k < 0) L._endT = Infinity;
     else {
       const words = String(L.synced[k][1]).trim().split(/\s+/).length;
-      L._endT = Number(L.synced[k][0]) + Math.min(7, Math.max(3, words * 0.55)) + 1.5;
+      const end = L.ends && L.ends[k];
+      L._endT = (end ? Number(end) : Number(L.synced[k][0]) + Math.min(7, Math.max(3, words * 0.55))) + 1.5;
     }
   }
   return pos > L._endT;
@@ -1769,7 +1828,7 @@ function renderLyrics(force = false) {
     el.innerHTML = `<div class="lyr-track">${intro}${lyr.synced.map((row, k) => {
       const raw = String(row[1] || "").trim();
       if (!raw || raw === "♪") return `<div class="l gap" data-i="${k}" data-t="${row[0]}"><i></i><i></i><i></i></div>`;
-      return `<div class="l" data-i="${k}" data-t="${row[0]}">${renderLyricRow(raw)}</div>`;
+      return `<div class="l" data-i="${k}" data-t="${row[0]}">${renderLyricRow(raw, wordTimes(lyr, k))}</div>`;
     }).join("")}</div>`;
     el._rows = [...el.querySelectorAll(".lyr-track > .l")];
     lastLyrIdx = -99; lastLyrCurIdx = -99;
