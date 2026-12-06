@@ -936,6 +936,14 @@ function fitCompactLine(el) {
      título sigue sin caber, la vuelta en marcha continúa sin saltar al principio */
   if (el._tw === tw && !el._lyric && (el._anim || el._marqDone) && tw > bw + 1) { el._bw = bw; return; }
   el._bw = bw; el._tw = tw;
+  /* letra sincronizada: solo se actualiza cuánto sobra; la posición la lleva stepCompactLyric
+     sin volver a cero, así un cambio de ancho de la burbuja no da un salto */
+  if (el._lyric && compactLyrics() && !el._anim) {
+    el._follow = Math.max(0, tw - bw);
+    el.classList.toggle("follow", el._follow > 0);
+    startCompactLyric();
+    return;
+  }
   stopCompactMarquee(el);
   if (tw <= bw + 1) return;                       /* cabe entero: se queda quieto */
   if (el._lyric) {
@@ -989,12 +997,29 @@ function lyricPingPong(el, tx, dist) {
 }
 
 /* ---- letra en la burbuja: palabra a palabra y, si no cabe, sigue lo que se canta ---- */
-let cmMedia = null, cmMediaAt = 0, cmRaf = 0, cmLast = 0;
+let cmMedia = null, cmMediaAt = 0, cmBase = 0, cmLastOut = null, cmRaf = 0;
+/* Reloj de la canción para la burbuja. Cada estado del servidor trae la posición con algo de
+   retraso y unas centésimas de error: si se tomara tal cual, el relleno de la letra daría
+   saltitos hacia atrás. Mientras sigue la misma canción sonando, el reloj corre por su cuenta
+   y solo se corrige poco a poco; nunca va hacia atrás salvo que haya un salto de verdad. */
 function compactPos() {
   const m = S.media;
   if (!m) return 0;
-  if (m !== cmMedia) { cmMedia = m; cmMediaAt = performance.now(); }   /* estado nuevo: posición fresca */
-  return Math.min(m.duration || 1e9, (m.position || 0) + (m.playing ? (performance.now() - cmMediaAt) / 1000 : 0));
+  const now = performance.now();
+  if (m !== cmMedia) {
+    const age = (S.serverTime && m.posAt && m.playing) ? Math.max(0, Math.min(1, S.serverTime - m.posAt)) : 0;
+    const fresh = (m.position || 0) + age;
+    const same = !!(cmMedia && m.playing && cmMedia.playing && cmMedia.title === m.title && cmMedia.artist === m.artist);
+    const pred = cmBase + (now - cmMediaAt) / 1000;
+    if (same && Math.abs(fresh - pred) < 0.8) cmBase = pred + (fresh - pred) * 0.15;
+    else { cmBase = fresh; cmLastOut = null; }
+    cmMediaAt = now;
+    cmMedia = m;
+  }
+  let p = cmBase + (m.playing ? (now - cmMediaAt) / 1000 : 0);
+  if (m.playing && cmLastOut !== null && p < cmLastOut && cmLastOut - p < 0.8) p = cmLastOut;
+  cmLastOut = p;
+  return Math.min(m.duration || 1e9, p);
 }
 function compactLyrics() {
   const L = S.lyricsData, m = S.media;
@@ -1014,9 +1039,6 @@ function stepCompactLyric(now) {
   if (open || !el || !el._lyric || !m || !m.playing) return;
   const rows = compactLyrics();
   if (!rows) return;
-  /* unas 30 actualizaciones por segundo bastan para que se vea fluido y gasta la mitad */
-  if (now - cmLast < 30) { cmRaf = requestAnimationFrame(stepCompactLyric); return; }
-  cmLast = now;
   const pos = compactPos();
   const i = compactLyricAt(rows, pos);
   if (compactLineText(rows, i) !== el._txt) { renderCompact(); if (!el._lyric) return; startCompactLyric(); return; }
@@ -1028,7 +1050,7 @@ function stepCompactLyric(now) {
       const t0 = Number(rows[i][0]) || 0;
       const next = i + 1 < rows.length ? Number(rows[i + 1][0]) : t0 + 4.5;
       const singDur = Math.max(0.45, Math.min(Math.max(0.45, next - t0), Math.max(2.6, words.length * 0.48)));
-      const frac = Math.max(0, Math.min(1, (pos - t0) / singDur));
+      const frac = Math.max(0, Math.min(1, (pos - t0) / (singDur * 0.9)));  /* la última palabra se llega a ver encendida */
       const weights = words.map((w) => Math.max(2, Number(w.dataset.len) || 2));
       const total = weights.reduce((a, b) => a + b, 0) || 1;
       let acc = 0;
@@ -1037,12 +1059,15 @@ function stepCompactLyric(now) {
         const wp = frac <= a ? 0 : (frac >= b ? 100 : ((frac - a) / Math.max(1e-4, b - a)) * 100);
         words[k].style.setProperty("--wp", wp.toFixed(1) + "%");
       }
-      /* frase larga: lo cantado se queda hacia el 55 % de la burbuja, así el final aparece
-         antes de que termine la frase y da tiempo a leerlo */
+      /* frase larga: empieza a desplazarse cuando lo cantado llega a la mitad de la burbuja
+         y termina de mostrar la última palabra (con margen para el difuminado del borde) al
+         82 % del tiempo de la frase, así el final se ve entero antes de que cambie */
       if (el._follow > 0 && tx) {
-        const want = Math.max(0, Math.min(el._follow, frac * (el._tw || 0) - (el._bw || 0) * 0.55));
-        el._fx = (el._fx || 0) + (want - (el._fx || 0)) * 0.12;
-        if (Math.abs(want - el._fx) < 0.3) el._fx = want;
+        const tw = el._tw || 0, bw = el._bw || 0, end = el._follow + 16, lead = bw * 0.5;
+        const rev = Math.min(1, frac / 0.82);
+        const want = Math.max(0, Math.min(end, ((rev * tw - lead) / Math.max(1, tw - lead)) * end));
+        el._fx = (el._fx || 0) + (want - (el._fx || 0)) * 0.18;
+        if (Math.abs(want - el._fx) < 0.25) el._fx = want;
         tx.style.transform = `translate3d(${(-el._fx).toFixed(1)}px, 0, 0)`;
         el.classList.toggle("follow-l", el._fx > 2);
       }
