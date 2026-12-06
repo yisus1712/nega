@@ -22,6 +22,7 @@ import base64
 import ctypes
 import ctypes.wintypes as wt
 import json
+import os
 import sys
 import threading
 import time
@@ -49,6 +50,31 @@ u32.GetWindowThreadProcessId.argtypes = (wt.HWND, ctypes.POINTER(wt.DWORD))
 u32.IsWindow.argtypes = (wt.HWND,)
 u32.SetWindowPos.argtypes = (wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT)
 u32.GetWindowRect.argtypes = (wt.HWND, ctypes.POINTER(wt.RECT))
+u32.SendNotifyMessageW.argtypes = (wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+u32.PostMessageW.argtypes = (wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+# Firmas explícitas: en 64 bits los handles no caben en el int por defecto de ctypes.
+u32.GetDC.argtypes = (wt.HWND,)
+u32.GetDC.restype = wt.HDC
+u32.ReleaseDC.argtypes = (wt.HWND, wt.HDC)
+u32.DrawIconEx.argtypes = (wt.HDC, ctypes.c_int, ctypes.c_int, wt.HICON, ctypes.c_int, ctypes.c_int, wt.UINT, wt.HBRUSH, wt.UINT)
+u32.FindWindowW.argtypes = (wt.LPCWSTR, wt.LPCWSTR)
+u32.FindWindowW.restype = wt.HWND
+g32.CreateCompatibleDC.argtypes = (wt.HDC,)
+g32.CreateCompatibleDC.restype = wt.HDC
+g32.DeleteDC.argtypes = (wt.HDC,)
+g32.DeleteObject.argtypes = (wt.HGDIOBJ,)
+g32.SelectObject.argtypes = (wt.HDC, wt.HGDIOBJ)
+g32.SelectObject.restype = wt.HGDIOBJ
+g32.GetObjectW.argtypes = (wt.HANDLE, ctypes.c_int, ctypes.c_void_p)
+g32.CreateDIBSection.restype = wt.HBITMAP
+g32.CreateDIBSection.argtypes = (wt.HDC, ctypes.c_void_p, wt.UINT, ctypes.POINTER(ctypes.c_void_p), wt.HANDLE, wt.DWORD)
+k32.OpenProcess.argtypes = (wt.DWORD, wt.BOOL, wt.DWORD)
+k32.OpenProcess.restype = wt.HANDLE
+k32.CloseHandle.argtypes = (wt.HANDLE,)
+k32.WaitForSingleObject.argtypes = (wt.HANDLE, wt.DWORD)
+k32.QueryFullProcessImageNameW.argtypes = (wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD))
+k32.GetModuleHandleW.argtypes = (wt.LPCWSTR,)
+k32.GetModuleHandleW.restype = wt.HMODULE
 
 WM_COPYDATA = 0x004A
 NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETFOCUS, NIM_SETVERSION = 0, 1, 2, 3, 4
@@ -371,7 +397,8 @@ class TrayTap:
             time.sleep(1.5)
             if not self._parent_alive():
                 u32.PostMessageW(self.hwnd, 0x0010, 0, 0)  # WM_CLOSE -> DefWindowProc la destruye (no se reenvía)
-                return
+                time.sleep(5)
+                os._exit(0)   # red de seguridad: si el bucle no terminó, la ventana no puede quedarse huérfana
             ex = find_explorer_tray(self.pid)
             if ex and ex != last_explorer:
                 # Explorer se reinició: volver delante y pedir a las apps que registren sus iconos otra vez
@@ -397,8 +424,9 @@ class TrayTap:
                              0x0004 | 0x0010 | 0x0200)  # NOZORDER|NOACTIVATE|NOOWNERZORDER
 
     def _broadcast_taskbar_created(self):
-        res = ctypes.c_size_t(0)
-        u32.SendMessageTimeoutW(wt.HWND(0xFFFF), self._wm_taskbar_created, 0, 0, 0x0002, 1500, ctypes.byref(res))
+        # Igual que hace Explorer al arrancar: aviso sin esperar respuesta (SendNotifyMessage no bloquea
+        # este hilo aunque alguna ventana del sistema esté colgada).
+        u32.SendNotifyMessageW(wt.HWND(0xFFFF), self._wm_taskbar_created, 0, 0)
 
     def _parent_alive(self):
         h = k32.OpenProcess(0x00100000, False, self.parent)  # SYNCHRONIZE
