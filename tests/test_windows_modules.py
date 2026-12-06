@@ -8,7 +8,33 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from nega import clip, hotkeys, sensors, system, taskbar
+from nega import clip, hotkeys, sensors, store, system, taskbar, tray_native
+
+_MOD_TMP = None
+_MOD_PATCHES = []
+
+
+def setUpModule():
+    from unittest.mock import patch
+    global _MOD_TMP, _MOD_PATCHES
+    _MOD_TMP = tempfile.TemporaryDirectory()
+    tp = Path(_MOD_TMP.name)
+    _MOD_PATCHES = [
+        patch.object(tray_native, "_LOG_PATH", tp / "tray_native.log"),
+        patch.object(taskbar, "_LOG", tp / "taskbar.log"),
+        patch.object(store, "APPDATA", tp),
+        patch.object(store, "CONFIG_FILE", tp / "config.json"),
+        patch.object(store, "DEVICES_FILE", tp / "devices.json"),
+    ]
+    for p in _MOD_PATCHES:
+        p.start()
+
+
+def tearDownModule():
+    for p in reversed(_MOD_PATCHES):
+        p.stop()
+    if _MOD_TMP is not None:
+        _MOD_TMP.cleanup()
 
 
 class WindowsModulesTests(unittest.TestCase):
@@ -333,6 +359,26 @@ class WindowsModulesTests(unittest.TestCase):
             res = audio.set_media_volume(30, hint_app="Spotify", hint_exe="")
         self.assertEqual(calls, [(202, 30)])
         self.assertEqual(res["volume"], 30)
+
+    def test_watchdog_restore_now_isolated(self):
+        import json
+        from unittest.mock import patch
+        from nega import taskbar, watchdog
+        with tempfile.TemporaryDirectory() as td:
+            cfg_p = Path(td) / "config.json"
+            cfg_p.write_text(json.dumps({
+                "taskbar_hidden_by_nega": True,
+                "taskbar_autohide_before": False,
+                "dock": True,
+            }), encoding="utf-8")
+            shown = []
+            with patch.object(watchdog, "CFG", cfg_p), \
+                 patch.object(taskbar, "_LOG", Path(td) / "taskbar.log"), \
+                 patch.object(taskbar, "show_windows_taskbar", side_effect=lambda ah: shown.append(ah)):
+                watchdog.restore_now(force=False)
+            self.assertEqual(shown, [False])
+            saved = json.loads(cfg_p.read_text("utf-8"))
+            self.assertFalse(saved["taskbar_hidden_by_nega"])
 
 
 if __name__ == "__main__":

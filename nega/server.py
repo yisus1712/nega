@@ -15,14 +15,65 @@ from aiohttp import WSMsgType, web
 
 from . import (
     activity, audio, camera, camsetup, clip, local_agent, localtls, lyrics, media, notif, obs, sensors,
-    startmenu, system, taskbar, updater, widgets_data, winput, wol,
+    startmenu, store as _store_mod, system, taskbar, tls, updater, widgets_data, winput, wol,
 )
-from .store import Store
+from .store import SAFE_MACRO_PRESETS, Store
 
 from . import __version__ as VERSION
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 CODE_TTL = 300
+_LOCAL_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data:; "
+    "connect-src 'self' ws: wss: http://127.0.0.1:* ws://127.0.0.1:* https://api.open-meteo.com https://geocoding-api.open-meteo.com; "
+    "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+)
+_LAN_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data:; "
+    "connect-src 'self' ws: wss:; "
+    "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+)
+_BLOCKED_CLIP_EXTS = {
+    ".exe", ".msi", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe",
+    ".js", ".jse", ".wsf", ".wsh", ".dll", ".scr", ".lnk", ".reg", ".hta",
+}
+
+
+def _safe_remote_clip_path(p: Path, store_obj: Store) -> bool:
+    """Un móvil solo descarga archivos del portapapeles desde carpetas de usuario seguras."""
+    try:
+        rp = p.resolve(strict=True)
+    except Exception:
+        return False
+    if not rp.is_file() or rp.suffix.lower() in _BLOCKED_CLIP_EXTS:
+        return False
+    try:
+        if rp.stat().st_size > 128 * 1024 * 1024:
+            return False
+    except OSError:
+        return False
+    home = Path.home()
+    roots = [
+        home / "Desktop", home / "Downloads", home / "Documents",
+        home / "Pictures", home / "Music", home / "Videos",
+        Path(store_obj.shelf), Path(store_obj.received),
+    ]
+    for r in roots:
+        try:
+            rr = r.resolve(strict=False)
+            if rp == rr or rp.is_relative_to(rr):
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def _is_local(req):
@@ -97,6 +148,7 @@ class Server:
         self.store = Store()
         cfg = self.store.config
         self.port = int(cfg["port"])
+        self.lan_port = int(cfg.get("lan_port", self.port + 1))
         self.cam_port = self.port + 1          # HTTPS solo para la cámara (iOS lo exige)
         self.cam = camera.CameraBridge()
         self._cam_site = None
@@ -126,6 +178,9 @@ class Server:
         self._ring_until = 0.0
         self._ring_last = 0.0
         self._pair_lock_until = 0.0
+        self._pair_fails_by_ip = {}
+        self._lan_runner = None
+        self._lan_site = None
         self._seen_shots = set()
         self._last_bt = None
         self._disp_cache = {"t": 0.0, "val": []}
@@ -160,7 +215,8 @@ class Server:
         return self.code
 
     def pair_url(self, ip=None):
-        return f"http://{ip or self.ips[0]}:{self.port}/#pair={self.current_code()}"
+        host = ip or (self.ips[0] if self.ips else "127.0.0.1")
+        return f"https://{host}:{self.lan_port}/#pair={self.current_code()}"
 
     def lyrics_on(self):
         return bool(self.store.config.get("lyrics", False))
@@ -197,19 +253,31 @@ class Server:
         self.events = self.events[-30:]
 
     def guard(self, req):
-        if _is_local(req):
-            return {"id": "local", "name": "Este PC"}
+        if _is_local(req) and not req.get("is_lan_site") and not req.secure:
+            return {
+                "id": "local", "name": "Este PC",
+                "perms": {"control": True, "screen": True, "files": True,
+                          "clipboard": True, "macros_edit": True, "power": True},
+            }
+        if not self.store.config.get("lan_enabled", False):
+            raise web.HTTPForbidden(text="Acceso móvil LAN desactivado en Nega")
         host = (req.headers.get("Host") or "").split(":")[0].strip("[]").lower()
-        if req.remote in ("127.0.0.1", "::1") and host and host not in ("127.0.0.1", "localhost", "::1"):
+        if req.remote in ("127.0.0.1", "::1") and not req.get("is_lan_site") and not req.secure and host and host not in ("127.0.0.1", "localhost", "::1"):
             raise web.HTTPForbidden(text="Host no permitido")
         tok = req.headers.get("X-Token") or req.cookies.get("nega") or req.query.get("t")
         dev = self.store.check(tok)
         if not dev:
-            raise web.HTTPUnauthorized(text="Este móvil no está vinculado")
+            raise web.HTTPUnauthorized(text="Este móvil no está vinculado o su sesión caducó")
+        return dev
+
+    def require_perm(self, req, perm: str):
+        dev = self.guard(req)
+        if dev.get("id") != "local" and not (dev.get("perms") or {}).get(perm, False):
+            raise web.HTTPForbidden(text=f"Permiso requerido en este PC: {perm}")
         return dev
 
     def local_only(self, req):
-        if not _is_local(req):
+        if req.get("is_lan_site") or req.secure or not _is_local(req):
             raise web.HTTPForbidden(text="Solo desde este PC")
 
     # ---------- páginas ----------
@@ -358,11 +426,12 @@ class Server:
 
     async def api_wol(self, req):
         """Permite lanzar Wake-on-LAN desde el móvil vinculado o consultar datos WoL del PC."""
-        self.guard(req)
+        self.require_perm(req, "control")
         cfg = self.store.config
         info = await asyncio.get_running_loop().run_in_executor(None, wol.primary_network_info)
         if req.method == "GET":
             return web.json_response({**info, "savedMac": cfg.get("wol_mac", ""), "savedBroadcast": cfg.get("wol_broadcast", "")})
+        self.require_perm(req, "power")
         d = {}
         try:
             d = await req.json()
@@ -464,7 +533,10 @@ class Server:
                 sc.TargetPath = str(exe)
                 sc.Arguments = "--sin-panel"
             else:
-                sc.TargetPath = str(root / ".venv" / "Scripts" / "pythonw.exe")
+                pyw = root / "runtime" / "pythonw.exe"
+                if not pyw.is_file():
+                    pyw = root / ".venv" / "Scripts" / "pythonw.exe"
+                sc.TargetPath = str(pyw)
                 sc.Arguments = "-m nega --sin-panel"
             sc.WorkingDirectory = str(root)
             sc.IconLocation = str(root / "nega.ico")
@@ -903,8 +975,12 @@ class Server:
 
     # ---------- API móvil ----------
     async def api_pair(self, req):
+        if not self.store.config.get("lan_enabled", False):
+            raise web.HTTPForbidden(text="Acceso móvil LAN desactivado en Nega")
         now = time.time()
-        if now < self._pair_lock_until:
+        ip_k = str(req.remote or "unknown")
+        ip_st = self._pair_fails_by_ip.get(ip_k) or {"fails": 0, "until": 0.0}
+        if now < self._pair_lock_until or now < float(ip_st.get("until", 0.0)):
             raise web.HTTPTooManyRequests(text="Espera unos segundos antes de volver a intentarlo.")
         try:
             data = await req.json()
@@ -913,19 +989,26 @@ class Server:
         if not isinstance(data, dict):
             raise web.HTTPBadRequest(text="JSON inválido")
         code = str(data.get("code", "")).strip()
-        if self.fails >= 8:
-            self._pair_lock_until = now + 30.0
+        if self.fails >= 8 or ip_st["fails"] >= 5:
+            self._pair_lock_until = max(self._pair_lock_until, now + 30.0)
+            ip_st["until"] = now + 60.0
+            ip_st["fails"] = 0
+            self._pair_fails_by_ip[ip_k] = ip_st
             self.new_code()
-            raise web.HTTPTooManyRequests(text="Demasiados intentos. Espera 30 s y mira el código nuevo en el PC.")
+            raise web.HTTPTooManyRequests(text="Demasiados intentos. Espera y mira el código nuevo en el PC.")
         if not code or not secrets.compare_digest(code, self.current_code()):
             self.fails += 1
+            ip_st["fails"] += 1
+            self._pair_fails_by_ip[ip_k] = ip_st
             raise web.HTTPForbidden(text="Código incorrecto o caducado")
+        self._pair_fails_by_ip.pop(ip_k, None)
         name = str(data.get("name") or "Móvil")[:40]
         token = self.store.add_device(name)
+        ttl_s = max(1, int(self.store.config.get("token_ttl_days", 7) or 7)) * 86400
         self.new_code()  # cada código sirve una sola vez
         self.notify(f"Móvil vinculado: {name}")
-        resp = web.json_response({"token": token, "host": self.state["stats"]["host"]})
-        resp.set_cookie("nega", token, max_age=10 * 365 * 86400, httponly=True, samesite="Strict")
+        resp = web.json_response({"token": token, "host": self.state["stats"]["host"], "expiresIn": ttl_s})
+        resp.set_cookie("nega", token, max_age=ttl_s, httponly=True, samesite="Strict", secure=bool(req.secure))
         return resp
 
     async def api_info(self, req):
@@ -933,6 +1016,9 @@ class Server:
         wol_info = await asyncio.get_running_loop().run_in_executor(None, wol.primary_network_info)
         resp = web.json_response({
             "version": VERSION, "device": dev["name"], "host": self.state["stats"]["host"],
+            "perms": dev.get("perms") or {},
+            "remoteClip": bool(self.store.config.get("remote_clip_enabled", False)
+                               and (dev.get("perms") or {}).get("clipboard", False)),
             "camPort": self.cam_port, "cam": self.cam.status(),
             "camSetup": camsetup.status(self.cam),
             "camOpts": {
@@ -947,7 +1033,8 @@ class Server:
         })
         tok = req.headers.get("X-Token")
         if tok and not req.cookies.get("nega") and dev["id"] != "local":
-            resp.set_cookie("nega", tok, max_age=10 * 365 * 86400, httponly=True, samesite="Strict")
+            ttl_s = max(60, int(float(dev.get("expires") or (time.time() + 7 * 86400)) - time.time()))
+            resp.set_cookie("nega", tok, max_age=ttl_s, httponly=True, samesite="Strict", secure=bool(req.secure))
         return resp
 
     async def api_ws(self, req):
@@ -955,19 +1042,33 @@ class Server:
         ws = web.WebSocketResponse(heartbeat=20, max_msg_size=1 << 20)
         await ws.prepare(req)
         ws._dev_id = dev.get("id")
+        ws._tok = req.headers.get("X-Token") or req.cookies.get("nega") or req.query.get("t")
         self.clients.add(ws)
         self.notify(f"Conectado: {dev['name']}")
         try:
-            await ws.send_json({"t": "state", **self.state, "clip": self._clip_head()})
+            clip_ok = bool(self.store.config.get("remote_clip_enabled", False)
+                           and (dev.get("perms") or {}).get("clipboard", False))
+            await ws.send_json({"t": "state", **self.state, "clip": self._clip_head() if clip_ok else 0})
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
                     continue
+                # cada orden revalida el token: revocar un móvil corta su sesión abierta
+                cur_dev = dev if dev.get("id") == "local" else self.store.check(ws._tok)
+                if not cur_dev or (cur_dev.get("id") != "local" and not self.store.config.get("lan_enabled", False)):
+                    try:
+                        await ws.send_json({"t": "revoked"})
+                    except Exception:
+                        pass
+                    await ws.close()
+                    break
                 try:
-                    reply = await self.handle(json.loads(msg.data))
+                    reply = await self.handle(json.loads(msg.data), dev=cur_dev)
                     if reply:
                         await ws.send_json(reply)
-                except Exception as e:  # una orden mala no corta la conexión
-                    await ws.send_json({"t": "error", "msg": str(e)})
+                except ValueError as e:
+                    await ws.send_json({"t": "error", "msg": str(e)[:140]})
+                except Exception:  # ni corta la conexión ni filtra detalles internos
+                    await ws.send_json({"t": "error", "msg": "Operación no permitida o inválida"})
         finally:
             self.clients.discard(ws)
         return ws
@@ -1054,8 +1155,18 @@ class Server:
             self.local_clients.discard(ws)
         return ws
 
-    async def handle(self, m):
+    def _need_ws_perm(self, dev, perm: str):
+        if not dev or dev.get("id") == "local":
+            return
+        if not (dev.get("perms") or {}).get(perm, False):
+            raise ValueError(f"Sin permiso para: {perm}")
+
+    async def handle(self, m, dev=None):
+        is_remote = bool(dev and dev.get("id") != "local")
         t = m.get("t")
+        if t in ("move", "click", "button", "scroll", "text", "key", "keystate", "media",
+                 "volume", "mediavol", "mute", "mic", "timer", "untimer", "launchapp", "macro"):
+            self._need_ws_perm(dev, "control")
         if t == "move":
             dx = max(-2000, min(2000, float(m.get("dx", 0))))
             dy = max(-2000, min(2000, float(m.get("dy", 0))))
@@ -1073,6 +1184,7 @@ class Server:
         elif t == "keystate":
             winput.key_state(str(m.get("k", "")), bool(m.get("down")))
         elif t == "tap":
+            self._need_ws_perm(dev, "screen")
             w, h = winput.screen_size()
             winput.move_to(float(m["x"]) * w, float(m["y"]) * h)
             if m.get("b"):
@@ -1103,7 +1215,8 @@ class Server:
             return {"t": "state", "audio": self.state["audio"]}
         elif t == "mic":
             muted = await asyncio.get_running_loop().run_in_executor(None, audio.toggle_mic, None)
-            self.notify("Micrófono silenciado" if muted else "Micrófono activado")
+            if muted is not None:
+                self.notify("Micrófono silenciado" if muted else "Micrófono activado")
             self.state["audio"] = await self._audio_state()
             await self.broadcast({"t": "state", "audio": self.state["audio"]})
         elif t == "timer":
@@ -1115,14 +1228,21 @@ class Server:
             self._save_timers()
             await self.broadcast({"t": "state", "timers": self.timers})
         elif t == "launchapp":
-            if m.get("path") in {p.get("path") for p in self.dock_pins()}:
-                os.startfile(m["path"])
+            req_path = str(m.get("path") or "").strip()
+            allowed_pins = {str(p.get("path") or "").strip() for p in self.dock_pins() if p.get("path")}
+            if not req_path or req_path.startswith("\\\\") or req_path not in allowed_pins:
+                raise ValueError("Aplicación no autorizada")
+            os.startfile(req_path)
         elif t == "macro":
-            await self.run_macro(m.get("id"))
+            await self.run_macro(m.get("id"), remote=is_remote)
         elif t == "power":
+            self._need_ws_perm(dev, "power")
             system.power(m.get("a"))
             self.notify(f"Energía: {m.get('a')}")
         elif t == "clipset":
+            if is_remote and not self.store.config.get("remote_clip_enabled", False):
+                raise ValueError("Portapapeles remoto desactivado en este PC")
+            self._need_ws_perm(dev, "clipboard")
             await asyncio.get_running_loop().run_in_executor(None, clip.set_text, str(m.get("s", ""))[:200000])
             if m.get("paste"):
                 await asyncio.sleep(0.1)
@@ -1131,7 +1251,7 @@ class Server:
             return {"t": "pong", "ts": m.get("ts")}
         return None
 
-    async def run_macro(self, mid):
+    async def run_macro(self, mid, remote: bool = False):
         mac = next((x for x in self.store.config["macros"] if x.get("id") == mid), None)
         if not mac:
             raise ValueError("Ese botón ya no existe")
@@ -1140,17 +1260,35 @@ class Server:
                 winput.combo(a["keys"])
             elif "text" in a:
                 winput.type_text(a["text"])
+            elif "preset" in a:
+                tgt = SAFE_MACRO_PRESETS.get(a["preset"])
+                if not tgt:
+                    raise ValueError("Preset no permitido")
+                if tgt.startswith("https://"):
+                    webbrowser.open(tgt)
+                else:
+                    os.startfile(tgt)
             elif "open" in a:
+                if remote:
+                    raise ValueError("Apertura arbitraria bloqueada en acceso remoto")
                 os.startfile(os.path.expandvars(a["open"]))
             elif "url" in a:
-                webbrowser.open(a["url"])
+                u = str(a["url"])
+                if remote or not u.startswith(("https://", "http://")):
+                    raise ValueError("URL no permitida en acceso remoto")
+                webbrowser.open(u)
             elif "wait" in a:
                 await asyncio.sleep(min(float(a["wait"]), 10000) / 1000)
             await asyncio.sleep(0.04)
 
     async def api_macros(self, req):
-        self.guard(req)
-        self.store.set_macros(await req.json())
+        dev = self.require_perm(req, "macros_edit")
+        allow_local_only = (dev.get("id") == "local")
+        try:
+            body = await req.json()
+            self.store.set_macros(body, allow_local_only=allow_local_only)
+        except ValueError as e:
+            raise web.HTTPBadRequest(text=str(e))
         await self.broadcast({"t": "macros", "macros": self.store.config["macros"]})
         return web.json_response({"ok": True, "macros": self.store.config["macros"]})
 
@@ -1163,7 +1301,7 @@ class Server:
         raise web.HTTPNotFound()
 
     async def api_upload(self, req):
-        dev = self.guard(req)
+        dev = self.require_perm(req, "files")
         area = req.match_info.get("area", "received")
         if area == "shelf" and dev["id"] != "local":
             area = "received"
@@ -1201,7 +1339,7 @@ class Server:
         return web.json_response({"saved": saved})
 
     async def api_list(self, req):
-        self.guard(req)
+        self.require_perm(req, "files")
         area_dir = self._area(req.match_info["area"])
         return web.json_response(await asyncio.get_running_loop().run_in_executor(None, _listdir, area_dir))
 
@@ -1213,11 +1351,14 @@ class Server:
         return p
 
     async def api_download(self, req):
-        self.guard(req)
+        self.require_perm(req, "files")
         return _file_response(self._file(req), inline=req.query.get("inline") == "1")
 
     async def api_delete(self, req):
-        self.guard(req)
+        dev = self.require_perm(req, "files")
+        area = req.match_info.get("area", "")
+        if area == "shelf" and dev.get("id") != "local":
+            raise web.HTTPForbidden(text="El Estante solo puede borrarse desde el PC")
         self._file(req).unlink()
         await self.broadcast({"t": "files"})
         return web.json_response({"ok": True})
@@ -1227,8 +1368,18 @@ class Server:
         items = self.clip.list()
         return items[0]["id"] if items else 0
 
+    def _require_remote_clip(self, req):
+        dev = self.guard(req)
+        if dev.get("id") != "local":
+            if not self.store.config.get("remote_clip_enabled", False):
+                raise web.HTTPForbidden(text="El historial remoto del portapapeles está desactivado en este PC")
+            if not (dev.get("perms") or {}).get("clipboard", False):
+                raise web.HTTPForbidden(text="Este móvil no tiene permiso de portapapeles")
+        return dev
+
     async def api_clip(self, req):
-        self.guard(req)
+        dev = self._require_remote_clip(req)
+        is_local = (dev.get("id") == "local")
         out = []
         for i in self.clip.list():
             if i["type"] == "files":
@@ -1239,14 +1390,14 @@ class Server:
                                       "dir": os.path.isdir(p)})
                     except OSError:
                         files.append({"name": Path(p).name, "size": 0, "missing": True})
-                extra = {"paths": i["value"]} if _is_local(req) else {}
+                extra = {"paths": i["value"]} if is_local else {}
                 out.append({**i, "value": files, **extra})
             else:
                 out.append(i)
         return web.json_response(out)
 
     async def api_clip_post(self, req):
-        self.guard(req)
+        self._require_remote_clip(req)
         d = await req.json()
         if "text" in d:
             clip.set_text(str(d["text"])[:200000])
@@ -1259,19 +1410,21 @@ class Server:
         return web.json_response({"ok": True})
 
     async def api_clip_file(self, req):
-        self.guard(req)
+        dev = self._require_remote_clip(req)
         item = self.clip.get(int(req.match_info["id"]))
         idx = int(req.match_info["idx"])
-        if not item or item["type"] != "files" or idx >= len(item["value"]):
+        if not item or item["type"] != "files" or idx < 0 or idx >= len(item["value"]):
             raise web.HTTPNotFound()
         p = Path(item["value"][idx])
+        if dev.get("id") != "local" and not _safe_remote_clip_path(p, self.store):
+            raise web.HTTPForbidden(text="Archivo bloqueado por ruta o extensión no permitida en acceso remoto")
         if not p.is_file():
             raise web.HTTPNotFound(text="Es una carpeta o ya no existe")
         return _file_response(p)
 
     # ---------- pantalla, música, energía ----------
     async def api_screen(self, req):
-        self.guard(req)
+        self.require_perm(req, "screen")
         w = max(320, min(1920, int(req.query.get("w", 1100))))
         res = await asyncio.get_running_loop().run_in_executor(None, system.screenshot, w)
         if not res:
@@ -1315,11 +1468,23 @@ class Server:
             exe = self.state.get("fgExe", "")
         return {"fgBig": bool(big), "fgFull": bool(full), "fgExe": exe}
 
+    def _qr_payloads(self, url: str, lite: bool):
+        """PNG/SVG del QR cacheados: el estado se consulta cada pocos cientos de ms."""
+        key = (url, bool(lite))
+        cached = getattr(self, "_qr_cache", None)
+        if cached and cached[0] == key:
+            return cached[1], cached[2]
+        png = None if lite else segno.make(url, error="m").png_data_uri(scale=6, border=2)
+        svg = "" if lite else segno.make(url, error="m").svg_inline(scale=6, dark="#111", light="#fff")
+        self._qr_cache = (key, png, svg)
+        return png, svg
+
     async def local_state(self, req):
         self.local_only(req)
         url = self.pair_url()
         cfg = self.store.config
         lite = req.query.get("lite") == "1"
+        qr_png, qr_svg = ((None, "") if not cfg.get("lan_enabled", False) else self._qr_payloads(url, lite))
         if lite and self.island_on and (time.time() - getattr(self, "_media_polled_at", 0.0)) > 0.45:
             try:
                 self.state["media"] = await media.now_playing(cfg.get("media_filter", "any"), cfg.get("media_apps", ""))
@@ -1338,11 +1503,20 @@ class Server:
             "slimWidth": cfg.get("slim_width", 142),
             "shapeOpen": cfg.get("shape_open", "muesca"),
             "cities": cfg.get("cities", []), "weatherCity": cfg.get("weather_city"),
-            "qrPng": None if lite else segno.make(url, error="m").png_data_uri(scale=6, border=2),
-            "code": self.current_code(), "expires": self.code_exp, "url": url,
-            "urls": [self.pair_url(ip) for ip in self.ips], "port": self.port,
-            "qr": "" if lite else segno.make(url, error="m").svg_inline(scale=6, dark="#111", light="#fff"),
-            "devices": [{"id": d["id"], "name": d["name"], "added": d["added"], "last": d["last"]}
+            "lanEnabled": bool(cfg.get("lan_enabled", False)),
+            "lanPort": self.lan_port,
+            "remoteClipEnabled": bool(cfg.get("remote_clip_enabled", False)),
+            "tokenTtlDays": int(cfg.get("token_ttl_days", 7) or 7),
+            "qrPng": qr_png,
+            "code": self.current_code() if cfg.get("lan_enabled", False) else "",
+            "expires": self.code_exp if cfg.get("lan_enabled", False) else 0,
+            "url": url if cfg.get("lan_enabled", False) else "",
+            "urls": ([self.pair_url(ip) for ip in self.ips] if cfg.get("lan_enabled", False) else []),
+            "port": self.port,
+            "qr": qr_svg,
+            "devices": [{"id": d["id"], "name": d["name"], "added": d["added"], "last": d["last"],
+                         "expires": d.get("expires"),
+                         "perms": self.store._default_perms(d.get("perms"))}
                         for d in self.store.devices.values()],
             "connected": len(self.clients), "events": self.events[-15:][::-1],
             "received": str(self.store.received), "shelf": str(self.store.shelf),
@@ -1620,6 +1794,16 @@ class Server:
                 hrs = max(0, min(168, int(v)))
                 self.store.config[k] = hrs
                 self.clip.configure(hours=hrs)
+            elif k == "remote_clip_enabled":
+                self.store.config["remote_clip_enabled"] = bool(v)
+            elif k == "lan_enabled":
+                await self.set_lan(bool(v))
+                return web.json_response({"ok": True, "lanEnabled": bool(self.store.config.get("lan_enabled"))})
+            elif k == "lan_port":
+                self.store.config["lan_port"] = max(1024, min(65535, int(v)))
+                self.lan_port = self.store.config["lan_port"]
+            elif k == "token_ttl_days":
+                self.store.config["token_ttl_days"] = max(1, min(30, int(v)))
             elif k == "port":
                 p = max(1024, min(65535, int(v)))
                 self.store.config["port"] = p
@@ -1803,7 +1987,17 @@ class Server:
         elif a == "killwin":
             taskbar.kill_win(d["hwnd"])
         elif a == "launch":
-            os.startfile(d["path"])
+            req_p = str(d.get("path") or "").strip()
+            allowed_launch = {"taskmgr.exe", "explorer.exe"}
+            allowed_launch |= {str(p.get("path") or "").strip() for p in self.dock_pins() if p.get("path")}
+            allowed_launch |= {str(p.get("exe") or "").strip() for p in self.dock_pins() if p.get("exe")}
+            for w in await asyncio.get_running_loop().run_in_executor(None, taskbar.windows, None):
+                if w.get("exe"):
+                    allowed_launch.add(str(w["exe"]).strip())
+            if req_p and not req_p.startswith("\\\\") and req_p in allowed_launch:
+                os.startfile(req_p)
+            else:
+                raise web.HTTPForbidden(text="Ruta de lanzamiento no permitida")
         elif a == "open_url":
             u = str(d.get("url") or "").strip()
             if u.startswith(("https://", "http://")):
@@ -1895,6 +2089,7 @@ class Server:
             return web.json_response({"ok": True})
         elif a == "quit":
             self.quit_requested = True
+            await self.set_lan(False)
             if self.on_quit:
                 self.loop.call_later(0.2, self.on_quit)
         elif a == "check_update":
@@ -2030,9 +2225,15 @@ class Server:
         elif a == "diag_save":
             import json as _j
             dest = Path.home() / "Desktop" / "Nega-diagnostico.json"
-            redact = {"macros", "notch_ai_key", "obs_pw", "alexa_webhook_url", "timers"}
+            redact = {
+                "macros", "notch_ai_key", "obs_pw", "alexa_webhook_url", "timers",
+                "note", "obs_url", "notch_ai_url", "wol_mac", "wol_broadcast",
+                "export_dirs", "photos_dir", "watch_urls",
+            }
             loop = asyncio.get_running_loop()
             net_d = await loop.run_in_executor(None, taskbar.net_details, True)
+            if isinstance(net_d, dict) and "wifiSsid" in net_d:
+                net_d = {**net_d, "wifiSsid": "(redactado)"}
             confs = await loop.run_in_executor(None, taskbar.detect_conflicts)
             diag = {"version": VERSION, "config": {k: v for k, v in self.store.config.items() if k not in redact},
                     "audio": self.state.get("audio"), "net": net_d,
@@ -2137,8 +2338,17 @@ class Server:
                 winsound.MessageBeep(0x40)
             except Exception:
                 pass
+        elif a == "lan":
+            res = await self.set_lan(bool(d.get("on")))
+            return web.json_response(res)
+        elif a == "set_device_perm":
+            ok_p = self.store.set_device_perm(d.get("id"), str(d.get("perm") or ""), bool(d.get("value")))
+            return web.json_response({"ok": bool(ok_p)})
         elif a in ("volume", "mute", "mic", "timer", "untimer", "key", "macro"):
-            await self.handle({"t": a, **{k: v for k, v in d.items() if k != "a"}})
+            await self.handle({"t": a, **{k: v for k, v in d.items() if k != "a"}},
+                              dev={"id": "local", "name": "Este PC",
+                                   "perms": {"control": True, "screen": True, "files": True,
+                                             "clipboard": True, "macros_edit": True, "power": True}})
             self.state["audio"] = await self._audio_state()
         return web.json_response({"ok": True})
 
@@ -2421,7 +2631,7 @@ class Server:
 
     async def api_appicon(self, req):
         """Icono real de una app del PC (para la barra y para la app del móvil)."""
-        self.guard(req)
+        self.require_perm(req, "control")
         path = str(req.query.get("p", "") or "").strip()
         if not path or path.startswith("\\\\") or ".." in Path(path).parts:
             raise web.HTTPNotFound()
@@ -2477,6 +2687,9 @@ class Server:
                 k = req.method + " " + req.path
                 perf["paths"][k] = perf["paths"].get(k, 0) + 1
             resp = await handler(req)
+            resp.headers.setdefault("Content-Security-Policy", _LOCAL_CSP)
+            resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+            resp.headers.setdefault("X-Frame-Options", "DENY")
             if req.path.startswith(("/island", "/dock", "/ajustes", "/panel", "/start", "/agent-ui")):
                 resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
             return resp
@@ -2561,6 +2774,114 @@ class Server:
         r.add_post("/api/local/action", self.local_action)
         return app
 
+    def lan_app(self):
+        """App acotada al móvil (HTTPS/WSS): sin rutas locales ni estáticos de escritorio."""
+        @web.middleware
+        async def _lan_sec_middleware(req, handler):
+            req["is_lan_site"] = True
+            resp = await handler(req)
+            resp.headers.setdefault("Content-Security-Policy", _LAN_CSP)
+            resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+            resp.headers.setdefault("X-Frame-Options", "DENY")
+            if req.secure:
+                resp.headers.setdefault("Strict-Transport-Security", "max-age=86400")
+            return resp
+
+        app = web.Application(client_max_size=512 * 1024 * 1024, middlewares=[_lan_sec_middleware])
+        r = app.router
+        r.add_get("/", self.page_phone)
+        r.add_get("/sw.js", self.page_sw)
+        r.add_get("/app.webmanifest", self.page_manifest)
+        r.add_static("/static/", WEB / "phone")
+        r.add_post("/api/pair", self.api_pair)
+        r.add_get("/api/info", self.api_info)
+        r.add_get("/ws", self.api_ws)
+        r.add_get("/api/wol", self.api_wol)
+        r.add_post("/api/wol", self.api_wol)
+        r.add_get("/api/appicon", self.api_appicon)
+        r.add_get("/api/apps", self.api_apps)
+        r.add_put("/api/macros", self.api_macros)
+        r.add_post("/api/upload/{area}", self.api_upload)
+        r.add_get("/api/files/{area}", self.api_list)
+        r.add_get("/api/files/{area}/{name}", self.api_download)
+        r.add_delete("/api/files/{area}/{name}", self.api_delete)
+        r.add_get("/api/clip", self.api_clip)
+        r.add_post("/api/clip", self.api_clip_post)
+        r.add_get("/api/clip/{id}/{idx}", self.api_clip_file)
+        r.add_get("/api/screen.jpg", self.api_screen)
+        r.add_get("/api/art", self.api_art)
+        r.add_get("/api/lyrics", self.api_lyrics)
+        r.add_get("/api/notifs", self.api_notifs)
+        r.add_delete("/api/notifs", self.api_notifs)
+        r.add_get("/api/notif-icon/{key}", self.api_notif_icon)
+        r.add_get("/api/cam/status", self.api_cam_status)
+        r.add_post("/api/cam/prepare", self.api_cam_prepare)
+        r.add_get("/api/cam/ws", self.api_cam_ws)
+        return app
+
+    async def set_lan(self, on: bool):
+        on = bool(on)
+        self.store.config["lan_enabled"] = on
+        self.store.save_config()
+        if not on:
+            for ws in list(self.clients):
+                try:
+                    await ws.close()
+                except Exception:
+                    pass
+            self.clients.clear()
+            for attr in ("_lan_site", "_cam_site"):
+                site = getattr(self, attr, None)
+                try:
+                    if site is not None:
+                        await site.stop()
+                except Exception:
+                    pass
+                setattr(self, attr, None)
+            for attr in ("_lan_runner", "_cam_runner"):
+                runner = getattr(self, attr, None)
+                try:
+                    if runner is not None:
+                        await runner.cleanup()
+                except Exception:
+                    pass
+                setattr(self, attr, None)
+            self.notify("Acceso móvil LAN desactivado")
+            self._notify_cfg()
+            return {"ok": True, "lanEnabled": False}
+        try:
+            await self._ensure_lan_listening()
+            await self._start_cam_site()
+            self.notify("Acceso móvil LAN HTTPS activado")
+            self._notify_cfg()
+            return {"ok": True, "lanEnabled": True, "lanPort": self.lan_port}
+        except Exception as e:
+            self.store.config["lan_enabled"] = False
+            self.store.save_config()
+            self._notify_cfg()
+            return {"ok": False, "lanEnabled": False, "error": str(e)[:140]}
+
+    async def _ensure_lan_listening(self):
+        if not self.store.config.get("lan_enabled", False):
+            return
+        site = getattr(self, "_lan_site", None)
+        srv_obj = getattr(site, "_server", None) if site else None
+        socks = getattr(srv_obj, "sockets", None) if srv_obj else None
+        if site is not None and srv_obj is not None and socks and getattr(srv_obj, "is_serving", lambda: True)():
+            return
+        runner = getattr(self, "_lan_runner", None)
+        if runner is None:
+            runner = web.AppRunner(self.lan_app(), access_log=None)
+            await runner.setup()
+            self._lan_runner = runner
+        self.ips = system.local_ips()
+        ssl_ctx = await asyncio.get_running_loop().run_in_executor(
+            None, tls.ensure_lan_ssl_context, self.ips, _store_mod.APPDATA / "certs",
+        )
+        lan_site = web.TCPSite(runner, "0.0.0.0", self.lan_port, ssl_context=ssl_ctx)
+        await lan_site.start()
+        self._lan_site = lan_site
+
     def _init_updater_bg(self):
         try:
             self.state["update"] = updater.init(self.store.config)
@@ -2596,6 +2917,8 @@ class Server:
             srv_obj = getattr(site, "_server", None) if site else None
             socks = getattr(srv_obj, "sockets", None) if srv_obj else None
             if site is not None and srv_obj is not None and socks and getattr(srv_obj, "is_serving", lambda: True)():
+                if self.store.config.get("lan_enabled", False):
+                    await self._ensure_lan_listening()
                 return
             runner = getattr(self, "_runner", None)
             if runner is None:
@@ -2607,15 +2930,18 @@ class Server:
                     await site.stop()
             except Exception:
                 pass
-            new_site = web.TCPSite(runner, "0.0.0.0", self.port)
+            new_site = web.TCPSite(runner, "127.0.0.1", self.port)
             await new_site.start()
             self._site = new_site
+            if self.store.config.get("lan_enabled", False):
+                await self._ensure_lan_listening()
         except Exception:
             pass
 
-    async def _start_cam_site(self, runner):
-        """Segundo listener en HTTPS (puerto+1): el móvil necesita un origen
-        seguro para poder encender la cámara."""
+    async def _start_cam_site(self):
+        """Listener HTTPS extra (puerto+1) con la app del móvil: origen seguro para la cámara."""
+        if not self.store.config.get("lan_enabled", False):
+            return
         site = self._cam_site
         srv_obj = getattr(site, "_server", None) if site else None
         if site is not None and srv_obj is not None and getattr(srv_obj, "is_serving", lambda: True)():
@@ -2624,6 +2950,11 @@ class Server:
             ctx = await asyncio.get_running_loop().run_in_executor(None, localtls.context)
             if not ctx:
                 return
+            runner = getattr(self, "_cam_runner", None)
+            if runner is None:
+                runner = web.AppRunner(self.lan_app(), access_log=None)
+                await runner.setup()
+                self._cam_runner = runner
             try:
                 if site is not None:
                     await site.stop()
@@ -2652,11 +2983,17 @@ class Server:
         self.loop.set_exception_handler(_on_loop_err)
         runner = web.AppRunner(self.app(), access_log=None)
         await runner.setup()
-        site = web.TCPSite(runner, "0.0.0.0", self.port)
+        site = web.TCPSite(runner, "127.0.0.1", self.port)
         await site.start()
         self._runner = runner
         self._site = site
-        await self._start_cam_site(runner)
+        if self.store.config.get("lan_enabled", False):
+            try:
+                await self._ensure_lan_listening()
+                await self._start_cam_site()
+            except Exception:
+                self.store.config["lan_enabled"] = False
+                self.store.save_config()
         self.loop.create_task(self.ticker())
         self.loop.create_task(self.notif_loop())
         self.loop.create_task(self.fg_loop())

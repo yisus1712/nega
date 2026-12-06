@@ -1491,12 +1491,13 @@ $("#dock").oncontextmenu = (e) => {
   e.preventDefault();
   hidePreviews(); tip(null); closePopups("ctx");
   const c = $("#ctx");
-  c.innerHTML = `<button data-dc="tm">Administrador de tareas</button><button data-dc="cfg">Configuración de la barra de tareas…</button>`;
+  c.innerHTML = `<button data-dc="tm">Administrador de tareas</button><button data-dc="cfg">Configuración de la barra de tareas…</button><button data-dc="quit">Salir de Nega</button>`;
   c.style.left = Math.max(8, Math.min(innerWidth - 250, Math.round(e.clientX - 10))) + "px";
   c.style.bottom = Math.max(60, innerHeight - e.clientY + 6) + "px";
   c.classList.add("on"); shape();
   c.querySelector('[data-dc="tm"]').onclick = () => { c.classList.remove("on"); shape(); act({ a: "launch", path: "taskmgr.exe" }); };
   c.querySelector('[data-dc="cfg"]').onclick = () => { c.classList.remove("on"); shape(); if (host.openSettings) host.openSettings(); else act({ a: "openpanel" }); };
+  c.querySelector('[data-dc="quit"]').onclick = () => { c.classList.remove("on"); shape(); if (host.quit) host.quit(); else act({ a: "quit" }); };
 };
 async function poll1() {
   try {

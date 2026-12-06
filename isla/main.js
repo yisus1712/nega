@@ -7,8 +7,49 @@ const arg = (name, def) => {
   const a = process.argv.find((x) => x.startsWith(`--${name}=`));
   return a ? a.split("=")[1] : def;
 };
-const PORT = arg("port", "8765");
+const rawPort = Number.parseInt(arg("port", "8765"), 10);
+const PORT = String(Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535 ? rawPort : 8765);
 const BASE = `http://127.0.0.1:${PORT}`;
+const ALLOW_DEVTOOLS = process.argv.includes("--devtools");
+const ALLOWED_POS = new Set(["centro", "izquierda", "derecha", "centro-izq", "centro-der", "borde_izq", "borde_der"]);
+const ALLOWED_TABS = new Set(["notifs", "music", "media", "shelf", "clip", "widgets", "controls", "phone", "activity", "calls", "launcher", "remind", "settings", "last"]);
+const LOCAL_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  `connect-src 'self' ${BASE} ws://127.0.0.1:${PORT} https://api.open-meteo.com https://geocoding-api.open-meteo.com`,
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+const isLocalUrl = (u) => {
+  try {
+    const p = new URL(String(u || ""));
+    return p.origin === BASE;
+  } catch {
+    return false;
+  }
+};
+const isLocalSender = (e) => {
+  const u = (e && e.senderFrame && e.senderFrame.url) || (e && e.sender && typeof e.sender.getURL === "function" ? e.sender.getURL() : "");
+  return isLocalUrl(u);
+};
+const baseWebPrefs = (extra = {}) => ({
+  preload: path.join(__dirname, "preload.js"),
+  contextIsolation: true,
+  sandbox: true,
+  nodeIntegration: false,
+  nodeIntegrationInWorker: false,
+  nodeIntegrationInSubFrames: false,
+  webSecurity: true,
+  allowRunningInsecureContent: false,
+  devTools: ALLOW_DEVTOOLS,
+  ...extra,
+});
 if (process.argv.includes("--cpu")) app.disableHardwareAcceleration();
 app.commandLine.appendSwitch("js-flags", "--max-old-space-size=512");
 app.commandLine.appendSwitch("disable-features", "BackForwardCache,Translate,OptimizationHints,MediaRouter");
@@ -100,7 +141,7 @@ function makeIslandWindow(disp) {
     width: W, height: H, transparent: true, frame: false, resizable: false, movable: false,
     minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false,
     alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega", icon: ICON_EXE,
-    webPreferences: { preload: path.join(__dirname, "preload.js"), backgroundThrottling: false, spellcheck: false },
+    webPreferences: baseWebPrefs({ backgroundThrottling: false, spellcheck: false }),
   });
   w.setAlwaysOnTop(true, "screen-saver");
   w.setVisibleOnAllWorkspaces(true);
@@ -198,7 +239,7 @@ function createDocks() {
       transparent: true, frame: false, resizable: false, movable: false,
       minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false,
       alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · barra", icon: ICON_EXE,
-      webPreferences: { preload: path.join(__dirname, "preload.js"), spellcheck: false },
+      webPreferences: baseWebPrefs({ spellcheck: false }),
     });
     d._monKey = `${scPt.x},${scPt.y}`;
     d.setAlwaysOnTop(!dockBelow, dockBelow ? "normal" : "screen-saver");
@@ -226,21 +267,29 @@ function setDock(on) {
 
 /* ---------- mensajes de las páginas ---------- */
 ipcMain.on("shape", (e, r) => {
+  if (!isLocalSender(e)) return;
   const w = BrowserWindow.fromWebContents(e.sender);
   if (!w || !r) return;
   try { w.setShape(Array.isArray(r) ? r : [r]); } catch {}
 });
 ipcMain.on("mouse", () => {});
 ipcMain.on("focus", (e, on) => {
+  if (!isLocalSender(e)) return;
   const w = BrowserWindow.fromWebContents(e.sender) || win;
   if (!w) return;
   if (on) w.focus(); else w.blur();
 });
-ipcMain.on("pos", (_e, p) => { pos = p; place(); });
-ipcMain.on("island-config", (_e, cfg) => {
-  if (!cfg || typeof cfg !== "object") return;
-  const nextPos = cfg.pos || pos;
-  const nextMon = cfg.monitor || islandMonitor;
+ipcMain.on("pos", (e, p) => {
+  if (!isLocalSender(e) || !ALLOWED_POS.has(String(p || ""))) return;
+  pos = String(p);
+  place();
+});
+ipcMain.on("island-config", (e, cfg) => {
+  if (!isLocalSender(e) || !cfg || typeof cfg !== "object") return;
+  const rawPos = String(cfg.pos || pos);
+  const nextPos = ALLOWED_POS.has(rawPos) ? rawPos : pos;
+  const rawMon = String(cfg.monitor || islandMonitor);
+  const nextMon = (rawMon === "primary" || rawMon === "all" || /^disp:\d+$/.test(rawMon)) ? rawMon : islandMonitor;
   const nextSh = Number.isFinite(+cfg.sideHeightPct) ? Math.max(10, Math.min(90, +cfg.sideHeightPct)) : sideHeightPct;
   const monChanged = nextMon !== islandMonitor;
   const posChanged = nextPos !== pos || nextSh !== sideHeightPct;
@@ -249,6 +298,7 @@ ipcMain.on("island-config", (_e, cfg) => {
   else if (posChanged) place();
 });
 ipcMain.on("visible", (e, v) => {
+  if (!isLocalSender(e)) return;
   const senderWin = BrowserWindow.fromWebContents(e.sender);
   if (senderWin && !senderWin.isDestroyed()) {
     try {
@@ -268,7 +318,8 @@ ipcMain.on("visible", (e, v) => {
   }
   refreshTray();
 });
-ipcMain.on("dock-state", (_e, on, allScreens, dPos, dBelow, dAuto) => {
+ipcMain.on("dock-state", (e, on, allScreens, dPos, dBelow, dAuto) => {
+  if (!isLocalSender(e)) return;
   const all = allScreens !== false;
   const nextPos = (dPos === "izquierda" || dPos === "derecha") ? dPos : "abajo";
   const nextBelow = !!dBelow;
@@ -285,6 +336,7 @@ ipcMain.on("dock-state", (_e, on, allScreens, dPos, dBelow, dAuto) => {
   }
 });
 ipcMain.on("drag-out", (e, file) => {
+  if (!isLocalSender(e)) return;
   try {
     const raw = String(file || "").trim();
     if (!raw) return;
@@ -296,19 +348,23 @@ ipcMain.on("drag-out", (e, file) => {
     e.sender.startDrag({ file: rp, icon });
   } catch {}
 });
-ipcMain.handle("icon", async (_e, p) => {
-  try { return (await app.getFileIcon(p, { size: "large" })).toDataURL(); } catch { return null; }
+ipcMain.handle("icon", async (e, p) => {
+  if (!isLocalSender(e)) return null;
+  const s = String(p || "").trim();
+  if (!s || s.startsWith("\\\\") || !path.isAbsolute(s) || s.includes("..")) return null;
+  try { return (await app.getFileIcon(s, { size: "large" })).toDataURL(); } catch { return null; }
 });
 ipcMain.on("app-menu", (e, item) => {
+  if (!isLocalSender(e) || !item || typeof item !== "object") return;
   const tpl = [];
-  if (item.hwnd) tpl.push({ label: "Cerrar ventana", click: () => act({ a: "closewin", hwnd: item.hwnd }) });
-  if (item.launch) tpl.push({ label: "Abrir otra ventana", click: () => act({ a: "launch", path: item.launch }) });
-  if (item.pinned) tpl.push({ label: "Quitar de la barra", click: () => act({ a: "unpin", path: item.pinned }) });
-  else if (item.exe) tpl.push({ label: "Fijar en la barra", click: () => act({ a: "pin", path: item.exe, exe: item.exe, name: item.name }) });
+  if (Number.isInteger(item.hwnd) && item.hwnd > 0) tpl.push({ label: "Cerrar ventana", click: () => act({ a: "closewin", hwnd: item.hwnd }) });
+  if (typeof item.launch === "string" && item.launch && !item.launch.startsWith("\\\\")) tpl.push({ label: "Abrir otra ventana", click: () => act({ a: "launch", path: item.launch }) });
+  if (typeof item.pinned === "string" && item.pinned) tpl.push({ label: "Quitar de la barra", click: () => act({ a: "unpin", path: item.pinned }) });
+  else if (typeof item.exe === "string" && item.exe && !item.exe.startsWith("\\\\")) tpl.push({ label: "Fijar en la barra", click: () => act({ a: "pin", path: item.exe, exe: item.exe, name: String(item.name || "").slice(0, 60) }) });
   if (!tpl.length) return;
   Menu.buildFromTemplate(tpl).popup({ window: BrowserWindow.fromWebContents(e.sender) });
 });
-ipcMain.on("quit", () => act({ a: "quit" }));
+ipcMain.on("quit", (e) => { if (isLocalSender(e)) act({ a: "quit" }); });
 
 /* ---------- ventana de ajustes ---------- */
 let settings = null;
@@ -317,13 +373,13 @@ function openSettings(opt) {
   if (settings) { settings.show(); settings.focus(); if (opt === "update") settings.loadURL(url); return; }
   settings = new BrowserWindow({
     width: 980, height: 680, minWidth: 820, minHeight: 520, frame: false, backgroundColor: "#0a0a0b", title: "Nega · Ajustes",
-    icon: ICON_EXE, show: false, webPreferences: { preload: path.join(__dirname, "preload.js"), spellcheck: false },
+    icon: ICON_EXE, show: false, webPreferences: baseWebPrefs({ spellcheck: false }),
   });
   settings.loadURL(url);
   settings.once("ready-to-show", () => settings.show());
   settings.on("closed", () => { settings = null; });
 }
-ipcMain.on("open-settings", (_e, opt) => openSettings(opt));
+ipcMain.on("open-settings", (e, opt) => { if (isLocalSender(e)) openSettings(opt === "update" ? "update" : ""); });
 let agentWin = null;
 function openAgent() {
   toggleNotch();
@@ -360,7 +416,7 @@ function toggleNotch(anchor) {
     width: 348, height: 440, transparent: true, frame: false, resizable: false, movable: false,
     skipTaskbar: true, alwaysOnTop: true, show: false, hasShadow: false, backgroundColor: "#00000000",
     title: "Nega", icon: ICON_EXE,
-    webPreferences: { preload: path.join(__dirname, "preload.js"), backgroundThrottling: false, spellcheck: false },
+    webPreferences: baseWebPrefs({ backgroundThrottling: false, spellcheck: false }),
   });
   notchWin.setAlwaysOnTop(true, "screen-saver");
   notchWin.setVisibleOnAllWorkspaces(true);
@@ -371,30 +427,35 @@ function toggleNotch(anchor) {
   notchWin.once("ready-to-show", () => { try { notchWin.show(); notchWin.focus(); } catch {} });
   notchWin.on("closed", () => { notchWin = null; });
 }
-ipcMain.on("open-agent", () => toggleNotch());
-ipcMain.on("open-island-tab", (_e, tab) => {
-  const t = JSON.stringify(String(tab || "notifs"));
+ipcMain.on("open-agent", (e) => { if (isLocalSender(e)) toggleNotch(); });
+ipcMain.on("open-island-tab", (e, tab) => {
+  if (!isLocalSender(e)) return;
+  const rawTab = String(tab || "notifs");
+  const safeTab = ALLOWED_TABS.has(rawTab) ? rawTab : "notifs";
+  const t = JSON.stringify(safeTab);
   const w = islandWins[0];
   if (w && !w.isDestroyed()) {
     try { w.show(); w.focus(); } catch {}
     w.webContents.executeJavaScript(`window.__openTab && window.__openTab(${t})`).catch(() => {});
   }
 });
-ipcMain.on("toggle-notch", (_e, anchor) => toggleNotch(anchor));
-ipcMain.on("close-notch", () => {
+ipcMain.on("toggle-notch", (e, anchor) => { if (isLocalSender(e)) toggleNotch(anchor); });
+ipcMain.on("close-notch", (e) => {
+  if (!isLocalSender(e)) return;
   if (notchWin && !notchWin.isDestroyed()) {
     try { notchWin.destroy(); } catch {}
     notchWin = null;
   }
 });
-ipcMain.on("notch-shape", (_e, rects) => {
-  if (!notchWin || notchWin.isDestroyed()) return;
+ipcMain.on("notch-shape", (e, rects) => {
+  if (!isLocalSender(e) || !notchWin || notchWin.isDestroyed()) return;
   try {
     const arr = (Array.isArray(rects) ? rects : [rects]).filter((r) => r && r.width > 0 && r.height > 0);
     if (arr.length) notchWin.setShape(arr.map((r) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) })));
   } catch {}
 });
-ipcMain.on("content-protection", (_e, on) => {
+ipcMain.on("content-protection", (e, on) => {
+  if (!isLocalSender(e)) return;
   contentProt = !!on;
   for (const w of islandWins) { try { if (!w.isDestroyed()) w.setContentProtection(contentProt); } catch {} }
   for (const d of docks) { try { if (!d.isDestroyed()) d.setContentProtection(contentProt); } catch {} }
@@ -414,7 +475,7 @@ function createStart() {
   start = new BrowserWindow({
     width: 660, height: 700, transparent: true, frame: false, resizable: true, maximizable: false, movable: false, skipTaskbar: true,
     alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · Inicio", hasShadow: false, icon: ICON_EXE,
-    webPreferences: { preload: path.join(__dirname, "preload.js"), spellcheck: false },
+    webPreferences: baseWebPrefs({ spellcheck: false }),
   });
   start._ready = false;
   start._wantShow = false;
@@ -465,8 +526,8 @@ function toggleStart(e) {
     showIt();
   }
 }
-ipcMain.on("toggle-start", toggleStart);
-ipcMain.on("hide-start", () => { if (start) { start.hide(); startHiddenAt = Date.now(); scheduleStartCleanup(); } });
+ipcMain.on("toggle-start", (e) => { if (isLocalSender(e)) toggleStart(e); });
+ipcMain.on("hide-start", (e) => { if (isLocalSender(e) && start) { start.hide(); startHiddenAt = Date.now(); scheduleStartCleanup(); } });
 
 /* ---------- icono en la bandeja (iconos ocultos) ---------- */
 function refreshTray() {
@@ -493,7 +554,30 @@ function createTray() {
   refreshTray();
 }
 
+app.on("web-contents-created", (_e, contents) => {
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  contents.on("will-navigate", (ev, url) => {
+    if (!isLocalUrl(url)) ev.preventDefault();
+  });
+  contents.on("will-attach-webview", (ev) => ev.preventDefault());
+});
+
 app.whenReady().then(async () => {
+  // Solo la app local puede pedir permisos, y solo cámara/micro (vista previa de Llamada)
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => {
+    const url = wc ? wc.getURL() : "";
+    cb(perm === "media" && isLocalUrl(url));
+  });
+  session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => {
+    return perm === "media" && isLocalUrl(origin);
+  });
+  session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
+    const hdrs = { ...(details.responseHeaders || {}) };
+    if (isLocalUrl(details.url)) {
+      hdrs["Content-Security-Policy"] = [LOCAL_CSP];
+    }
+    cb({ responseHeaders: hdrs });
+  });
   createIsland();
   if (bootDock === "1") setDock(true);
   createTray();

@@ -444,8 +444,16 @@
     </section>
 
     <section data-s="phone">
-      <div class="kicker">Configuración</div><h1>Móvil</h1>
-      <div class="phone"><img class="qr" id="qr" alt="QR"><div><b>Escanea el código con la cámara del móvil</b><p style="color:var(--muted);max-width:340px;margin:6px 0 10px">Misma Wi-Fi. Trackpad, teclado, música, pantalla, archivos y modos desde el móvil.</p><div class="code" id="code"></div><div class="mono" id="url"></div><div style="display:flex;gap:8px;margin-top:10px"><button class="btn" id="newcode">Código nuevo</button><button class="btn light" id="openpanel">Abrir Panel completo</button></div></div></div>
+      <div class="kicker">Configuración</div><h1>Móvil (PC Deck)</h1>
+      <div class="row">
+        <div><b>Activar acceso móvil por Wi-Fi (HTTPS)</b><p>Por seguridad, Nega solo escucha en este PC (127.0.0.1) hasta que actives el acceso LAN cifrado.</p></div>
+        <button class="sw" data-k="lan_enabled"></button>
+      </div>
+      <div class="row">
+        <div><b>Compartir historial del portapapeles con el móvil</b><p>Desactivado por defecto. Además requiere activar el permiso individual de cada móvil.</p></div>
+        <button class="sw" data-k="remote_clip_enabled"></button>
+      </div>
+      <div class="phone" id="phone-pair-box"><img class="qr" id="qr" alt="QR"><div><b id="qr-title">Escanea el código con la cámara del móvil</b><p id="qr-desc" style="color:var(--muted);max-width:340px;margin:6px 0 10px">Misma Wi-Fi (HTTPS cifrado; acepta el certificado local la primera vez).</p><div class="code" id="code"></div><div class="mono" id="url"></div><div style="display:flex;gap:8px;margin-top:10px"><button class="btn" id="newcode">Código nuevo</button><button class="btn light" id="openpanel">Abrir Panel completo</button></div></div></div>
       <div class="kicker">Cámara del móvil (webcam para Zoom, Meet, Teams…)</div>
       <div class="row"><div><b id="camst">Comprobando la cámara virtual…</b><p id="camstp">Nega usa la cámara virtual de OBS, sin que tengas que abrir OBS.</p></div><button class="btn light" id="camprep">Preparar</button></div>
       <div class="row"><div><b>Resolución que reciben las apps</b><p>Automática usa la que envía el móvil. Bajar a 720p o 480p aligera la CPU.</p></div><div class="seg" data-k="cam_out"><button data-v="auto">Automática</button><button data-v="1080">1080p</button><button data-v="720">720p</button><button data-v="480">480p</button></div></div>
@@ -465,7 +473,7 @@
       </div>
       <div class="row">
         <div><b>MAC y Broadcast de destino</b><p>Usa esta MAC en Alexa / router / móvil (por defecto se detecta automáticamente).</p></div>
-        <div style="display:flex;gap:6px"><input id="wol-mac" placeholder="34-5A-60-48-90-A0" style="width:155px"><input id="wol-bcast" placeholder="192.168.0.255" style="width:130px"><button class="btn" id="wol-save">Guardar</button></div>
+        <div style="display:flex;gap:6px"><input id="wol-mac" placeholder="XX-XX-XX-XX-XX-XX" style="width:155px"><input id="wol-bcast" placeholder="192.168.1.255" style="width:130px"><button class="btn" id="wol-save">Guardar</button></div>
       </div>
       <div class="row">
         <div><b>Webhook Alexa (Voice Monkey u otro)</b><p>Opcional: pega tu URL Trigger de Voice Monkey si usas un relé o dispositivo en tu red local.</p></div>
@@ -605,6 +613,7 @@ async function load() {
     agent_notify: S.agentNotify !== false, nightlight_warn: S.nightlightWarn !== false,
     shelf_media_info: S.shelfMediaInfo !== false, api_notify_on: S.apiNotifyOn !== false,
     liquid_glass: S.liquidGlass !== false, glass_mouse_glow: S.glassMouseGlow !== false,
+    lan_enabled: !!S.lanEnabled, remote_clip_enabled: !!S.remoteClipEnabled,
   };
   paintCam();
   const setRng = (id, v, unit) => { if (document.activeElement !== $(id)) { $(id).value = v; $(id + "v").textContent = v + unit; } };
@@ -1049,9 +1058,23 @@ if ($("#wol-hook-test")) $("#wol-hook-test").onclick = async () => {
 };
 async function loadFull() {
   const f = await fetch("/api/local/state").then((r) => r.json());
-  $("#qr").src = f.qrPng; $("#code").textContent = f.code.replace(/(\d{3})(\d{3})/, "$1 $2"); $("#url").textContent = f.url.split("#")[0];
-  $("#devs").innerHTML = (f.devices || []).map((d) => `<div class="li"><span class="g">📱 ${esc(d.name)}</span><button class="btn red" data-rv="${d.id}">Quitar</button></div>`).join("") || '<p class="mono">Aún no hay móviles vinculados.</p>';
+  const lanOn = !!f.lanEnabled;
+  if ($("#qr")) $("#qr").style.display = lanOn && f.qrPng ? "" : "none";
+  if (lanOn && f.qrPng) $("#qr").src = f.qrPng;
+  $("#code").textContent = lanOn && f.code ? f.code.replace(/(\d{3})(\d{3})/, "$1 $2") : "DESACTIVADO";
+  $("#url").textContent = lanOn && f.url ? f.url.split("#")[0] : "Activa 'Acceso móvil por Wi-Fi (HTTPS)' arriba para generar un enlace.";
+  if ($("#newcode")) $("#newcode").disabled = !lanOn;
+  $("#devs").innerHTML = (f.devices || []).map((d) => {
+    const p = d.perms || {};
+    const expTxt = d.expires ? ` · caduca ${new Date(d.expires * 1000).toLocaleDateString()}` : "";
+    return `<div class="li" style="flex-wrap:wrap;gap:8px"><span class="g">📱 ${esc(d.name)}<small class="mono">${expTxt}</small></span>` +
+      `<label class="mono" style="font-size:11px"><input type="checkbox" data-dp="${d.id}" data-perm="clipboard" ${p.clipboard ? "checked" : ""}> Portapapeles</label>` +
+      `<label class="mono" style="font-size:11px"><input type="checkbox" data-dp="${d.id}" data-perm="power" ${p.power ? "checked" : ""}> Energía</label>` +
+      `<label class="mono" style="font-size:11px"><input type="checkbox" data-dp="${d.id}" data-perm="macros_edit" ${p.macros_edit ? "checked" : ""}> Editar botones</label>` +
+      `<button class="btn red" data-rv="${d.id}">Quitar</button></div>`;
+  }).join("") || '<p class="mono">Aún no hay móviles vinculados.</p>';
   $$("[data-rv]").forEach((b) => (b.onclick = async () => { await act({ a: "revoke", id: b.dataset.rv }); loadFull(); }));
+  $$("[data-dp]").forEach((cb) => (cb.onchange = async () => { await act({ a: "set_device_perm", id: cb.dataset.dp, perm: cb.dataset.perm, value: cb.checked }); loadFull(); }));
   loadWol();
 }
 $$(".sw[data-k]").forEach((b) => (b.onclick = async () => {
@@ -1059,6 +1082,7 @@ $$(".sw[data-k]").forEach((b) => (b.onclick = async () => {
   if (k === "island") await act({ a: "island", on });
   else if (k === "dock") await act({ a: "dock", on });
   else if (k === "autostart") await act({ a: "autostart", on });
+  else if (k === "lan_enabled") { await act({ a: "lan", on }); await loadFull(); }
   else if (k === "long_notifs") await act({ a: "set", key: "notif_duration", value: on ? 10 : 6 });
   else await act({ a: "set", key: k, value: on });
   load();

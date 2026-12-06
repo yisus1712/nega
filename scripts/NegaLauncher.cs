@@ -56,19 +56,55 @@ static class NegaLauncher
     static void ShowMissingEnv(string pyw)
     {
         System.Windows.Forms.MessageBox.Show(
-            "No se encontró el entorno de Nega en:\n" + pyw + "\n\nVuelve a ejecutar el instalador de Nega.",
+            "No se encontró el runtime de Nega en:\n" + pyw + "\n\nVuelve a ejecutar el instalador de Nega.",
             "Nega", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Error);
+    }
+
+    // Comillas compatibles con CommandLineToArgvW (barra invertida antes de comilla incluida).
+    static string QuoteArg(string a)
+    {
+        if (string.IsNullOrEmpty(a)) return "\"\"";
+        var sb = new StringBuilder("\"");
+        int bs = 0;
+        foreach (char c in a)
+        {
+            if (c == '\\')
+            {
+                bs++;
+            }
+            else if (c == '"')
+            {
+                sb.Append('\\', bs * 2 + 1);
+                sb.Append('"');
+                bs = 0;
+            }
+            else
+            {
+                if (bs > 0) { sb.Append('\\', bs); bs = 0; }
+                sb.Append(c);
+            }
+        }
+        if (bs > 0) sb.Append('\\', bs * 2);
+        sb.Append('"');
+        return sb.ToString();
     }
 
     [STAThread]
     static void Main(string[] args)
     {
         string root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
-        string pyw = Path.Combine(root, ".venv", "Scripts", "pythonw.exe");
+        string pyw = Path.Combine(root, "runtime", "pythonw.exe");
         if (!File.Exists(pyw))
         {
-            ShowMissingEnv(pyw);
-            return;
+            // instalación de desarrollo: el .venv sigue valiendo para arrancar desde el repo
+            string devPyw = Path.Combine(root, ".venv", "Scripts", "pythonw.exe");
+            if (File.Exists(devPyw))
+                pyw = devPyw;
+            else
+            {
+                ShowMissingEnv(pyw);
+                return;
+            }
         }
 
         string pywRun = Alias(pyw);
@@ -77,9 +113,8 @@ static class NegaLauncher
         var sb = new StringBuilder("-m nega");
         foreach (string a in args)
         {
-            sb.Append(" \"");
-            sb.Append(a.Replace("\"", "\\\""));
-            sb.Append("\"");
+            sb.Append(' ');
+            sb.Append(QuoteArg(a));
         }
 
         var psi = new ProcessStartInfo

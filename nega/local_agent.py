@@ -80,23 +80,97 @@ def known_folders(store=None):
     return folders
 
 
+_RISKY_WRITE_EXTS = {
+    ".bat", ".cmd", ".ps1", ".psm1", ".psd1", ".vbs", ".vbe", ".js", ".jse", ".mjs", ".cjs",
+    ".wsf", ".wsh", ".exe", ".msi", ".dll", ".scr", ".lnk", ".reg", ".hta",
+    ".py", ".pyw", ".html", ".htm", ".svg", ".xml", ".json", ".yaml", ".yml",
+    ".ini", ".cfg", ".conf", ".url",
+}
+_SAFE_OPEN_ALIASES = {
+    "explorador": "explorer.exe",
+    "explorer": "explorer.exe",
+    "calculadora": "calc.exe",
+    "calc": "calc.exe",
+    "bloc": "notepad.exe",
+    "notas": "notepad.exe",
+    "notepad": "notepad.exe",
+}
+_SENSITIVE_DIR_MARKERS = (
+    "\\windows\\", "\\program files\\", "\\program files (x86)\\", "\\programdata\\",
+    "\\.ssh\\", "\\.gnupg\\", "\\.aws\\", "\\.kube\\", "\\.docker\\",
+    "\\appdata\\roaming\\microsoft\\windows\\start menu\\programs\\startup",
+)
+_SENSITIVE_FILES = {"config.json", "devices.json", "id_rsa", "id_ed25519", ".env", "credentials"}
+
+
+def _is_allowed_agent_path(rp: Path, store=None, write: bool = False) -> tuple[bool, str]:
+    """Comprueba que la ruta es segura (sin UNC, sin carpetas de sistema/Nega/credenciales)."""
+    raw_s = str(rp)
+    if raw_s.startswith("\\\\") or "\x00" in raw_s:
+        return False, "No se permiten rutas de red UNC o inválidas."
+    try:
+        resolved = rp.resolve(strict=False)
+    except Exception:
+        return False, "No se pudo resolver la ruta."
+    low = str(resolved).lower()
+    app_root = str(Path(__file__).resolve().parent.parent.resolve(strict=False)).lower()
+    kf = known_folders(store)
+    est_dir = str(Path(kf["estante"]).resolve(strict=False)).lower()
+    rec_dir = str(Path(kf["recibidos"]).resolve(strict=False)).lower()
+
+    if low == app_root or low.startswith(app_root + "\\"):
+        if not (low == est_dir or low.startswith(est_dir + "\\") or (not write and (low == rec_dir or low.startswith(rec_dir + "\\")))):
+            return False, f"Ruta protegida de Nega: {resolved}"
+
+    if resolved.name.lower() in _SENSITIVE_FILES and not low.startswith(est_dir + "\\"):
+        return False, f"Archivo de configuración/credencial protegido: {resolved.name}"
+
+    if any(seg in low for seg in _SENSITIVE_DIR_MARKERS):
+        return False, f"Ruta protegida del sistema o credenciales: {resolved}"
+
+    allowed_roots = [
+        kf["desktop"], kf["downloads"], kf["documents"], kf["pictures"],
+        kf["música"], kf["videos"], kf["estante"], kf["recibidos"], kf["temp"],
+    ]
+    for r in allowed_roots:
+        try:
+            rr = Path(r).resolve(strict=False)
+            if resolved == rr or resolved.is_relative_to(rr):
+                return True, ""
+        except Exception:
+            continue
+    if not write and low.startswith(str(kf["home"].resolve(strict=False)).lower() + "\\"):
+        # Lectura limitada fuera de subcarpetas sensibles: solo exigir raíz conocida en escritura,
+        # pero bloquear cualquier carpeta oculta/dotfile y AppData en lectura.
+        if "\\appdata\\" in low or any(part.startswith(".") for part in resolved.parts):
+            return False, f"Ruta privada o AppData protegida: {resolved}"
+        return True, ""
+    return False, f"Ruta fuera de las carpetas permitidas del usuario: {resolved}"
+
+
 def _resolve_path(raw: str, store=None) -> Path:
     """Convierte alias o rutas relativas/Windows ('escritorio/notas.txt', '%TEMP%', 'C:\\...') en Path real."""
     s = os.path.expandvars(str(raw or "").strip().strip("\"'"))
+    if s.startswith("\\\\") or "\x00" in s:
+        raise ValueError("Ruta UNC o nula no permitida")
     kf = known_folders(store)
     if not s:
         return kf["desktop"]
     low = s.replace("\\", "/").lower()
     for alias in sorted(kf.keys(), key=len, reverse=True):
         if low == alias:
-            return kf[alias]
+            return kf[alias].resolve(strict=False)
         if low.startswith(alias + "/"):
             rest = s.replace("\\", "/")[len(alias) + 1 :]
-            return kf[alias] / rest
+            if ".." in Path(rest).parts:
+                raise ValueError("Traversal '..' no permitido")
+            return (kf[alias] / rest).resolve(strict=False)
     p = Path(s).expanduser()
     if not p.is_absolute():
-        return kf["desktop"] / p
-    return p
+        if ".." in p.parts:
+            raise ValueError("Traversal '..' no permitido")
+        return (kf["desktop"] / p).resolve(strict=False)
+    return p.resolve(strict=False)
 
 
 def _is_file_locked(path: Path):
@@ -349,26 +423,11 @@ def _close_app(app_name: str, discard_changes: bool = False):
     if res.returncode != 0 and not discard_changes:
         res = subprocess.run(["taskkill", "/F", "/IM", exe], capture_output=True, text=True, **kw)
 
-    cleared_tabs = 0
     if exe.lower() == "notepad.exe" and discard_changes:
-        local_app = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
-        pkgs = local_app / "Packages"
-        if pkgs.is_dir():
-            for pkg in pkgs.glob("Microsoft.WindowsNotepad_*"):
-                for sub in ("TabState", "WindowState"):
-                    d = pkg / "LocalState" / sub
-                    if d.is_dir():
-                        for f in d.iterdir():
-                            try:
-                                if f.is_file():
-                                    f.unlink()
-                                    cleared_tabs += 1
-                            except OSError:
-                                pass
+        return False, "Descartar sesiones internas de Notepad requiere confirmación manual; cerrando solo la ventana."
 
-    if res.returncode == 0 or cleared_tabs > 0:
-        extra = f" y descarté {cleared_tabs} estado(s) de pestaña sin guardar" if cleared_tabs else (" (cambios descartados)" if discard_changes else "")
-        return True, f"Listo: cerré `{exe}`{extra}."
+    if res.returncode == 0:
+        return True, f"Listo: cerré `{exe}`."
     err = (res.stderr or res.stdout or "").strip()
     if "no se encontró" in err.lower() or "not found" in err.lower():
         return False, f"`{exe}` no estaba abierto."
@@ -753,8 +812,57 @@ class LocalAgentManager:
             finally:
                 self.busy = False
 
+    def _write_or_confirm(self, p: Path, content: str, append: bool):
+        kf = known_folders(self.store)
+        try:
+            rp = p.resolve(strict=False)
+        except Exception:
+            rp = p
+        ok_p, err_p = _is_allowed_agent_path(rp, self.store, write=True)
+        if not ok_p:
+            return {"error": err_p}, None
+        safe_roots = [
+            kf["desktop"], kf["downloads"], kf["documents"],
+            kf["pictures"], kf["estante"], kf["temp"],
+        ]
+        in_safe_dir = False
+        for r in safe_roots:
+            try:
+                rr = Path(r).resolve(strict=False)
+                if rp == rr or rp.is_relative_to(rr):
+                    in_safe_dir = True
+                    break
+            except Exception:
+                pass
+        risky_ext = rp.suffix.lower() in _RISKY_WRITE_EXTS
+        if not in_safe_dir or risky_ext:
+            pending = {
+                "id": uuid.uuid4().hex[:8],
+                "action": "write",
+                "title": f"Escribir {rp.name}",
+                "summary": f"{'Añadir a' if append else 'Crear/sobrescribir'} {rp}",
+                "path": rp,
+                "content": content,
+                "append": append,
+                "items": [rp],
+            }
+            return {"pending_confirm": True, "path": str(rp), "summary": pending["summary"]}, pending
+        rp.parent.mkdir(parents=True, exist_ok=True)
+        if append and rp.exists():
+            with open(rp, "a", encoding="utf-8") as f:
+                f.write(content)
+        else:
+            rp.write_text(content, encoding="utf-8")
+        return {"ok": True, "path": str(rp), "bytes": len(content.encode("utf-8"))}, None
+
     def _run_tool(self, name: str, args: dict):
         """Ejecuta herramientas reales de Windows de forma síncrona (y devuelve JSON + posible pending)."""
+        try:
+            return self._run_tool_inner(name, args)
+        except ValueError as e:
+            return {"error": str(e)}, None
+
+    def _run_tool_inner(self, name: str, args: dict):
         kf = known_folders(self.store)
         if name == "get_windows_paths":
             return {
@@ -774,6 +882,9 @@ class LocalAgentManager:
 
         if name == "fs_list":
             p = _resolve_path(args.get("path", ""), self.store)
+            ok_p, err_p = _is_allowed_agent_path(p, self.store, write=False)
+            if not ok_p:
+                return {"error": err_p}, None
             if not p.exists() or not p.is_dir():
                 return {"error": f"No existe la carpeta: {p}"}, None
             ext = str(args.get("ext") or "").lower().strip()
@@ -799,77 +910,46 @@ class LocalAgentManager:
 
         if name == "fs_read":
             p = _resolve_path(args.get("path", ""), self.store)
+            ok_p, err_p = _is_allowed_agent_path(p, self.store, write=False)
+            if not ok_p:
+                return {"error": err_p}, None
             if not p.is_file():
                 return {"error": f"No existe el archivo: {p}"}, None
             try:
                 txt = p.read_text("utf-8", errors="replace")[:8000]
                 return {"path": str(p), "content": txt}, None
-            except Exception as e:
-                return {"error": str(e)}, None
+            except Exception:
+                return {"error": "No se pudo leer el archivo solicitado."}, None
 
         if name == "fs_write":
             p = _resolve_path(args.get("path", ""), self.store)
-            try:
-                rp = p.resolve()
-            except Exception:
-                rp = p
-            content = str(args.get("content") or "")
-            append = bool(args.get("append"))
-            safe_roots = [
-                kf["desktop"], kf["downloads"], kf["documents"],
-                kf["pictures"], kf["estante"], kf["temp"],
-            ]
-            in_safe_dir = False
-            for r in safe_roots:
-                try:
-                    if rp.is_relative_to(Path(r).resolve()):
-                        in_safe_dir = True
-                        break
-                except Exception:
-                    pass
-            risky_ext = rp.suffix.lower() in {
-                ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
-                ".wsf", ".wsh", ".exe", ".msi", ".dll", ".scr", ".lnk", ".reg", ".hta",
-            }
-            low_p = str(rp).lower()
-            sys_path = any(seg in low_p for seg in (
-                "\\windows\\", "\\program files", "\\startup", "\\programdata\\",
-                str(Path(__file__).resolve().parent.parent).lower(),
-            ))
-            if sys_path and not rp.is_relative_to(Path(kf["estante"]).resolve()):
-                return {"error": f"Ruta protegida del sistema o aplicación: {rp}"}, None
-            if not in_safe_dir or risky_ext:
-                pending = {
-                    "id": uuid.uuid4().hex[:8],
-                    "action": "write",
-                    "title": f"Escribir {rp.name}",
-                    "summary": f"{'Añadir a' if append else 'Crear/sobrescribir'} {rp}",
-                    "path": rp,
-                    "content": content,
-                    "append": append,
-                    "items": [rp],
-                }
-                return {"pending_confirm": True, "path": str(rp), "summary": pending["summary"]}, pending
-            p.parent.mkdir(parents=True, exist_ok=True)
-            if append and p.exists():
-                with open(p, "a", encoding="utf-8") as f:
-                    f.write(content)
-            else:
-                p.write_text(content, encoding="utf-8")
-            return {"ok": True, "path": str(p), "bytes": len(content.encode("utf-8"))}, None
+            return self._write_or_confirm(p, str(args.get("content") or ""), bool(args.get("append")))
 
         if name == "fs_mkdir":
             p = _resolve_path(args.get("path", ""), self.store)
+            ok_p, err_p = _is_allowed_agent_path(p, self.store, write=True)
+            if not ok_p:
+                return {"error": err_p}, None
             p.mkdir(parents=True, exist_ok=True)
             return {"ok": True, "path": str(p)}, None
 
         if name == "fs_move":
             srcs = [_resolve_path(x, self.store) for x in (args.get("sources") or [])]
-            valid = [s for s in srcs if s.exists()]
+            valid = []
+            for s in srcs:
+                if s.exists():
+                    ok_s, err_s = _is_allowed_agent_path(s, self.store, write=True)
+                    if not ok_s:
+                        return {"error": err_s}, None
+                    valid.append(s)
             dst = _resolve_path(args.get("dest_dir", ""), self.store)
+            ok_d, err_d = _is_allowed_agent_path(dst, self.store, write=True)
+            if not ok_d:
+                return {"error": err_d}, None
             if not valid:
                 return {"error": "No se encontraron archivos origen válidos."}, None
-            if len(valid) <= 2:
+            has_risky = any(s.is_file() and s.suffix.lower() in _RISKY_WRITE_EXTS for s in valid)
+            if len(valid) <= 2 and not has_risky:
                 dst.mkdir(parents=True, exist_ok=True)
                 for s in valid:
                     shutil.move(str(s), str(_unique_path(dst / s.name)))
@@ -886,7 +966,13 @@ class LocalAgentManager:
 
         if name == "fs_recycle":
             paths = [_resolve_path(x, self.store) for x in (args.get("paths") or [])]
-            valid = [p for p in paths if p.exists()]
+            valid = []
+            for p in paths:
+                if p.exists():
+                    ok_r, err_r = _is_allowed_agent_path(p, self.store, write=True)
+                    if not ok_r:
+                        return {"error": err_r}, None
+                    valid.append(p)
             if not valid:
                 return {"error": "No encontré esos archivos para borrar."}, None
             total = sum((p.stat().st_size for p in valid if p.is_file()), 0)
@@ -907,14 +993,23 @@ class LocalAgentManager:
 
         if name == "open_path":
             t = str(args.get("target") or "").strip()
+            if t.lower() in _SAFE_OPEN_ALIASES:
+                cmd_t = _SAFE_OPEN_ALIASES[t.lower()]
+                os.startfile(cmd_t)
+                return {"ok": True, "opened": cmd_t}, None
             p = _resolve_path(t, self.store)
-            if p.exists():
+            ok_o, err_o = _is_allowed_agent_path(p, self.store, write=False)
+            if not ok_o:
+                return {"error": err_o}, None
+            if not p.exists():
+                return {"error": f"No existe ni está permitido abrir: {t}"}, None
+            if p.is_dir():
                 os.startfile(str(p))
                 return {"ok": True, "opened": str(p)}, None
-            aliases = {"explorador": "explorer.exe", "explorer": "explorer.exe", "calculadora": "calc.exe", "bloc": "notepad.exe", "notepad": "notepad.exe"}
-            cmd_t = aliases.get(t.lower(), t)
-            os.startfile(cmd_t)
-            return {"ok": True, "opened": cmd_t}, None
+            if p.suffix.lower() in _RISKY_WRITE_EXTS:
+                return {"error": f"Por seguridad no ejecuto archivos {p.suffix} directamente."}, None
+            os.startfile(str(p))
+            return {"ok": True, "opened": str(p)}, None
 
         if name == "close_app":
             ok, msg = _close_app(str(args.get("app") or ""), bool(args.get("discard_changes", False)))
@@ -1100,7 +1195,11 @@ class LocalAgentManager:
             if body and body.lower().startswith(Path(fname).name.lower()):
                 body = ""
             out_path = _unique_path(folder / fname)
-            out_path.write_text(body, encoding="utf-8")
+            res_w, pend_w = self._write_or_confirm(out_path, body, False)
+            if pend_w:
+                return f"Crear `{out_path.name}` requiere confirmación por seguridad. Pulsa Confirmar.", pend_w
+            if res_w.get("error"):
+                return res_w["error"], None
             return f"Archivo creado rápido en: `{out_path}`", None
 
         # 3. Crear carpeta nueva
@@ -1188,6 +1287,11 @@ class LocalAgentManager:
         if re.search(r"\b(abre|abrir)\b", low):
             paths = _extract_paths(text, self.store)
             if paths and paths[0].exists():
+                ok_o, err_o = _is_allowed_agent_path(paths[0], self.store, write=False)
+                if not ok_o:
+                    return err_o, None
+                if paths[0].is_file() and paths[0].suffix.lower() in _RISKY_WRITE_EXTS:
+                    return f"Por seguridad no abro archivos ejecutables o scripts `{paths[0].name}`.", None
                 os.startfile(str(paths[0]))
                 return f"Abriendo `{paths[0]}`.", None
             app_aliases = {"explorador": "explorer.exe", "calculadora": "calc.exe", "bloc": "notepad.exe", "notas": "notepad.exe", "temp": str(kf["temp"])}

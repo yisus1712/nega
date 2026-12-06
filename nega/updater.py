@@ -248,7 +248,8 @@ function Relanzar {
     try { Start-Process -FilePath $exePath -ArgumentList $argsList -WorkingDirectory $AppRoot; Log "relanzado exe" }
     catch { Log ("no pude relanzar el exe: " + $_) }
   } else {
-    $pyw = Join-Path $AppRoot ".venv\Scripts\pythonw.exe"
+    $pyw = Join-Path $AppRoot "runtime\pythonw.exe"
+    if (-not (Test-Path $pyw)) { $pyw = Join-Path $AppRoot ".venv\Scripts\pythonw.exe" }
     if (-not (Test-Path $pyw)) { $pyw = Join-Path $AppRoot ".venv\Scripts\python.exe" }
     if (Test-Path $pyw) {
       Start-Process -FilePath $pyw -ArgumentList (@("-m", "nega") + $argsList) -WorkingDirectory $AppRoot -WindowStyle Hidden
@@ -263,14 +264,23 @@ for ($i = 0; $i -lt 40; $i++) {
   Start-Sleep -Milliseconds 250
 }
 
-# 2. Cerrar restos que puedan bloquear archivos de la app
+# 2. Cerrar solo procesos propios de Nega dentro de AppRoot (nunca procesos ajenos)
 $prefix = ($AppRoot.TrimEnd('\') + '\').ToLowerInvariant()
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | ForEach-Object {
-  $exe = $_.ExecutablePath
-  $cl = $_.CommandLine
-  if (($exe -and $exe.ToLowerInvariant().StartsWith($prefix)) -or ($cl -and $cl.ToLowerInvariant().Contains($prefix))) {
-    if ($_.ProcessId -ne $PID) { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }
+  $exe = if ($_.ExecutablePath) { $_.ExecutablePath.ToLowerInvariant() } else { "" }
+  $cl = if ($_.CommandLine) { $_.CommandLine.ToLowerInvariant() } else { "" }
+  $isOwn = $false
+  if ($exe -eq ($prefix + "nega.exe")) { $isOwn = $true }
+  elseif ($exe -eq ($prefix + "isla\node_modules\electron\dist\electron.exe") -and $cl -match "--port=") { $isOwn = $true }
+  elseif (($exe -eq ($prefix + "runtime\python.exe") -or $exe -eq ($prefix + "runtime\pythonw.exe") -or $exe -eq ($prefix + ".venv\scripts\python.exe") -or $exe -eq ($prefix + ".venv\scripts\pythonw.exe")) -and $cl -match "-m\s+nega") { $isOwn = $true }
+  if ($isOwn -and $_.ProcessId -ne $PID) {
+    try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
   }
+}
+$pyRestore = Join-Path $AppRoot "runtime\pythonw.exe"
+if (-not (Test-Path $pyRestore)) { $pyRestore = Join-Path $AppRoot ".venv\Scripts\pythonw.exe" }
+if (Test-Path $pyRestore) {
+  try { Start-Process -FilePath $pyRestore -ArgumentList @("-m","nega.watchdog","--restore-now") -WorkingDirectory $AppRoot -WindowStyle Hidden -Wait } catch {}
 }
 
 # 3. Esperar a que el puerto quede libre

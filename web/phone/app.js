@@ -793,6 +793,10 @@ function copyLocal(text) {
   return Promise.resolve();
 }
 async function loadClips() {
+  if (window.info && window.info.remoteClip === false) {
+    $("#clips").innerHTML = `<p class="muted">Portapapeles remoto desactivado en el PC.</p>`;
+    return;
+  }
   try {
     const items = await api("/api/clip").then((r) => r.json());
     fill($("#clips"), items.slice(0, 40).map((it) => {
@@ -1273,7 +1277,7 @@ async function start() {
   if (!ws || ws.readyState !== 1) showSplash();
   try {
     const info = await api("/api/info").then((r) => r.json());
-    macros = info.macros; $("#host").textContent = info.host; window.info.lyrics = info.lyrics; $("#ver").textContent = `Nega ${info.version} · ${info.device}`;
+    macros = info.macros; $("#host").textContent = info.host; window.info.lyrics = info.lyrics; window.info.remoteClip = !!info.remoteClip; $("#ver").textContent = `Nega ${info.version} · ${info.device}`;
     window.info.camPort = info.camPort;
     if (info.wol && info.wol.mac) {
       LS.set("wol", info.wol);

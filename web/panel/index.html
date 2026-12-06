@@ -53,15 +53,18 @@
   <h1>Nega</h1>
   <span id="conn" class="pill">0 móviles conectados</span>
   <span id="stat" class="pill"></span>
+  <a href="/ajustes" class="small" style="text-decoration:none;color:var(--text);background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:6px 10px">Ajustes</a>
+  <button id="pquit" class="small danger">Salir de Nega</button>
 </header>
 <main>
   <div class="col">
     <section class="card">
-      <h2>Vincular un móvil</h2>
+      <h2>Vincular un móvil <span class="sp"></span><button class="small" id="lan-toggle">Activar Wi-Fi (HTTPS)</button></h2>
+      <p id="lan-warn" class="muted" style="margin:0 0 10px">Por seguridad, Nega solo escucha en 127.0.0.1 hasta que actives el acceso Wi-Fi (HTTPS).</p>
       <div class="qr" id="qr"></div>
       <div class="code" id="code">------</div>
       <p class="muted" style="text-align:center;margin:0" id="exp"></p>
-      <p style="margin:14px 0 4px">1. Conecta el móvil a la misma Wi-Fi que este PC.<br>2. Escanea el código QR con la cámara. O abre esta dirección y escribe el código:</p>
+      <p style="margin:14px 0 4px">1. Conecta el móvil a la misma Wi-Fi que este PC.<br>2. Escanea el código QR con la cámara (acepta el certificado local HTTPS la primera vez) o abre:</p>
       <div id="urls" class="url"></div>
       <p style="margin:10px 0 0"><button id="newcode">Código nuevo</button></p>
       <p class="muted" style="margin-top:10px">Truco: en el móvil, “Añadir a pantalla de inicio” deja Nega como una app más.</p>
@@ -150,10 +153,16 @@ async function refresh() {
   let s;
   try { s = await fetch("/api/local/state").then(r => r.json()); }
   catch { $("#conn").textContent = "Nega no responde"; $("#conn").className = "pill"; return; }
-  if (s.url !== lastQR) { $("#qr").innerHTML = s.qr; lastQR = s.url; }
-  $("#code").textContent = s.code.replace(/(\d{3})(\d{3})/, "$1 $2");
-  $("#exp").textContent = `Caduca en ${Math.max(0, Math.round((s.expires - Date.now()/1000)/60))} min · sirve una vez`;
-  $("#urls").innerHTML = s.urls.map(u => esc(u.split("#")[0])).join("<br>");
+  const lanOn = !!s.lanEnabled;
+  $("#lan-toggle").textContent = lanOn ? "Desactivar Wi-Fi" : "Activar Wi-Fi (HTTPS)";
+  $("#lan-toggle").className = "small" + (lanOn ? " danger" : " primary");
+  $("#lan-warn").style.display = lanOn ? "none" : "";
+  $("#qr").style.display = lanOn ? "" : "none";
+  $("#newcode").disabled = !lanOn;
+  if (lanOn && s.url !== lastQR) { $("#qr").innerHTML = s.qr; lastQR = s.url; }
+  $("#code").textContent = lanOn && s.code ? s.code.replace(/(\d{3})(\d{3})/, "$1 $2") : "DESACTIVADO";
+  $("#exp").textContent = lanOn ? `Caduca en ${Math.max(0, Math.round((s.expires - Date.now()/1000)/60))} min · sirve una vez` : "Acceso LAN cerrado (solo 127.0.0.1)";
+  $("#urls").innerHTML = lanOn ? s.urls.map(u => esc(u.split("#")[0])).join("<br>") : "";
   $("#conn").textContent = `${s.connected} móvil${s.connected === 1 ? "" : "es"} conectado${s.connected === 1 ? "" : "s"}`;
   $("#conn").className = "pill" + (s.connected ? " ok" : "");
   if (s.stats) $("#stat").textContent = `${s.stats.host} · CPU ${Math.round(s.stats.cpu)}% · RAM ${Math.round(s.stats.ram)}%`;
@@ -212,6 +221,13 @@ document.addEventListener("click", async (e) => {
 });
 $("#clipclear").onclick = async () => { await fetch("/api/clip", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ clear:true }) }); files(); };
 $("#newcode").onclick = async () => { await act({ a:"newcode" }); refresh(); };
+$("#lan-toggle").onclick = async () => {
+  const isOff = $("#lan-toggle").textContent.includes("Activar");
+  await act({ a:"lan", on: isOff });
+  lastQR = "";
+  refresh();
+};
+$("#pquit").onclick = async () => { if (confirm("¿Cerrar Nega y restaurar la barra de tareas de Windows?")) await act({ a:"quit" }); };
 $("#island").onchange = () => act({ a:"island", on: $("#island").checked });
 $("#pvol").oninput = () => { $("#pvolv").textContent = $("#pvol").value + "%"; clearTimeout(window._vt); window._vt = setTimeout(() => act({ a:"volume", v:+$("#pvol").value }), 80); };
 $("#pmute").onclick = async () => { await act({ a:"mute" }); refresh(); };

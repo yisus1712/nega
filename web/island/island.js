@@ -2285,13 +2285,15 @@ function renderLauncher() {
 
 /* ---------- móvil ---------- */
 async function loadFull() {
-  try { const full = await api("/api/local/state").then((r) => r.json()); $("#p-qr").src = full.qrPng; renderPhone(full); } catch {}
+  try { const full = await api("/api/local/state").then((r) => r.json()); if (full.qrPng) $("#p-qr").src = full.qrPng; renderPhone(full); } catch {}
 }
 setInterval(() => { if (open && tab === "phone") loadFull(); }, 8000);
 function renderPhoneLite() { renderPhone(S); }
 function renderPhone(s) {
-  $("#p-code").textContent = (s.code || "").replace(/(\d{3})(\d{3})/, "$1 $2");
-  $("#p-url").textContent = (s.url || "").split("#")[0];
+  const lanOn = !!s.lanEnabled;
+  $("#p-qr").style.display = lanOn ? "" : "none";
+  $("#p-code").textContent = lanOn ? (s.code || "").replace(/(\d{3})(\d{3})/, "$1 $2") : "LAN OFF";
+  $("#p-url").textContent = lanOn ? (s.url || "").split("#")[0] : "Acceso Wi-Fi desactivado (solo 127.0.0.1). Actívalo en Ajustes → Móvil.";
   $("#p-devs").innerHTML = (s.devices || []).map((d) => `<span class="chip">📱 ${esc(d.name)}</span>`).join("") + `<span class="chip">${s.connected || 0} conectado(s)</span>`;
   const rec = s.receivedFiles || [];
   $("#p-rec-h").style.display = rec.length ? "" : "none";

@@ -1,4 +1,6 @@
 """Configuración, móviles vinculados y carpetas."""
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -11,6 +13,14 @@ APPDATA = ROOT / "datos"
 CONFIG_FILE = APPDATA / "config.json"
 DEVICES_FILE = APPDATA / "devices.json"
 BASE = ROOT / "datos"
+
+# Presets seguros: el móvil puede pedir estos destinos, nunca rutas ni URLs arbitrarias.
+SAFE_MACRO_PRESETS = {
+    "explorer": "explorer.exe",
+    "notepad": "notepad.exe",
+    "calc": "calc.exe",
+    "browser": "https://www.google.com",
+}
 
 DEFAULT_MACROS = [
     # grupo, etiqueta, icono, acciones
@@ -35,14 +45,19 @@ DEFAULT_MACROS = [
     {"group": "work", "label": "Deshacer", "icon": "↶", "actions": [{"keys": "ctrl+z"}]},
     {"group": "work", "label": "Administrador de tareas", "icon": "📊", "actions": [{"keys": "ctrl+shift+esc"}]},
     {"group": "work", "label": "Cerrar ventana", "icon": "✖", "actions": [{"keys": "alt+f4"}]},
-    {"group": "apps", "label": "Explorador", "icon": "📁", "actions": [{"open": "explorer.exe"}]},
-    {"group": "apps", "label": "Navegador", "icon": "🌐", "actions": [{"url": "https://www.google.com"}]},
-    {"group": "apps", "label": "Bloc de notas", "icon": "📝", "actions": [{"open": "notepad.exe"}]},
-    {"group": "apps", "label": "Calculadora", "icon": "🧮", "actions": [{"open": "calc.exe"}]},
+    {"group": "apps", "label": "Explorador", "icon": "📁", "actions": [{"preset": "explorer"}]},
+    {"group": "apps", "label": "Navegador", "icon": "🌐", "actions": [{"preset": "browser"}]},
+    {"group": "apps", "label": "Bloc de notas", "icon": "📝", "actions": [{"preset": "notepad"}]},
+    {"group": "apps", "label": "Calculadora", "icon": "🧮", "actions": [{"preset": "calc"}]},
 ]
 
 DEFAULTS = {
     "port": 8765,
+    # seguridad móvil: la LAN va apagada hasta que el usuario la active a mano
+    "lan_enabled": False,
+    "lan_port": 8766,
+    "remote_clip_enabled": False,
+    "token_ttl_days": 7,
     "auto_update": True,          # se actualiza sola desde GitHub
     "auto_update_delay": 60,      # segundos de aviso antes de aplicar
     "update_repo": "yisus1712/nega",   # "usuario/repo"; vacío = se lee del remoto git
@@ -272,35 +287,130 @@ class Store:
         with _lock:
             _write(DEVICES_FILE, dict(self.devices))
 
-    def add_device(self, name):
+    @staticmethod
+    def _hash_token(token: str) -> str:
+        return "sha256:" + hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _default_perms(overrides: dict | None = None) -> dict:
+        """Permisos mínimos: ver y controlar sí; portapapeles, macros y energía no."""
+        base = {
+            "control": True,
+            "screen": True,
+            "files": True,
+            "clipboard": False,
+            "macros_edit": False,
+            "power": False,
+        }
+        if isinstance(overrides, dict):
+            for k in list(base):
+                if k in overrides:
+                    base[k] = bool(overrides[k])
+        return base
+
+    def add_device(self, name, perms=None, ttl_days=None):
         token = secrets.token_urlsafe(32)
+        now = time.time()
+        days = int(ttl_days if ttl_days is not None else self.config.get("token_ttl_days", 7) or 7)
+        days = max(1, min(30, days))
+        entry = {
+            "id": secrets.token_hex(4),
+            "name": (str(name or "").strip()[:40] or "Móvil"),
+            "added": now,
+            "last": now,
+            "expires": now + days * 86400,
+            "perms": self._default_perms(perms),
+        }
+        key = self._hash_token(token)
         with _lock:
-            self.devices[token] = {"id": secrets.token_hex(4), "name": name[:40] or "Móvil",
-                                   "added": time.time(), "last": time.time()}
+            self.devices[key] = entry
             _write(DEVICES_FILE, dict(self.devices))
         return token
 
     def check(self, token):
+        if not token or not isinstance(token, str):
+            return None
+        hashed = self._hash_token(token)
+        now = time.time()
         with _lock:
-            d = self.devices.get(token or "")
-            if d and time.time() - d.get("last", 0) > 60:
-                d["last"] = time.time()
+            matched_key = None
+            d = None
+            for k, val in list(self.devices.items()):
+                if k.startswith("sha256:"):
+                    if hmac.compare_digest(k, hashed):
+                        matched_key, d = k, val
+                        break
+                elif hmac.compare_digest(k, token):
+                    # Token heredado en claro: se migra a hash sin pedir nada al usuario
+                    matched_key, d = hashed, val
+                    del self.devices[k]
+                    self.devices[hashed] = d
+                    _write(DEVICES_FILE, dict(self.devices))
+                    break
+            if not d:
+                return None
+            exp = d.get("expires")
+            if exp and now > float(exp):
+                self.devices.pop(matched_key, None)
                 _write(DEVICES_FILE, dict(self.devices))
-            return dict(d) if d else None
+                return None
+            dirty = False
+            if "perms" not in d or not isinstance(d["perms"], dict):
+                d["perms"] = self._default_perms()
+                dirty = True
+            if now - d.get("last", 0) > 60:
+                d["last"] = now
+                dirty = True
+            if dirty:
+                _write(DEVICES_FILE, dict(self.devices))
+            out = dict(d)
+            out["perms"] = self._default_perms(d.get("perms"))
+            return out
+
+    def set_device_perm(self, dev_id, perm, val):
+        if perm not in ("control", "screen", "files", "clipboard", "macros_edit", "power"):
+            return False
+        with _lock:
+            for d in self.devices.values():
+                if d.get("id") == dev_id:
+                    perms = self._default_perms(d.get("perms"))
+                    perms[perm] = bool(val)
+                    d["perms"] = perms
+                    _write(DEVICES_FILE, dict(self.devices))
+                    return True
+        return False
 
     def revoke(self, dev_id):
         with _lock:
             self.devices = {t: d for t, d in self.devices.items() if d["id"] != dev_id}
             _write(DEVICES_FILE, dict(self.devices))
 
-    def set_macros(self, macros):
+    def set_macros(self, macros, allow_local_only=False):
+        if not isinstance(macros, list):
+            raise ValueError("Formato de macros inválido")
+        allowed_keys = ("keys", "text", "wait", "preset") + (("open", "url") if allow_local_only else ())
         clean = []
         for m in macros[:200]:
+            if not isinstance(m, dict):
+                continue
             acts = []
             for a in (m.get("actions") or [])[:20]:
-                k = next((k for k in ("keys", "text", "open", "url", "wait") if k in a), None)
-                if k:
-                    acts.append({k: a[k]})
+                if not isinstance(a, dict):
+                    continue
+                if not allow_local_only and ("open" in a or "url" in a):
+                    raise ValueError("Las macros remotas no pueden abrir ejecutables ni URLs arbitrarias")
+                k = next((k for k in allowed_keys if k in a), None)
+                if not k:
+                    continue
+                v = a[k]
+                if k == "preset":
+                    if str(v) not in SAFE_MACRO_PRESETS:
+                        raise ValueError(f"Preset no permitido: {v}")
+                    acts.append({"preset": str(v)})
+                elif k == "wait":
+                    acts.append({"wait": max(0, min(10000, int(v)))})
+                elif k in ("keys", "text", "open", "url"):
+                    acts.append({k: str(v)[:1000]})
             clean.append({"id": str(m.get("id") or secrets.token_hex(4))[:12],
                           "group": str(m.get("group") or "custom")[:20],
                           "label": str(m.get("label") or "Botón")[:40],

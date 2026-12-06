@@ -50,11 +50,24 @@ class BackendLogicTests(unittest.TestCase):
                 st.config["received_dir"] = str(tp / "Recibidos")
                 tok = st.add_device("iPhone Test")
                 self.assertTrue(isinstance(tok, str) and len(tok) >= 20)
+                raw_dev_json = (tp / "devices.json").read_text("utf-8")
+                self.assertNotIn(tok, raw_dev_json)
+                self.assertIn("sha256:", raw_dev_json)
                 dev = st.check(tok)
                 self.assertIsNotNone(dev)
                 self.assertEqual(dev["name"], "iPhone Test")
-                st.revoke(dev["id"])
+                self.assertFalse(dev["perms"]["clipboard"])
+                self.assertFalse(dev["perms"]["power"])
+                self.assertFalse(dev["perms"]["macros_edit"])
+                # Expiración real de token
+                for v in st.devices.values():
+                    v["expires"] = 1.0
                 self.assertIsNone(st.check(tok))
+                st2 = store.Store()
+                tok2 = st2.add_device("iPhone 2")
+                dev2 = st2.check(tok2)
+                st2.revoke(dev2["id"])
+                self.assertIsNone(st2.check(tok2))
 
     def test_activity_pop_done_exports(self):
         with activity._EXPORT_LOCK:
@@ -109,14 +122,22 @@ class AgentLockAndApproveTests(unittest.IsolatedAsyncioTestCase):
 
 class ServerContractsTests(AioHTTPTestCase):
     async def get_application(self):
+        from nega import tray_native
         self._tmp = tempfile.TemporaryDirectory()
         tp = Path(self._tmp.name)
         self._patches = [
+            # el Estante y Recibidos por defecto cuelgan de la raíz real: se aislan también
+            patch.dict(store.DEFAULTS, {
+                "shelf_dir": str(tp / "Estante"),
+                "received_dir": str(tp / "Recibidos"),
+            }),
             patch.object(store, "APPDATA", tp),
             patch.object(store, "CONFIG_FILE", tp / "config.json"),
             patch.object(store, "DEVICES_FILE", tp / "devices.json"),
             patch.object(local_agent, "DATA_DIR", tp),
             patch.object(local_agent, "HISTORY_FILE", tp / "mascot_history.json"),
+            patch.object(tray_native, "_LOG_PATH", tp / "tray_native.log"),
+            patch.object(server.taskbar, "_LOG", tp / "taskbar.log"),
             patch("nega.clip.History.start"),
         ]
         for p in self._patches:
@@ -170,6 +191,7 @@ class ServerContractsTests(AioHTTPTestCase):
 
     async def test_ws_revoked_closes_remote_client(self):
         import asyncio
+        self.srv.store.config["lan_enabled"] = True
         tok = self.srv.store.add_device("PhoneWS")
         dev = self.srv.store.check(tok)
         orig_is_local = server._is_local
@@ -288,7 +310,7 @@ class ServerContractsTests(AioHTTPTestCase):
         self.srv.port = 18777
         with patch("nega.server.web.TCPSite", return_value=new_site) as m_tcp:
             await self.srv._ensure_http_listening()
-        m_tcp.assert_called_once_with(self.srv._runner, "0.0.0.0", 18777)
+        m_tcp.assert_called_once_with(self.srv._runner, "127.0.0.1", 18777)
         new_site.start.assert_awaited_once()
         self.assertIs(self.srv._site, new_site)
 

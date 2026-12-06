@@ -116,14 +116,22 @@ class SecurityHelpersTests(unittest.TestCase):
 
 class ServerSecurityHttpTests(AioHTTPTestCase):
     async def get_application(self):
+        from nega import tray_native
         self._tmp = tempfile.TemporaryDirectory()
         tp = Path(self._tmp.name)
         self._patches = [
+            # el Estante y Recibidos por defecto cuelgan de la raíz real: se aislan también
+            patch.dict(store.DEFAULTS, {
+                "shelf_dir": str(tp / "Estante"),
+                "received_dir": str(tp / "Recibidos"),
+            }),
             patch.object(store, "APPDATA", tp),
             patch.object(store, "CONFIG_FILE", tp / "config.json"),
             patch.object(store, "DEVICES_FILE", tp / "devices.json"),
             patch.object(local_agent, "DATA_DIR", tp),
             patch.object(local_agent, "HISTORY_FILE", tp / "mascot_history.json"),
+            patch.object(tray_native, "_LOG_PATH", tp / "tray_native.log"),
+            patch.object(server.taskbar, "_LOG", tp / "taskbar.log"),
             patch("nega.clip.History.start"),
             patch("nega.server.system.screenshot_to_shelf"),
         ]
@@ -146,11 +154,15 @@ class ServerSecurityHttpTests(AioHTTPTestCase):
         r2 = await self.client.get(r"/api/appicon?p=..\..\Windows\System32\cmd.exe")
         self.assertEqual(r2.status, 404)
 
-    async def test_api_pair_invalid_json_and_cooldown(self):
+    async def test_api_pair_requires_lan_opt_in_and_rate_limits(self):
+        r_off = await self.client.post("/api/pair", json={"code": self.srv.current_code(), "name": "Test"})
+        self.assertEqual(r_off.status, 403)
+
+        self.srv.store.config["lan_enabled"] = True
         r_bad = await self.client.post("/api/pair", data="{bad", headers={"Content-Type": "application/json"})
         self.assertEqual(r_bad.status, 400)
 
-        for _ in range(8):
+        for _ in range(5):
             r = await self.client.post("/api/pair", json={"code": "000000", "name": "Test"})
             self.assertEqual(r.status, 403)
         r_limit = await self.client.post("/api/pair", json={"code": "000000", "name": "Test"})
@@ -160,10 +172,138 @@ class ServerSecurityHttpTests(AioHTTPTestCase):
         self.srv.store.config["obs_pw"] = "SecretoMuyFuerte123"
         r = await self.client.get("/api/local/state?lite=1")
         self.assertEqual(r.status, 200)
+        self.assertIn("Content-Security-Policy", r.headers)
+        self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
         data = await r.json()
         self.assertEqual(data.get("obsPw"), "")
         self.assertTrue(data.get("hasObsPw"))
+        self.assertFalse(data.get("lanEnabled"))
         self.assertNotIn("SecretoMuyFuerte123", json.dumps(data))
+
+    async def test_remote_shelf_delete_clip_macros_and_rce_blocked(self):
+        self.srv.store.config["lan_enabled"] = True
+        tok = self.srv.store.add_device("PhoneSec")
+        dev = self.srv.store.check(tok)
+        shelf_file = self.srv.store.shelf / "importante.txt"
+        shelf_file.write_text("no borrar", "utf-8")
+        orig_is_local = server._is_local
+        with patch.object(server, "_is_local", return_value=False):
+            r_del = await self.client.delete("/api/files/shelf/importante.txt", headers={"X-Token": tok})
+            self.assertEqual(r_del.status, 403)
+            self.assertTrue(shelf_file.is_file())
+
+            # Portapapeles remoto deshabilitado por defecto
+            r_clip = await self.client.get("/api/clip", headers={"X-Token": tok})
+            self.assertEqual(r_clip.status, 403)
+
+            # Incluso si global está activo pero el dispositivo no tiene permiso clipboard
+            self.srv.store.config["remote_clip_enabled"] = True
+            r_clip2 = await self.client.get("/api/clip", headers={"X-Token": tok})
+            self.assertEqual(r_clip2.status, 403)
+
+            # Con permiso clipboard activo, archivo sensible/ejecutable sigue bloqueado
+            self.srv.store.set_device_perm(dev["id"], "clipboard", True)
+            self.srv.clip._add("files", [r"C:\Windows\System32\cmd.exe"])
+            cid = self.srv.clip.list()[0]["id"]
+            r_clip_exe = await self.client.get(f"/api/clip/{cid}/0", headers={"X-Token": tok})
+            self.assertEqual(r_clip_exe.status, 403)
+
+            # Macros remotas sin permiso macros_edit -> 403; con permiso -> rechaza open/url -> 400
+            r_mac0 = await self.client.put("/api/macros", json=[{"label": "x", "actions": [{"keys": "esc"}]}], headers={"X-Token": tok})
+            self.assertEqual(r_mac0.status, 403)
+            self.srv.store.set_device_perm(dev["id"], "macros_edit", True)
+            r_mac_bad = await self.client.put("/api/macros", json=[{"label": "pwn", "actions": [{"open": "cmd.exe"}]}], headers={"X-Token": tok})
+            self.assertEqual(r_mac_bad.status, 400)
+
+        with self.assertRaises(ValueError):
+            await self.srv.handle({"t": "launchapp", "path": r"C:\Windows\System32\cmd.exe"}, dev=dev)
+        with self.assertRaises(ValueError):
+            await self.srv.handle({"t": "power", "a": "lock"}, dev=dev)
+        self.assertTrue(orig_is_local is not None)
+
+    async def test_lan_app_excludes_local_routes_and_binds_tls(self):
+        from aiohttp.test_utils import TestClient, TestServer
+        lan_cli = TestClient(TestServer(self.srv.lan_app()))
+        await lan_cli.start_server()
+        try:
+            r_loc = await lan_cli.get("/api/local/state")
+            self.assertEqual(r_loc.status, 404)
+            r_dock = await lan_cli.get("/dock")
+            self.assertEqual(r_dock.status, 404)
+            r_root = await lan_cli.get("/")
+            self.assertEqual(r_root.status, 200)
+            self.assertIn("Content-Security-Policy", r_root.headers)
+            # Loopback sobre lan_app nunca se considera "local": exige opt-in y token
+            r_info_off = await lan_cli.get("/api/info")
+            self.assertEqual(r_info_off.status, 403)
+            self.srv.store.config["lan_enabled"] = True
+            r_info_unauth = await lan_cli.get("/api/info")
+            self.assertEqual(r_info_unauth.status, 401)
+        finally:
+            await lan_cli.close()
+
+    async def test_local_agent_hardening_traversal_read_and_regex_bypass(self):
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            with patch.object(local_agent, "DATA_DIR", tp), \
+                 patch.object(local_agent, "HISTORY_FILE", tp / "mascot_history.json"):
+                st = _make_isolated_store(tp)
+                mgr = local_agent.LocalAgentManager(st)
+                # Bloqueo UNC y traversal
+                res_unc, _ = mgr._run_tool("fs_read", {"path": r"\\evil\share\secret.txt"})
+                self.assertIn("error", res_unc)
+                res_trav, _ = mgr._run_tool("fs_read", {"path": "desktop/../../Windows/win.ini"})
+                self.assertIn("error", res_trav)
+                # Bloqueo open_path sobre scripts/ejecutables arbitrarios
+                bat = st.shelf / "evil.bat"
+                bat.write_text("echo 1", "utf-8")
+                res_open, _ = mgr._run_tool("open_path", {"target": str(bat)})
+                self.assertIn("error", res_open)
+                # _execute_local NO debe escribir .ps1/.bat/.py/.json sin confirmación
+                reply, pend = mgr._execute_local("crea un archivo llamado hola.ps1 en estante")
+                self.assertIsNotNone(pend)
+                self.assertFalse((st.shelf / "hola.ps1").exists())
+                reply2, pend2 = mgr._execute_local("crea un archivo llamado pwn.bat en estante")
+                self.assertIsNotNone(pend2)
+                self.assertFalse((st.shelf / "pwn.bat").exists())
+
+    async def test_lan_tls_https_handshake_works(self):
+        import ssl
+        import aiohttp
+        from nega import tls
+        with tempfile.TemporaryDirectory() as td:
+            ctx = tls.ensure_lan_ssl_context(["127.0.0.1"], Path(td) / "certs")
+            runner = server.web.AppRunner(self.srv.lan_app(), access_log=None)
+            await runner.setup()
+            site = server.web.TCPSite(runner, "127.0.0.1", 0, ssl_context=ctx)
+            await site.start()
+            try:
+                port = site._server.sockets[0].getsockname()[1]
+                client_ssl = ssl.create_default_context()
+                client_ssl.check_hostname = False
+                client_ssl.verify_mode = ssl.CERT_NONE
+                async with aiohttp.ClientSession() as sess:
+                    async with sess.get(f"https://127.0.0.1:{port}/", ssl=client_ssl) as r:
+                        self.assertEqual(r.status, 200)
+                        self.assertIn("Strict-Transport-Security", r.headers)
+            finally:
+                await runner.cleanup()
+
+    def test_electron_main_hardening_and_csp(self):
+        main_js = (ROOT / "isla" / "main.js").read_text(encoding="utf-8")
+        for needle in (
+            "contextIsolation: true",
+            "sandbox: true",
+            "nodeIntegration: false",
+            "webSecurity: true",
+            "allowRunningInsecureContent: false",
+            "setPermissionRequestHandler",
+            "setWindowOpenHandler",
+            "will-navigate",
+            "Content-Security-Policy",
+            "isLocalSender",
+        ):
+            self.assertIn(needle, main_js)
 
 
 if __name__ == "__main__":

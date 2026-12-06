@@ -1,6 +1,10 @@
 ﻿# Compila Nega.exe y genera dist\Nega-Setup.exe
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+
+# runtime Python autonomo (lo que empaqueta el instalador)
+& "$PSScriptRoot\prepare-runtime.ps1" -Root $root
+
 $csc = Get-ChildItem "C:\Windows\Microsoft.NET\Framework64\v4*\csc.exe" | Select-Object -First 1 -ExpandProperty FullName
 if (-not $csc) { throw "No se encontró csc.exe (.NET Framework 4)." }
 
@@ -11,6 +15,7 @@ Write-Host "Compilando Nega.exe..."
   "/reference:System.Windows.Forms.dll" `
   "/out:$root\Nega.exe" `
   "$root\scripts\NegaLauncher.cs"
+if ($LASTEXITCODE -ne 0) { throw "csc.exe falló con código $LASTEXITCODE" }
 
 $iscc = @(
   "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",

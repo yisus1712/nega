@@ -396,11 +396,15 @@ def main():
                 taskbar.start_guard()
                 # proceso aparte que devuelve la barra de Windows si Nega muere de golpe
                 flags = 0x00000008 | 0x00000200 | 0x01000000  # DETACHED_PROCESS | NEW_PROCESS_GROUP | BREAKAWAY_FROM_JOB
+                # el runtime autónomo trae pythonw.exe al lado del intérprete en uso
+                _exe_p = Path(sys.executable)
+                _pyw = _exe_p.with_name("pythonw.exe")
+                _wd_exe = str(_pyw if _pyw.is_file() else _exe_p)
                 try:
-                    _wd = subprocess.Popen([sys.executable.replace("python.exe", "pythonw.exe"), "-m", "nega.watchdog", str(os.getpid())],
+                    _wd = subprocess.Popen([_wd_exe, "-m", "nega.watchdog", str(os.getpid())],
                                            cwd=str(root), creationflags=flags, close_fds=True)
                 except OSError:
-                    _wd = subprocess.Popen([sys.executable.replace("python.exe", "pythonw.exe"), "-m", "nega.watchdog", str(os.getpid())],
+                    _wd = subprocess.Popen([_wd_exe, "-m", "nega.watchdog", str(os.getpid())],
                                            cwd=str(root), creationflags=0x00000008 | 0x00000200, close_fds=True)
                 _boost_priority(_wd.pid)
                 if srv.store.config.get("dock"):
