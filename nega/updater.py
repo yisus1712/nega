@@ -1,9 +1,12 @@
 """Actualizaciones automáticas desde GitHub.
 
-Nega mira su propio repositorio: si en `main` hay un commit nuevo (o una release
-con etiqueta mayor), avisa en la isla y —si `auto_update` está activo— descarga
-el código, lo cambia en caliente y se reinicia sola. La carpeta `datos/` no se
-toca nunca.
+Nega mira las Releases publicadas de su repositorio en GitHub (canal estable y,
+si se elige, beta). Solo una release con versión mayor que la instalada cuenta
+como actualización: un commit suelto en `main` ya no avisa a nadie. Al aplicarla
+se descarga el instalador de la release, se comprueba su SHA-256 con el que
+publica GitHub y se ejecuta en silencio sobre la misma carpeta; si la release no
+trae instalador se usa el código fuente como último recurso. La carpeta `datos/`
+no se toca nunca.
 
 El repositorio se deduce del remoto `origin` del propio proyecto, así que basta
 con subirlo a GitHub: no hay que configurar nada.
@@ -31,7 +34,6 @@ TMP_DIR = Path(tempfile.gettempdir()) / "nega-update"
 
 API = "https://api.github.com"
 UA = "Nega-Updater"
-BRANCH = "main"
 _TRACKED_DIRS = ("nega", "web", "scripts")
 _ISLA_FILES = ("main.js", "preload.js", "index.html", "island.js", "island.css", "package.json")
 _ROOT_FILES = ("Nega.exe", "nega.ico", "LEEME.md", "README.md", "requirements.txt")
@@ -64,9 +66,20 @@ def _api(path, timeout=8):
 
 
 def _ver(text):
-    """'v1.2.3' o '1.2.3-beta' -> (1, 2, 3)."""
-    nums = re.findall(r"\d+", str(text or "")[:24])
-    return tuple(int(n) for n in nums[:3]) or (0,)
+    """Clave de orden semver: 'v1.2.3' -> (1, 2, 3, 1, 0, 0); '1.3.0-beta.2' -> (1, 3, 0, 0, 1, 2).
+
+    Una prerelease va antes que la estable del mismo número y entre ellas
+    alpha < beta < rc (1.3.0-beta.2 < 1.3.0-rc.1 < 1.3.0)."""
+    t = str(text or "").strip().lower()[:40]
+    m = re.match(r"v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(.*)$", t)
+    if not m:
+        return (0, 0, 0, 0, 0, 0)
+    major, minor, patch = (int(x or 0) for x in m.group(1, 2, 3))
+    pre = re.match(r"[-.+]?(alpha|a|beta|b|pre|rc)\.?(\d*)", m.group(4) or "")
+    if not pre:
+        return (major, minor, patch, 1, 0, 0)
+    kind = {"alpha": 0, "a": 0, "beta": 1, "b": 1, "pre": 1, "rc": 2}[pre.group(1)]
+    return (major, minor, patch, 0, kind, int(pre.group(2) or 0))
 
 
 def _load_state():
@@ -128,40 +141,13 @@ def repo_slug(cfg=None):
     return _cache_repo
 
 
-def _git_head(root=None):
-    """SHA del checkout local, si el proyecto se abrió como repositorio git."""
-    try:
-        out = subprocess.run(
-            ["git", "-C", str(root or APP_ROOT), "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=4,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return (out.stdout or "").strip() if out.returncode == 0 else ""
-    except Exception:
-        return ""
-
-
-def _head(repo, cfg=None):
-    # sin ?sha=, GitHub devuelve la rama por defecto (main, master o la que sea)
-    branch = str((cfg or {}).get("update_branch") or "").strip()
-    q = f"?sha={branch}&per_page=1" if branch else "?per_page=1"
-    data = _api(f"/repos/{repo}/commits{q}")
-    if isinstance(data, list) and data:
-        c = data[0]
-        return {
-            "sha": c.get("sha") or "",
-            "message": ((c.get("commit") or {}).get("message") or "").splitlines()[0][:120],
-            "date": ((c.get("commit") or {}).get("committer") or {}).get("date") or "",
-        }
-    return {}
-
-
 def _status(**kw):
     base = {
         "configured": bool(kw.pop("configured", True)),
         "available": False, "count": 0, "files": [], "kind": "", "latest": "",
         "notes": "", "sha": "", "url": "", "repo": repo_slug(),
         "appRoot": str(APP_ROOT), "sameRoot": False,
-        "auto": True, "autoDelay": 60, "version": VERSION,
+        "auto": False, "autoDelay": 60, "version": VERSION, "channel": "stable", "phase": "",
         "checkedAt": _now(), "applying": _applying, "lastError": _last_error,
         "lastUpdateError": _last_update_error(),
         "runtime": runtime_env.installed_layout(APP_ROOT),
@@ -185,8 +171,43 @@ def init(cfg=None):
 
 
 # ---------------------------------------------------------------- comprobar
+def _channel(cfg):
+    return "beta" if str((cfg or {}).get("update_channel") or "").strip().lower() == "beta" else "stable"
+
+
+def _installer_asset(rel):
+    """El instalador de la release (Nega-Setup*.exe) con su SHA-256 publicado."""
+    for a in (rel or {}).get("assets") or []:
+        name = str(a.get("name") or "")
+        if re.fullmatch(r"Nega-Setup[\w.-]*\.exe", name, re.I) and a.get("browser_download_url"):
+            dig = str(a.get("digest") or "")
+            sha = dig.split(":", 1)[1].lower() if dig.lower().startswith("sha256:") else ""
+            return {"name": name, "url": a["browser_download_url"], "size": int(a.get("size") or 0),
+                    "sha256": sha if re.fullmatch(r"[0-9a-f]{64}", sha) else ""}
+    return None
+
+
+def latest_release(repo, channel="stable"):
+    """La release publicada más alta del canal (las beta solo si el canal es beta)."""
+    data = _api(f"/repos/{repo}/releases?per_page=20")
+    if not isinstance(data, list):
+        return None
+    best = None
+    for rel in data:
+        if not isinstance(rel, dict) or rel.get("draft"):
+            continue
+        if rel.get("prerelease") and channel != "beta":
+            continue
+        tag = str(rel.get("tag_name") or "")
+        if not tag:
+            continue
+        if best is None or _ver(tag) > _ver(best.get("tag_name")):
+            best = rel
+    return best
+
+
 def check(cfg=None, force=False, max_age=900):
-    """Mira si hay algo nuevo en GitHub. Cachea el resultado 15 minutos."""
+    """Mira si hay una release nueva en GitHub. Cachea el resultado 15 minutos."""
     global _cache, _cache_ts, _last_error
     now = _now()
     with _lock:
@@ -196,45 +217,39 @@ def check(cfg=None, force=False, max_age=900):
             return out
 
     cfg = cfg or {}
-    auto = bool(cfg.get("auto_update", True))
+    auto = bool(cfg.get("auto_update", False))
     delay = int(cfg.get("auto_update_delay", 60) or 60)
+    channel = _channel(cfg)
     repo = repo_slug(cfg)
     if not repo:
-        st = _status(configured=False, available=False, auto=auto, autoDelay=delay,
+        st = _status(configured=False, available=False, auto=auto, autoDelay=delay, channel=channel,
                      lastError="Todavía no hay un repositorio de actualizaciones configurado.")
-        st["files"] = ["Configura el remoto 'origin' de git o 'update_repo' en los ajustes"]
+        st["files"] = ["Configura 'update_repo' en los ajustes"]
     else:
-        st = _status(repo=repo, auto=auto, autoDelay=delay)
+        st = _status(repo=repo, auto=auto, autoDelay=delay, channel=channel)
         try:
-            rel = _api(f"/repos/{repo}/releases/latest")
-            tag = (rel or {}).get("tag_name") if isinstance(rel, dict) else ""
-            head = _head(repo, cfg)
-            saved = _load_state()
-            new_by_tag = bool(tag) and _ver(tag) > _ver(VERSION)
-            new_by_sha = bool(head.get("sha")) and head["sha"] != (saved.get("sha") or "")
-            local = _git_head()
-            if local and head.get("sha") and head["sha"] == local:
-                # ya estamos en ese mismo commit (una copia de trabajo del repo)
-                new_by_sha = False
-                _save_state(sha=local)
-            if head.get("sha") and not saved.get("sha"):
-                # primera vez: lo instalado es la referencia, no hay nada que bajar
-                _save_state(sha=head["sha"], tag=tag or "", checked=_now())
-                new_by_sha = False
-            if new_by_tag or new_by_sha:
-                st.update({
-                    "available": True, "count": 1,
-                    "kind": "release" if new_by_tag else "commit",
-                    "latest": tag if new_by_tag else (head.get("message") or head["sha"][:7]),
-                    "sha": head.get("sha") or "",
-                    "notes": ((rel or {}).get("body") or "")[:400] if new_by_tag else (head.get("message") or ""),
-                    "url": (f"https://github.com/{repo}/releases/tag/{tag}" if new_by_tag
-                            else f"https://github.com/{repo}/commit/{head['sha'][:12]}"),
-                })
-                st["files"] = [st["notes"] or st["url"]]
+            rel = latest_release(repo, channel)
+            if rel is None:
+                st["lastError"] = _last_error = "No pude consultar las versiones publicadas en GitHub."
             else:
-                st["latest"] = tag or (head.get("message") or "")
-            _last_error = ""
+                tag = str(rel.get("tag_name") or "")
+                asset = _installer_asset(rel)
+                st["latest"] = tag
+                if _ver(tag) > _ver(VERSION):
+                    notes = str(rel.get("body") or "").strip()
+                    st.update({
+                        "available": True, "count": 1, "kind": "release",
+                        "prerelease": bool(rel.get("prerelease")),
+                        "name": str(rel.get("name") or tag)[:120],
+                        "published": str(rel.get("published_at") or ""),
+                        "notes": notes[:4000],
+                        "url": str(rel.get("html_url") or f"https://github.com/{repo}/releases/tag/{tag}"),
+                        "asset": asset or {},
+                        "verifiable": bool(asset and asset.get("sha256")),
+                    })
+                    st["files"] = [notes[:400] or st["url"]]
+                _last_error = ""
+                st["lastError"] = ""
         except Exception as e:
             _last_error = str(e)[:200]
             st["lastError"] = _last_error
@@ -243,6 +258,17 @@ def check(cfg=None, force=False, max_age=900):
         _cache = st
         _cache_ts = now
     return dict(st)
+
+
+def should_notify(st):
+    """True una sola vez por versión: no se repite el aviso al reiniciar Nega."""
+    if not st.get("available"):
+        return False
+    tag = str(st.get("latest") or "")
+    if not tag or _load_state().get("notified") == tag:
+        return False
+    _save_state(notified=tag)
+    return True
 
 
 # ---------------------------------------------------------------- descargar y aplicar
@@ -447,8 +473,79 @@ def _stage(zip_path):
     return root
 
 
+def _sha256(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _download_retry(url, dest, tries=3, progress=None):
+    """Descarga con reintentos (espera creciente). Devuelve el error final o ''."""
+    err = ""
+    for i in range(tries):
+        try:
+            if progress:
+                progress(f"Descargando (intento {i + 1} de {tries})…")
+            _download(url, dest, timeout=300)
+            return ""
+        except Exception as e:
+            err = str(e)[:200]
+            _log_note(f"descarga fallida ({i + 1}/{tries}): {err}")
+            time.sleep(2 * (i + 1))
+    return err or "la descarga falló"
+
+
+def _set_phase(msg):
+    with _lock:
+        if _cache is not None:
+            _cache["phase"] = msg
+
+
+def _spawn_detached(cmd, cwd):
+    flags = 0x08000000 | 0x00000200 | 0x01000000  # NO_WINDOW | NEW_GROUP | BREAKAWAY
+    try:
+        fo = open(TMP_DIR / "apply.out.log", "w", encoding="utf-8", errors="replace")
+        fe = open(TMP_DIR / "apply.err.log", "w", encoding="utf-8", errors="replace")
+    except OSError:
+        fo = fe = subprocess.DEVNULL
+    streams = {"stdin": subprocess.DEVNULL, "stdout": fo, "stderr": fe}
+    try:
+        subprocess.Popen(cmd, cwd=str(cwd), creationflags=flags, close_fds=True, **streams)
+    except OSError as e:
+        _log_note(f"breakaway no permitido ({e}); reintento sin él")
+        subprocess.Popen(cmd, cwd=str(cwd), creationflags=0x08000000 | 0x00000200,
+                         close_fds=True, **streams)
+
+
+def _apply_installer(asset, tag):
+    """Baja el instalador, comprueba su SHA-256 y lo lanza en silencio sobre APP_ROOT."""
+    if not asset.get("sha256"):
+        raise RuntimeError("La release no publica la huella SHA-256 del instalador: no se instala nada sin verificar.")
+    name = re.sub(r"[^\w.-]", "_", asset["name"])
+    dest = TMP_DIR / name
+    err = _download_retry(asset["url"], dest, progress=_set_phase)
+    if err:
+        raise RuntimeError(f"No se pudo descargar el instalador: {err}")
+    if asset.get("size") and dest.stat().st_size != asset["size"]:
+        dest.unlink(missing_ok=True)
+        raise RuntimeError("El instalador descargado no tiene el tamaño publicado.")
+    _set_phase("Comprobando la integridad (SHA-256)…")
+    got = _sha256(dest)
+    if got != asset["sha256"]:
+        dest.unlink(missing_ok=True)
+        raise RuntimeError("La huella SHA-256 del instalador no coincide con la publicada: descarga descartada.")
+    _log_note(f"instalador {name} verificado ({got})")
+    _set_phase("Instalando…")
+    cmd = [str(dest), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
+           f"/DIR={APP_ROOT}", "/NEGAUPDATE=1", f"/LOG={TMP_DIR / 'install.log'}"]
+    _spawn_detached(cmd, TMP_DIR)
+
+
 def apply(port, cfg=None, reopen_settings=True):
-    """Descarga la versión nueva y lanza el asistente que la instala y reinicia."""
+    """Descarga la versión nueva y la instala (instalador verificado; zip como último recurso)."""
     global _applying, _last_error
     with _lock:
         if _applying:
@@ -463,19 +560,24 @@ def apply(port, cfg=None, reopen_settings=True):
     if not st.get("available"):
         return {"ok": False, "error": st.get("lastError") or "No hay ninguna actualización disponible"}
     repo = st.get("repo")
-    sha = st.get("sha") or ""
-    if st.get("kind") == "release":
-        rel = _api(f"/repos/{repo}/releases/latest") or {}
-        url = rel.get("zipball_url") or f"https://codeload.github.com/{repo}/zip/{sha or 'refs/heads/' + BRANCH}"
-    else:
-        url = f"https://codeload.github.com/{repo}/zip/{sha}" if sha else ""
-    if not url:
-        return {"ok": False, "error": "No sé de dónde descargar la actualización"}
-
+    tag = str(st.get("latest") or "")
+    asset = st.get("asset") or {}
+    with _lock:
+        _applying = True
     try:
         TMP_DIR.mkdir(parents=True, exist_ok=True)
+        if asset.get("url"):
+            _apply_installer(asset, tag)
+            with _lock:
+                _last_error = ""
+            return {"ok": True, "updating": True, "kind": "installer", "tag": tag}
+
+        # Último recurso: la release no trae instalador -> código fuente de esa etiqueta.
+        url = f"https://codeload.github.com/{repo}/zip/refs/tags/{tag}"
         zip_path = TMP_DIR / "nega.zip"
-        _download(url, zip_path)
+        err = _download_retry(url, zip_path, progress=_set_phase)
+        if err:
+            raise RuntimeError(f"No se pudo descargar la actualización: {err}")
         stage = _stage(zip_path)
         ps_path = TMP_DIR / "apply.ps1"
         ps_path.write_text(_PS_SCRIPT, encoding="utf-8")
@@ -486,31 +588,20 @@ def apply(port, cfg=None, reopen_settings=True):
             "-AppRoot", str(APP_ROOT),
             "-MainPid", str(os.getpid()),
             "-Port", str(int(port)),
-            "-Sha", sha,
-            "-Tag", st.get("latest") if st.get("kind") == "release" else "",
+            "-Sha", "",
+            "-Tag", tag,
             "-ReopenSettings", "1" if reopen_settings else "0",
         ]
-        flags = 0x08000000 | 0x00000200 | 0x01000000  # NO_WINDOW | NEW_GROUP | BREAKAWAY
-        # stdout/stderr a fichero: si el asistente no arranca, queda el motivo en
-        # %TEMP%\nega-update\apply.err.log en vez de desaparecer sin rastro.
-        try:
-            fo = open(TMP_DIR / "apply.out.log", "w", encoding="utf-8", errors="replace")
-            fe = open(TMP_DIR / "apply.err.log", "w", encoding="utf-8", errors="replace")
-        except OSError:
-            fo = fe = subprocess.DEVNULL
-        streams = {"stdin": subprocess.DEVNULL, "stdout": fo, "stderr": fe}
-        try:
-            subprocess.Popen(cmd, cwd=str(TMP_DIR), creationflags=flags, close_fds=True, **streams)
-        except OSError as e:
-            _log_note(f"breakaway no permitido ({e}); reintento sin él")
-            subprocess.Popen(cmd, cwd=str(TMP_DIR), creationflags=0x08000000 | 0x00000200,
-                             close_fds=True, **streams)
+        _spawn_detached(cmd, TMP_DIR)
         with _lock:
-            _applying = True
             _last_error = ""
-        return {"ok": True, "updating": True, "sha": sha, "kind": st.get("kind")}
+        return {"ok": True, "updating": True, "kind": "source", "tag": tag}
     except Exception as e:
-        _last_error = str(e)[:200]
+        _last_error = str(e)[:300]
+        _log_note(f"apply: {_last_error}")
         with _lock:
             _applying = False
+            if _cache is not None:
+                _cache["phase"] = ""
+                _cache["lastError"] = _last_error
         return {"ok": False, "error": _last_error}

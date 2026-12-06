@@ -34,7 +34,7 @@ const ICON = {
 let S = {};              // último estado del servidor
 let open = false, tab = localStorage.getItem("isla.tab") || "music";
 let hoverTimer = null, leaveTimer = null, toast = null, seenEvents = null, seenNotif = null;
-let lastVolHud = null, lastShape = { x: -1, y: -1, width: 0, height: 0 }, shrinkShapeTimer = null;
+let lastShape = { x: -1, y: -1, width: 0, height: 0 }, shrinkShapeTimer = null;
 
 const THEMES = {
   negro_puro: ["#000000", "#000000", "rgba(255,255,255,.08)"],

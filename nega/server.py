@@ -1737,6 +1737,7 @@ class Server:
                 "hud_bg_style": ("ninguno", "oscuro", "cristal", "acento"),
                 "cam_out": ("auto", "1080", "720", "480"),
                 "cam_fps": ("15", "24", "30", "60"),
+                "update_channel": ("stable", "beta"),
             }
             k, v = d.get("key"), d.get("value")
             if k in ("cam_out", "cam_fps") and isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -1761,6 +1762,8 @@ class Server:
                 self.store.config["weather_city"] = v
             elif k == "start_menu" and v in ("nega", "windows"):
                 self.store.config[k] = v
+            elif k == "auto_update":
+                self.store.config[k] = bool(v)
             elif k in ("slim_when_max", "sensor_dot", "live_downloads", "live_agents", "live_music",
                        "island_cpu", "high_contrast", "reduce_motion", "hide_until_hover",
                        "hud_volume", "hide_in_capture", "agent_notify", "dock_magnify",
@@ -2625,7 +2628,7 @@ class Server:
                         prev = self.state.get("update") or {}
                         st = await asyncio.to_thread(updater.check, cfg)
                         self.state["update"] = st
-                        if st.get("available") and not prev.get("available"):
+                        if st.get("available") and st.get("latest") != prev.get("latest")                                 and updater.should_notify(st):
                             ver = str(st.get("latest") or "").strip()
                             self.notify("Hay una nueva versión de Nega disponible" + (f": {ver}" if ver else ""))
                             await self.broadcast({"t": "state", **self.state, "clip": self._clip_head()})
@@ -2998,7 +3001,7 @@ class Server:
         delay = max(15, int(st.get("autoDelay") or 60))
         if self._auto_upd_at is None:
             self._auto_upd_at = time.time() + delay
-            self.notify(f"Nega se actualizará sola en {delay} s (tus ajustes no se tocan)")
+            self.notify(f"Nega instalará la versión {st.get('latest') or 'nueva'} en {delay} s (tus ajustes no se tocan)")
             return
         if time.time() < self._auto_upd_at:
             return

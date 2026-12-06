@@ -106,6 +106,8 @@ Name: "{usersendto}\Nega (móvil)"; Filename: "powershell.exe"; Parameters: "-No
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Abrir {#MyAppName} ahora"; Flags: nowait postinstall skipifsilent
+; Actualización desde la propia app (/NEGAUPDATE=1, en silencio): Nega vuelve a abrirse sola
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--sin-panel --abrir-ajustes"; Flags: nowait skipifnotsilent; Check: IsNegaUpdate
 
 [Code]
 var
@@ -220,6 +222,11 @@ begin
     SaveStringToFile(Json + '\migracion-anterior.log', LogCopy, True);
   except
   end;
+end;
+
+function IsNegaUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:negaupdate|0}') = '1';
 end;
 
 function InitializeSetup(): Boolean;

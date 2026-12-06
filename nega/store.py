@@ -58,7 +58,8 @@ DEFAULTS = {
     "lan_port": 8766,
     "remote_clip_enabled": False,
     "token_ttl_days": 7,
-    "auto_update": True,          # se actualiza sola desde GitHub
+    "auto_update": False,         # instalar sola las releases (por defecto se pregunta)
+    "update_channel": "stable",   # "stable" o "beta" (incluye prereleases)
     "auto_update_delay": 60,      # segundos de aviso antes de aplicar
     "update_repo": "yisus1712/nega",   # "usuario/repo"; vacío = se lee del remoto git
     "island": True,
@@ -252,6 +253,11 @@ class Store:
                 self.config["dock_autohide_mode"] = "max"
                 self.config["dock_autohide"] = True
             self.config["dock_autohide_migrated_max"] = True
+        if not self.config.get("update_manual_migrated"):
+            # El "true" antiguo era un valor por defecto que nunca se mostró al usuario:
+            # desde 1.3 las releases se instalan cuando el usuario lo pide.
+            self.config["auto_update"] = False
+            self.config["update_manual_migrated"] = True
         for m in self.config["macros"]:
             m.setdefault("id", secrets.token_hex(4))
         self.devices = _read(DEVICES_FILE, {})
@@ -272,6 +278,7 @@ class Store:
         fresh["received_dir"] = str(APPDATA / "Recibidos")
         fresh["shelf_dir"] = str(APPDATA / "Estante")
         fresh["dock_autohide_migrated_max"] = True
+        fresh["update_manual_migrated"] = True
         fresh["taskbar_hidden_by_nega"] = prev_hidden
         fresh["taskbar_autohide_before"] = prev_autohide
         for m in fresh["macros"]:
