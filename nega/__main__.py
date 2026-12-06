@@ -152,6 +152,12 @@ def main():
     _mtx = _k32.CreateMutexW(None, False, "Local\\NegaAppMutex")
     _mtx_err = ctypes.get_last_error()
 
+    try:
+        _d = int(os.environ.get("NEGA_STARTUP_DELAY_MS", "0") or "0")
+    except Exception:
+        _d = 0
+    if _d > 0:
+        time.sleep(_d / 1000.0)
     srv = Server()
     if args.puerto:
         srv.port = args.puerto

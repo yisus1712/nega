@@ -4,9 +4,12 @@ const REPLY_ON = false; // responder WhatsApp desde la isla: desactivado a petic
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const host = window.isla || { mouse() {}, focus() {}, pos() {}, visible() {}, dragOut() {}, quit() {}, pathOf: () => null, shape() {} };
+const _wid = new URLSearchParams(location.search).get("wid") || "";
+function reportState(st) { if (!_wid) return; fetch("/api/local/startup_metric", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ wid: _wid, label: "isla", state: st, ts: Date.now(), mono: performance.now() }) }).catch(() => {}); }
+reportState("dom");
 /* Handshake con Electron: la isla solo se muestra con datos pintados. */
 let _readyData = false, _readyInteractive = false;
-function signalData() { if (!_readyData) { _readyData = true; requestAnimationFrame(() => { try { host.ready && host.ready("data"); } catch {} }); } }
+function signalData() { if (!_readyData) { _readyData = true; requestAnimationFrame(() => { try { host.ready && host.ready("data"); } catch {} reportState("data"); requestAnimationFrame(() => reportState("paint")); }); } }
 function signalInteractive() { if (!_readyInteractive) { _readyInteractive = true; try { host.ready && host.ready("interactive"); } catch {} } }
 const island = $("#island");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -2404,4 +2407,5 @@ try {
 wakeNotch(400);
 poll();
 signalInteractive();
+reportState("interactive");
 setTimeout(() => shape(false), 600);

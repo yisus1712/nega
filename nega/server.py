@@ -193,6 +193,7 @@ class Server:
         # Las ventanas (isla + docks) avisan aqui cuando ya tienen datos pintados.
         # La barra de Windows no se oculta hasta que esten todas.
         self.windows_ready = threading.Event()
+        self.startup_metrics = {}
         self._auto_upd_at = None
         self._auto_upd_running = False
         self.on_quit = None
@@ -2100,6 +2101,9 @@ class Server:
             # Electron avisa de que isla y todos los Dock tienen datos pintados.
             self.windows_ready.set()
             return web.json_response({"ok": True})
+        elif a == "reset_startup_metrics":
+            self.startup_metrics = {}
+            return web.json_response({"ok": True})
         elif a == "quit":
             self.quit_requested = True
             await self.set_lan(False)
@@ -2433,6 +2437,34 @@ class Server:
     async def local_visual(self, req):
         self.local_only(req)
         return web.json_response(self.visual_snapshot(), headers={"Cache-Control": "no-store"})
+
+    async def local_startup_metric(self, req):
+        self.local_only(req)
+        try:
+            d = await req.json()
+        except Exception:
+            return web.json_response({"ok": False}, status=400)
+        wid = str(d.get("wid") or "")[:64]
+        state = str(d.get("state") or "")[:32]
+        label = str(d.get("label") or "")[:32]
+        ts = float(d.get("ts") or 0.0)
+        mono = float(d.get("mono") or 0.0)
+        if not wid or not state:
+            return web.json_response({"ok": False}, status=400)
+        self.startup_metrics.setdefault(wid, {"label": label, "events": []})
+        if label and not self.startup_metrics[wid].get("label"):
+            self.startup_metrics[wid]["label"] = label
+        self.startup_metrics[wid]["events"].append({"state": state, "ts": ts, "mono": mono})
+        return web.json_response({"ok": True})
+
+    async def local_startup_metrics(self, req):
+        self.local_only(req)
+        return web.json_response({"metrics": self.startup_metrics}, headers={"Cache-Control": "no-store"})
+
+    async def local_startup_metrics_reset(self, req):
+        self.local_only(req)
+        self.startup_metrics = {}
+        return web.json_response({"ok": True})
 
     def _notify_cfg(self):
         try:
@@ -2783,6 +2815,9 @@ class Server:
         r.add_static("/dock-static/", WEB / "dock")
         r.add_get("/api/local/dock", self.local_dock)
         r.add_get("/api/local/visual", self.local_visual)
+        r.add_post("/api/local/startup_metric", self.local_startup_metric)
+        r.add_get("/api/local/startup_metrics", self.local_startup_metrics)
+        r.add_post("/api/local/startup_metrics_reset", self.local_startup_metrics_reset)
         r.add_get("/api/local/perfstats", self.local_perfstats)
         r.add_get("/api/local/audio_mixer", self.local_audio_mixer)
         r.add_get("/api/local/net", self.local_net)

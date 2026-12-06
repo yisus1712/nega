@@ -90,6 +90,12 @@ const ESTANTE_ROOT = path.resolve(__dirname, "..", "datos", "Estante");
 
 const act = (body) => fetch(`${BASE}/api/local/action`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
 const state = () => fetch(`${BASE}/api/local/state?lite=1`).then((r) => r.json()).catch(() => null);
+function postMetric(wid, label, st) {
+  if (!wid) return;
+  const ts = Date.now();
+  const mono = (typeof performance !== "undefined" && performance.now) ? performance.now() : ts;
+  fetch(`${BASE}/api/local/startup_metric`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ wid, label, state: st, ts, mono }) }).catch(() => {});
+}
 
 /* ---------- handshake de ventanas listas ----------
    Cada ventana avisa: dom -> renderer -> data (datos pintados) -> interactive.
@@ -101,6 +107,7 @@ function markReady(w, st) {
   let s = readyStates.get(w.id);
   if (!s) { s = new Set(); readyStates.set(w.id, s); }
   s.add(st);
+  postMetric(w._wid, w._label || "win", st === "dom" ? "dom" : st);
   if (st === "data") {
     try {
       if (w === win && !islandVisible) { /* isla oculta por config */ }
@@ -178,8 +185,11 @@ function makeIslandWindow(disp) {
   w.setShape([{ x: Math.round((W - 260) / 2), y: 0, width: 260, height: 70 }]);
   const scPt = dispScreenCenter(disp);
   w._monKey = `${scPt.x},${scPt.y}`;
+  w._wid = `isla-${Date.now()}-${Math.random().toString(36).slice(2,6)}`;
+  w._label = "isla";
+  postMetric(w._wid, w._label, "created");
   placeWinOn(w, disp);
-  w.loadURL(`${BASE}/island?mx=${scPt.x}&my=${scPt.y}`);
+  w.loadURL(`${BASE}/island?mx=${scPt.x}&my=${scPt.y}&wid=${encodeURIComponent(w._wid)}`);
   // No se muestra aqui: se muestra cuando la pagina avisa de que tiene datos ("data").
   w.webContents.on("did-finish-load", () => markReady(w, "dom"));
   w.webContents.on("did-fail-load", () => setTimeout(() => {
@@ -274,10 +284,13 @@ function createDocks() {
       webPreferences: baseWebPrefs({ spellcheck: false }),
     });
     d._monKey = `${scPt.x},${scPt.y}`;
+    d._wid = `dock-${Date.now()}-${Math.random().toString(36).slice(2,6)}`;
+    d._label = "dock";
+    postMetric(d._wid, d._label, "created");
     d.setAlwaysOnTop(!dockBelow, dockBelow ? "normal" : "screen-saver");
     if (contentProt) d.setContentProtection(true);
     d.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);
-    const dockUrl = `${BASE}/dock?mx=${scPt.x}&my=${scPt.y}&pos=${encodeURIComponent(dockPos)}`;
+    const dockUrl = `${BASE}/dock?mx=${scPt.x}&my=${scPt.y}&pos=${encodeURIComponent(dockPos)}&wid=${encodeURIComponent(d._wid)}`;
     d.loadURL(dockUrl);
     // No se muestra aqui: se muestra cuando el renderer avisa de que tiene datos ("data").
     d.webContents.on("did-finish-load", () => markReady(d, "dom"));
