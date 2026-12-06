@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Nega · isla</title>
-<link rel="stylesheet" href="/island-static/island.css?v=25">
+<link rel="stylesheet" href="/island-static/island.css?v=26">
 </head>
 <body>
 <div id="island" class="compact" data-theme="negro" data-mode="muesca">
@@ -14,8 +14,9 @@
       <radialGradient id="toast-wash" gradientUnits="userSpaceOnUse" cx="49" cy="40" r="185"><stop id="tw0" offset="0%" stop-color="#3ddc97" stop-opacity="0.22"/><stop id="tw1" offset="52%" stop-color="#3ddc97" stop-opacity="0.06"/><stop id="tw2" offset="100%" stop-color="#3ddc97" stop-opacity="0"/></radialGradient>
       <radialGradient id="toast-wash2" gradientUnits="userSpaceOnUse" cx="400" cy="60" r="220"><stop id="tx0" offset="0%" stop-color="#3b82f6" stop-opacity="0.3"/><stop id="tx1" offset="55%" stop-color="#3b82f6" stop-opacity="0.08"/><stop id="tx2" offset="100%" stop-color="#3b82f6" stop-opacity="0"/></radialGradient>
       <radialGradient id="notch-light" gradientUnits="userSpaceOnUse" cx="-999" cy="-999" r="145"><stop id="ng-l0" offset="0%" stop-color="#ffffff" stop-opacity="0.72"/><stop id="ng-l1" offset="55%" stop-color="#ffffff" stop-opacity="0.24"/><stop id="ng-l2" offset="100%" stop-color="#ffffff" stop-opacity="0.12"/></radialGradient>
+      <clipPath id="notch-clip"><use href="#notch-fill"/></clipPath>
     </defs>
-    <path id="notch-fill"/><path id="notch-wash2"/><path id="notch-wash"/><path id="notch-stroke"/>
+    <path id="notch-fill"/><g id="notch-art-g" clip-path="url(#notch-clip)"><image id="notch-art" preserveAspectRatio="xMidYMid slice"/></g><path id="notch-wash2"/><path id="notch-wash"/><path id="notch-stroke"/>
   </svg>
 
   <!-- compacta / actividad -->
@@ -28,7 +29,6 @@
 
   <!-- abierta -->
   <div id="open">
-    <div id="lyr-bg" class="lyr-bg" aria-hidden="true"><i></i></div>
     <div id="open-toast" class="open-toast" title="Ver avisos"></div>
     <nav id="tabs">
       <button data-tab="music" title="Música"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></button>
@@ -209,6 +209,6 @@
   </div>
 </div>
 <div id="drop-hint">Suelta para guardar en el Estante</div>
-<script src="/island-static/island.js?v=30"></script>
+<script src="/island-static/island.js?v=31"></script>
 </body>
 </html>

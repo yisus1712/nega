@@ -91,7 +91,7 @@ body.pos-derecha #island { left: auto; right: 14px; transform: none; }
 #compact .c-text { text-overflow: clip; -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 9px), transparent 100%); mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 9px), transparent 100%); }
 /* letra en la burbuja: cada palabra se rellena al cantarse; si la frase se ha desplazado,
    el borde izquierdo también se difumina */
-#compact .c-text .cw { --wp: 0%; --wq: calc(var(--wp) * 1.1 - 10%); color: transparent; -webkit-background-clip: text; background-clip: text;
+#compact .c-text .cw { font-weight: 700; --wp: 0%; --wq: calc(var(--wp) * 1.1 - 10%); color: transparent; -webkit-background-clip: text; background-clip: text;
   background-image: linear-gradient(90deg, var(--text, #fff) 0%, var(--text, #fff) var(--wq), color-mix(in srgb, var(--text, #fff) 42%, transparent) calc(var(--wq) + 10%), color-mix(in srgb, var(--text, #fff) 42%, transparent) 100%); }
 #compact .c-text.follow-l { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 9px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 9px), transparent 100%); }
 /* Lo que no cabe no se desplaza: baja a una segunda línea y se lee entero */
@@ -408,6 +408,18 @@ section[data-pane="music"].has-media .m-tools { display: flex; }
 /* el halo con drop-shadow: text-shadow con el texto recortado pinta una caja oscura */
 .m-lyrics.synced .l.cur:not(.browse) .w.singing { transform: translateY(-.07em) scale(1.04); filter: drop-shadow(0 0 7px rgba(255,255,255,.6)); }
 .m-lyrics.synced .l.cur:not(.browse) .w.sung { transform: none; filter: drop-shadow(0 0 3px rgba(255,255,255,.18)); }
+/* con letra sincronizada: a la izquierda carátula, título y controles juntos arriba; la letra
+   ocupa toda la columna derecha de arriba abajo */
+section[data-pane="music"].has-media .music.has-lyrics:has(.m-lyrics.synced) {
+  grid-template-columns: 124px minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); column-gap: 18px; row-gap: 0;
+}
+.music.has-lyrics:has(.m-lyrics.synced) .m-artwrap { grid-column: 1; grid-row: 1; justify-self: start; }
+.music.has-lyrics:has(.m-lyrics.synced) .m-art { width: 124px; height: 124px; border-radius: 16px; }
+.music.has-lyrics:has(.m-lyrics.synced) .m-main { grid-column: 1; grid-row: 2; padding: 10px 0 0; text-align: left; align-items: flex-start; }
+.music.has-lyrics:has(.m-lyrics.synced) .m-title { font-size: 13.5px; }
+.music.has-lyrics:has(.m-lyrics.synced) .m-artist { font-size: 11.5px; }
+.music.has-lyrics:has(.m-lyrics.synced) .m-ctrl { grid-column: 1; grid-row: 3; align-self: start; justify-content: space-between; width: 100%; margin-top: 8px; }
+.music.has-lyrics:has(.m-lyrics.synced) .m-lyrics.on.synced { grid-column: 2; grid-row: 1 / 4; margin-top: 30px; }
 /* coros: una línea más pequeña bajo la voz principal, con el mismo relleno */
 .m-lyrics.synced .l .lbg { display: block; font-size: .62em; font-weight: 700; line-height: 1.25; margin-top: 3px; letter-spacing: 0; }
 /* pausas: tres puntos que crecen, suben y brillan uno tras otro; al final se recogen */
@@ -426,13 +438,9 @@ section[data-pane="music"].has-media .m-tools { display: flex; }
 .m-lyrics.synced .l.gap.cur.ending { animation: none; }
 .m-lyrics.synced .l.gap.cur.ending i { transform: translateY(-2px) scale(0); opacity: 0; transition: transform .3s cubic-bezier(.5,0,.75,0), opacity .3s; }
 @keyframes lyrBreath { 0%, 100% { scale: 1; } 50% { scale: 1.1; } }
-/* fondo: la carátula muy desenfocada y saturada detrás de la isla, moviéndose despacio */
-#open { isolation: isolate; }
-.lyr-bg { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; border-radius: inherit; opacity: 0; transition: opacity .7s ease; }
-.lyr-bg i { position: absolute; inset: -45%; background: center / cover no-repeat; filter: blur(38px) saturate(2.4) brightness(.5); animation: lyrBgDrift 48s linear infinite; animation-play-state: paused; }
-#island.open.lyr-synced:not([data-theme="blanco"]):has(#m-art.has-art) .lyr-bg { opacity: 1; }
-#island.open.lyr-synced:not([data-theme="blanco"]):has(#m-art.has-art) .lyr-bg i { animation-play-state: running; }
-@keyframes lyrBgDrift { from { transform: rotate(0deg) scale(1.1); } 50% { transform: rotate(180deg) scale(1.25); } to { transform: rotate(360deg) scale(1.1); } }
+/* fondo: la carátula desenfocada dentro de la silueta de la isla (SVG), hombros incluidos */
+#notch-art-g { opacity: 0; transition: opacity .7s ease; }
+#island.open.lyr-synced.has-notch-art:not([data-theme="blanco"]) #notch-art-g { opacity: 1; }
 #island[data-theme="blanco"] .m-lyrics.synced .l { color: rgba(17,19,24,.32); }
 #island[data-theme="blanco"] .m-lyrics.synced .l.cur:not(.browse) .w {
   background-image: linear-gradient(90deg, #111318 0%, #111318 var(--wq), rgba(17,19,24,.32) calc(var(--wq) + 12%), rgba(17,19,24,.32) 100%);

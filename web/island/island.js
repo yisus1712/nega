@@ -110,6 +110,9 @@ function drawNotchSvg() {
     svg.setAttribute("width", String(w + pad * 2));
     svg.setAttribute("height", String(h + 2));
     svg.setAttribute("viewBox", `0 0 ${w + pad * 2} ${h + 2}`);
+    /* la carátula desenfocada del fondo de la letra ocupa la silueta entera, hombros incluidos */
+    const artI = $("#notch-art");
+    if (artI) { artI.setAttribute("width", String(w + pad * 2)); artI.setAttribute("height", String(h + 2)); }
 
     const th = THEMES[theme] || THEMES.negro;
     const lgOn = S.liquidGlass !== false;
@@ -864,6 +867,38 @@ function apply() {
 
 /* ---------- compacta: la "actividad" más importante ---------- */
 let artKey = null;
+/* Fondo de la letra: la carátula muy desenfocada, saturada y oscurecida, pintada una sola vez
+   en un lienzo pequeño (barato) y puesta dentro de la silueta de la isla (SVG), así cubre
+   también los hombros de arriba y no se ve un corte de color en las esquinas. */
+let notchArtTok = 0;
+function makeNotchArt(src) {
+  const tok = ++notchArtTok;
+  const put = (url) => {
+    if (tok !== notchArtTok) return;
+    const im = $("#notch-art");
+    if (im) im.setAttribute("href", url || "");
+    island.classList.toggle("has-notch-art", !!url);
+  };
+  if (!src) { put(""); return; }
+  const img = new Image();
+  img.onload = () => {
+    try {
+      /* se desenfoca en un lienzo con 40 px de margen y luego se recorta el centro: el
+         desenfoque junto al borde mezcla con transparente y dejaría una franja más clara */
+      const big = document.createElement("canvas");
+      big.width = 280; big.height = 200;
+      const gb = big.getContext("2d");
+      gb.filter = "blur(10px) saturate(2.3) brightness(0.5)";
+      gb.drawImage(img, -10, -40, 300, 300);
+      const c = document.createElement("canvas");
+      c.width = 200; c.height = 120;
+      c.getContext("2d").drawImage(big, 40, 40, 200, 120, 0, 0, 200, 120);
+      put(c.toDataURL("image/jpeg", 0.85));
+    } catch { put(""); }
+  };
+  img.onerror = () => put("");
+  img.src = src;
+}
 function setArt(m) {
   const k = m && m.hasArt ? m.artKey : null;
   if (k === artKey) return;
@@ -871,7 +906,7 @@ function setArt(m) {
   const url = k ? `url(/api/art?k=${k})` : "";
   tintFrom(k ? `/api/art?k=${k}` : null);
   $("#c-art").style.backgroundImage = url; $("#m-art").style.backgroundImage = url;
-  const lbg = $("#lyr-bg i"); if (lbg) lbg.style.backgroundImage = url;
+  makeNotchArt(k ? `/api/art?k=${k}` : null);
   $("#c-art").classList.toggle("on", !!k); $("#m-art").classList.toggle("has-art", !!k); $("#m-art").textContent = k ? "" : "♪";
 }
 /* El texto largo no se corta con «…». Los títulos (canciones, vídeos, avisos) pasan en
