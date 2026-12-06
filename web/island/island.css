@@ -385,7 +385,9 @@ section[data-pane="music"].has-media .m-tools { display: flex; }
    abajo con un poco de retraso, como una cascada. ---- */
 .music.has-lyrics .m-lyrics.on.synced {
   display: block; position: relative; align-self: stretch; height: auto; min-height: 0; max-height: none;
-  padding: 0 6px 0 2px; text-align: left; overflow: hidden;
+  /* margen a los lados para que la palabra que se canta (crece y brilla) no se corte en el borde,
+     sobre todo en palabras largas que ocupan toda la línea; el margen negativo lo compensa */
+  padding: 0 12px 0 12px; margin-left: -10px; margin-right: -6px; text-align: left; overflow: hidden;
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 18px, #000 calc(100% - 30px), transparent 100%);
   mask-image: linear-gradient(180deg, transparent 0, #000 18px, #000 calc(100% - 30px), transparent 100%);
 }
@@ -404,7 +406,7 @@ section[data-pane="music"].has-media .m-tools { display: flex; }
 .m-lyrics.synced .l.cur.browse { color: #fff; }
 /* palabra a palabra: al cantarse se rellena, se ilumina y da un pequeño salto; al terminar
    se asienta en su sitio, brillante y sin halo */
-.m-lyrics.synced .l .w { display: inline-block; transform-origin: 50% 70%; }
+.m-lyrics.synced .l .w { display: inline-block; max-width: 100%; overflow-wrap: anywhere; transform-origin: 50% 70%; }
 .m-lyrics.synced .l.cur:not(.browse) .w {
   /* el borde del relleno va un 12 % por delante: en 0 % no hay ninguna letra encendida y en 100 % todas */
   --wq: calc(var(--wp) * 1.12 - 12%);
