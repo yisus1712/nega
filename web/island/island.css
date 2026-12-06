@@ -91,8 +91,8 @@ body.pos-derecha #island { left: auto; right: 14px; transform: none; }
 #compact .c-text { text-overflow: clip; -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 9px), transparent 100%); mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 9px), transparent 100%); }
 /* letra en la burbuja: cada palabra se rellena al cantarse; si la frase se ha desplazado,
    el borde izquierdo también se difumina */
-#compact .c-text .cw { --wp: 0%; color: transparent; -webkit-background-clip: text; background-clip: text;
-  background-image: linear-gradient(90deg, var(--text, #fff) 0%, var(--text, #fff) var(--wp), color-mix(in srgb, var(--text, #fff) 42%, transparent) calc(var(--wp) + 10%), color-mix(in srgb, var(--text, #fff) 42%, transparent) 100%); }
+#compact .c-text .cw { --wp: 0%; --wq: calc(var(--wp) * 1.1 - 10%); color: transparent; -webkit-background-clip: text; background-clip: text;
+  background-image: linear-gradient(90deg, var(--text, #fff) 0%, var(--text, #fff) var(--wq), color-mix(in srgb, var(--text, #fff) 42%, transparent) calc(var(--wq) + 10%), color-mix(in srgb, var(--text, #fff) 42%, transparent) 100%); }
 #compact .c-text.follow-l { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 9px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 9px), transparent 100%); }
 /* Lo que no cabe no se desplaza: baja a una segunda línea y se lee entero */
 /* solo cerrada: abierta la isla tiene su propio tamaño */
@@ -372,46 +372,72 @@ section[data-pane="music"].has-media .m-tools { display: flex; }
 }
 .m-lyrics .l.cur.browse .w { color: inherit; }
 
-/* ---- letra sincronizada en la isla abierta: toda la letra, la frase activa grande y viva,
-   las demás atenuadas y desenfocadas según la distancia, y la pista se desliza suave ---- */
+/* ---- letra sincronizada en la isla abierta (al estilo de Spicy Lyrics, con código propio):
+   toda la letra; la frase activa a tamaño normal y las demás algo más pequeñas, atenuadas y
+   desenfocadas según la distancia. Al cambiar de frase cada línea sube por su cuenta, las de
+   abajo con un poco de retraso, como una cascada. ---- */
 .music.has-lyrics .m-lyrics.on.synced {
   display: block; position: relative; align-self: stretch; height: auto; min-height: 0; max-height: none;
   padding: 0 6px 0 2px; text-align: left; overflow: hidden;
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 16px, #000 calc(100% - 26px), transparent 100%);
-  mask-image: linear-gradient(180deg, transparent 0, #000 16px, #000 calc(100% - 26px), transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 18px, #000 calc(100% - 30px), transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 18px, #000 calc(100% - 30px), transparent 100%);
 }
-.m-lyrics.synced .lyr-track { will-change: transform; transition: transform .7s cubic-bezier(.2,.85,.25,1); padding: 4px 0 60px; }
+.m-lyrics.synced .lyr-track { padding: 4px 0 80px; }
 .m-lyrics.synced .l {
-  --d: 3; animation: none; font-size: 17px; line-height: 1.22; font-weight: 800; letter-spacing: -.01em;
-  color: rgba(255,255,255,.30); margin: 0 0 11px; text-align: left;
-  filter: blur(calc(min(var(--d), 3) * .55px)); opacity: calc(1 - min(var(--d), 4) * .12);
-  transform-origin: left center; transform: scale(.97);
-  transition: color .45s, filter .6s, opacity .6s, transform .6s cubic-bezier(.2,.85,.25,1);
+  --d: 3; --ty: 0px; --dl: 0;
+  animation: none; font-size: 18px; line-height: 1.2; font-weight: 800; letter-spacing: -.012em;
+  color: rgba(255,255,255,.34); margin: 0 0 12px; text-align: left; text-shadow: none;
+  filter: blur(calc(min(var(--d), 4) * 1.1px)); opacity: calc(1 - min(var(--d), 5) * .1);
+  transform-origin: left center; transform: translate3d(0, var(--ty), 0) scale(.95);
+  transition: transform .8s cubic-bezier(.16,.84,.24,1) calc(var(--dl) * 1ms), filter .55s, opacity .55s, color .45s;
+  will-change: transform;
 }
-.m-lyrics.synced .l:hover { filter: none; color: rgba(255,255,255,.62); }
-.m-lyrics.synced .l.cur { filter: none; opacity: 1; transform: scale(1); color: rgba(255,255,255,.36); text-shadow: none; }
+.m-lyrics.synced .l:hover { filter: none; opacity: 1; color: rgba(255,255,255,.7); }
+.m-lyrics.synced .l.cur { filter: none; opacity: 1; transform: translate3d(0, var(--ty), 0) scale(1); }
 .m-lyrics.synced .l.cur.browse { color: #fff; }
+/* palabra a palabra: al cantarse se rellena, se ilumina y da un pequeño salto; al terminar
+   se asienta en su sitio, brillante y sin halo */
+.m-lyrics.synced .l .w { display: inline-block; transform-origin: 50% 70%; }
 .m-lyrics.synced .l.cur:not(.browse) .w {
-  display: inline-block; transition: transform .45s cubic-bezier(.2,.85,.25,1), text-shadow .45s;
-  background-image: linear-gradient(90deg, #fff 0%, #fff var(--wp), rgba(255,255,255,.36) calc(var(--wp) + 14%), rgba(255,255,255,.36) 100%);
+  /* el borde del relleno va un 12 % por delante: en 0 % no hay ninguna letra encendida y en 100 % todas */
+  --wq: calc(var(--wp) * 1.12 - 12%);
+  background-image: linear-gradient(90deg, #fff 0%, #fff var(--wq), rgba(255,255,255,.34) calc(var(--wq) + 12%), rgba(255,255,255,.34) 100%);
+  transform: translateY(.04em) scale(.97); text-shadow: none;
+  transition: transform .55s cubic-bezier(.3,1.5,.55,1), filter .6s ease;
 }
-.m-lyrics.synced .l.cur:not(.browse) .w.singing, .m-lyrics.synced .l.cur:not(.browse) .w.sung { transform: translateY(-1.5px); }
-.m-lyrics.synced .l.cur:not(.browse) .w.sung { text-shadow: 0 0 14px rgba(255,255,255,.42); }
-/* pausas: tres puntos que se llenan hasta la siguiente frase y respiran */
-.m-lyrics.synced .l.gap { display: flex; gap: 7px; align-items: center; height: 20px; margin-bottom: 11px; }
-.m-lyrics.synced .l.gap i { width: 9px; height: 9px; border-radius: 50%; background: rgba(255,255,255,.28); transition: background .3s, box-shadow .3s; }
-.m-lyrics.synced .l.gap.cur { animation: lyrBreath 2.4s ease-in-out infinite; }
-.m-lyrics.synced .l.gap.cur i:nth-child(1) { background: rgba(255,255,255,calc(.28 + .72 * min(1, var(--gp, 0) * 3))); }
-.m-lyrics.synced .l.gap.cur i:nth-child(2) { background: rgba(255,255,255,calc(.28 + .72 * clamp(0, var(--gp, 0) * 3 - 1, 1))); }
-.m-lyrics.synced .l.gap.cur i:nth-child(3) { background: rgba(255,255,255,calc(.28 + .72 * clamp(0, var(--gp, 0) * 3 - 2, 1))); }
-.m-lyrics.synced .l.gap.cur i { box-shadow: 0 0 10px rgba(255,255,255,.25); }
-@keyframes lyrBreath { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
-#island[data-theme="blanco"] .m-lyrics.synced .l { color: rgba(17,19,24,.30); }
+/* el halo con drop-shadow: text-shadow con el texto recortado pinta una caja oscura */
+.m-lyrics.synced .l.cur:not(.browse) .w.singing { transform: translateY(-.07em) scale(1.04); filter: drop-shadow(0 0 7px rgba(255,255,255,.6)); }
+.m-lyrics.synced .l.cur:not(.browse) .w.sung { transform: none; filter: drop-shadow(0 0 3px rgba(255,255,255,.18)); }
+/* pausas: tres puntos que crecen, suben y brillan uno tras otro; al final se recogen */
+.m-lyrics.synced .l.gap { display: flex; gap: 7px; align-items: center; height: 22px; margin-bottom: 12px; padding-left: 2px; }
+.m-lyrics.synced .l.gap i {
+  --p: 0; width: 9px; height: 9px; border-radius: 50%; background: #fff;
+  opacity: calc(.32 + .68 * var(--p)); transform: translateY(calc(var(--p) * -2px)) scale(calc(.75 + .27 * var(--p)));
+  box-shadow: 0 0 calc(var(--p) * 11px) rgba(255,255,255,calc(var(--p) * .55));
+  transition: opacity .25s, transform .35s cubic-bezier(.3,1.5,.55,1), box-shadow .3s;
+}
+.m-lyrics.synced .l.gap:not(.cur) i { opacity: .22; transform: scale(.7); }
+.m-lyrics.synced .l.gap.cur { animation: lyrBreath 2.6s ease-in-out infinite; }
+.m-lyrics.synced .l.gap.cur i:nth-child(1) { --p: clamp(0, var(--gp, 0) * 3, 1); }
+.m-lyrics.synced .l.gap.cur i:nth-child(2) { --p: clamp(0, var(--gp, 0) * 3 - 1, 1); }
+.m-lyrics.synced .l.gap.cur i:nth-child(3) { --p: clamp(0, var(--gp, 0) * 3 - 2, 1); }
+.m-lyrics.synced .l.gap.cur.ending { animation: none; }
+.m-lyrics.synced .l.gap.cur.ending i { transform: translateY(-2px) scale(0); opacity: 0; transition: transform .3s cubic-bezier(.5,0,.75,0), opacity .3s; }
+@keyframes lyrBreath { 0%, 100% { scale: 1; } 50% { scale: 1.1; } }
+/* fondo: la carátula muy desenfocada y saturada detrás de la isla, moviéndose despacio */
+#open { isolation: isolate; }
+.lyr-bg { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; border-radius: inherit; opacity: 0; transition: opacity .7s ease; }
+.lyr-bg i { position: absolute; inset: -45%; background: center / cover no-repeat; filter: blur(38px) saturate(2.4) brightness(.5); animation: lyrBgDrift 48s linear infinite; animation-play-state: paused; }
+#island.open.lyr-synced:not([data-theme="blanco"]):has(#m-art.has-art) .lyr-bg { opacity: 1; }
+#island.open.lyr-synced:not([data-theme="blanco"]):has(#m-art.has-art) .lyr-bg i { animation-play-state: running; }
+@keyframes lyrBgDrift { from { transform: rotate(0deg) scale(1.1); } 50% { transform: rotate(180deg) scale(1.25); } to { transform: rotate(360deg) scale(1.1); } }
+#island[data-theme="blanco"] .m-lyrics.synced .l { color: rgba(17,19,24,.32); }
 #island[data-theme="blanco"] .m-lyrics.synced .l.cur:not(.browse) .w {
-  background-image: linear-gradient(90deg, #111318 0%, #111318 var(--wp), rgba(17,19,24,.32) calc(var(--wp) + 14%), rgba(17,19,24,.32) 100%);
+  background-image: linear-gradient(90deg, #111318 0%, #111318 var(--wq), rgba(17,19,24,.32) calc(var(--wq) + 12%), rgba(17,19,24,.32) 100%);
 }
-#island[data-theme="blanco"] .m-lyrics.synced .l.cur:not(.browse) .w.sung { text-shadow: none; }
-#island[data-theme="blanco"] .m-lyrics.synced .l.gap i { background: rgba(17,19,24,.25); }
+#island[data-theme="blanco"] .m-lyrics.synced .l.cur:not(.browse) .w.singing,
+#island[data-theme="blanco"] .m-lyrics.synced .l.cur:not(.browse) .w.sung { filter: none; }
+#island[data-theme="blanco"] .m-lyrics.synced .l.gap i { background: #111318; box-shadow: none; }
 .m-bottom { display: flex; align-items: center; gap: 12px; margin-top: 6px; padding-bottom: 2px; }
 .m-bottom .tm { font: 600 12px/1 "Cascadia Mono", Consolas, monospace; color: rgba(235,238,242,.75); width: 42px; }
 .m-bottom .tm:last-child { text-align: right; }

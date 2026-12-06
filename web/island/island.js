@@ -871,6 +871,7 @@ function setArt(m) {
   const url = k ? `url(/api/art?k=${k})` : "";
   tintFrom(k ? `/api/art?k=${k}` : null);
   $("#c-art").style.backgroundImage = url; $("#m-art").style.backgroundImage = url;
+  const lbg = $("#lyr-bg i"); if (lbg) lbg.style.backgroundImage = url;
   $("#c-art").classList.toggle("on", !!k); $("#m-art").classList.toggle("has-art", !!k); $("#m-art").textContent = k ? "" : "♪";
 }
 /* El texto largo no se corta con «…». Los títulos (canciones, vídeos, avisos) pasan en
@@ -1540,6 +1541,7 @@ function updateLyricsKaraoke(pos) {
     const g0 = curIdx < 0 ? 0 : (Number(lyr.synced[curIdx][0]) || 0);
     const g1 = Number((lyr.synced[curIdx + 1] || [g0 + 4])[0]) || (g0 + 4);
     row.style.setProperty("--gp", Math.max(0, Math.min(1, (pos - g0) / Math.max(0.5, g1 - g0))).toFixed(3));
+    row.classList.toggle("ending", g1 - pos < 0.35);
     return;
   }
   const words = [...row.querySelectorAll(".w")];
@@ -1576,11 +1578,22 @@ function stepLyricsSweep() {
 }
 /* la frase activa se queda a un tercio del alto: se ve lo que viene y algo de lo anterior */
 function placeLyricsTrack(el, active) {
-  const track = el.querySelector(".lyr-track");
-  if (!track) return;
+  const rows = el._rows;
+  if (!rows || !rows.length) return;
   const stage = el.clientHeight || 180;
-  const y = active ? Math.max(0, active.offsetTop - stage * 0.3) : 0;
-  track.style.transform = `translate3d(0, ${-Math.round(y)}px, 0)`;
+  const y = Math.round(active ? Math.max(0, active.offsetTop - stage * 0.3) : 0);
+  const ai = active ? rows.indexOf(active) : 0;
+  /* cada línea se mueve por su cuenta: las que van detrás del salto salen un poco más tarde */
+  const fwd = ai >= (el._lastAi ?? ai);
+  el._lastAi = ai;
+  const moved = y !== el._lastY;
+  el._lastY = y;
+  for (let k = 0; k < rows.length; k++) {
+    const r = rows[k];
+    const behind = fwd ? k - ai : ai - k;
+    r.style.setProperty("--dl", moved && behind > 0 ? String(Math.min(6, behind) * 45) : "0");
+    r.style.setProperty("--ty", -y + "px");
+  }
 }
 function renderLyrics(force = false) {
   const el = $("#m-lyrics"), box = $(".music");
@@ -1668,6 +1681,7 @@ function renderLyrics(force = false) {
       r.classList.toggle("prev", i < view);
       r.classList.toggle("next", i > view);
       r.style.setProperty("--d", String(Math.min(4, Math.abs(i - view))));
+      if (!on) r.classList.remove("ending");
       if (!on) r.querySelectorAll(".w.sung, .w.singing").forEach((w) => { w.classList.remove("sung", "singing"); w.style.removeProperty("--wp"); });
     }
     placeLyricsTrack(el, active);
