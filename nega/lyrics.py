@@ -132,8 +132,10 @@ def _result_from(key, data):
     return res
 
 
-async def _wordsync_alt(s, media, dur):
-    """Busca otra versión de la misma canción con letra palabra a palabra («Word Synced»)."""
+async def _wordsync_alt(s, media, dur, need_synced=False):
+    """Busca otra versión de la misma canción con letra palabra a palabra («Word Synced»).
+    Con need_synced (la versión encontrada solo trae letra sin tiempos) también vale una con
+    tiempos por frase, que siempre es mejor que una letra quieta."""
     title = _clean_title(media.get("title") or "")
     artist = (media.get("artist") or "").split(",")[0].strip()
     async with s.get(SEARCH_API, params={"q": f"{title} {artist}".strip()}) as r:
@@ -143,9 +145,8 @@ async def _wordsync_alt(s, media, dur):
     if not isinstance(hits, list):
         return None
     nt, na = _norm(title), _norm(artist)
+    synced_only = None
     for h in hits:
-        if not h.get("hasWordSync") or not h.get("lyricsfile"):
-            continue
         if dur > 20 and (not h.get("duration") or abs(float(h["duration"]) - dur) > 3):
             continue
         ht, ha = _norm(h.get("trackName")), _norm(h.get("artistName"))
@@ -153,8 +154,11 @@ async def _wordsync_alt(s, media, dur):
             continue
         if na and na not in ha and ha not in na:
             continue
-        return h
-    return None
+        if h.get("hasWordSync") and h.get("lyricsfile"):
+            return h
+        if need_synced and synced_only is None and h.get("syncedLyrics"):
+            synced_only = h
+    return synced_only
 
 
 async def fetch(media):
@@ -211,7 +215,7 @@ async def fetch(media):
                         return None
             if data and not data.get("hasWordSync") and not data.get("instrumental"):
                 try:
-                    alt = await _wordsync_alt(s, media, dur)
+                    alt = await _wordsync_alt(s, media, dur, need_synced=not data.get("syncedLyrics"))
                     if alt:
                         data = alt
                 except Exception:
