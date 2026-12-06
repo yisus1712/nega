@@ -73,6 +73,7 @@
   .updbox p { font-size: 12px; color: rgba(235, 238, 242, .78); }
   .updsb { margin-top: 8px; padding: 8px 10px; border-radius: 9px; background: rgba(61, 220, 151, .14); border: 1px solid rgba(61, 220, 151, .3); color: #9cf5cb; font-size: 12px; font-weight: 600; display: none; align-items: center; gap: 8px; }
   .updsb.on { display: flex; }
+  body.sec-update #updbar, body.sec-update #updsb { display: none; }
   .updnotes { margin: 8px 0 0; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 12px; line-height: 1.5; color: rgba(235, 238, 242, .82); }
   .updsb i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: block; flex: none; }
   .preview { margin-top: 14px; border-radius: 16px; padding: 18px; background: radial-gradient(120% 120% at 20% 0%, #3b2a66, #120f24 60%, #0b0b10); display: flex; flex-direction: column; align-items: center; gap: 10px; border: 1px solid var(--line); }
@@ -561,6 +562,7 @@ function go(s) {
     pvBox.style.display = "";
   } else if (pvBox) pvBox.style.display = "none";
   localStorage.setItem("aj.s", s);
+  document.body.classList.toggle("sec-update", s === "update");
   if (s === "phone") loadFull();
   else if (s === "dock" || s === "agents") load();
 }
