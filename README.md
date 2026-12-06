@@ -85,6 +85,8 @@ tests/           pruebas del backend
 
 La idea de la isla está tomada como referencia de **[NotchPixel](https://notchpixel.com/es/)** (*Dynamic Island* para Windows 11 y 10). Nega es un proyecto aparte, escrito desde cero y sin relación con ellos: no comparte código ni está afiliado de ninguna forma. Todo el mérito de la idea original es suyo.
 
+El aspecto de la letra sincronizada (frase activa que se rellena palabra a palabra, el resto atenuado y desenfocado, y los puntos de las pausas) está inspirado en **[Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics)** y **[Beautiful Lyrics](https://github.com/surfbryce/beautiful-lyrics)**, extensiones de letras para Spotify. Nega lo implementa con código propio y no comparte código con ellos.
+
 ## Notas
 
 - No hay nube: el servidor escucha solo en tu red local y cada móvil se vincula con un código de un solo uso.

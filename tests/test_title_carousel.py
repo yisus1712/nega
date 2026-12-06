@@ -23,8 +23,11 @@ class TitleCarouselTests(unittest.TestCase):
         self.assertIn("_marqDone = true", fit)         # al acabar se queda quieto
 
     def test_island_lyrics_keep_their_ping_pong(self):
-        self.assertIn("if (el._lyric) return lyricPingPong(", self.island)
-        self.assertIn("isLyricLine = !!(S.closedTitle && S.line && m.playing);", self.island)
+        # letra: con la letra sincronizada sigue lo que se canta; sin ella, ida y vuelta de siempre
+        self.assertIn("return lyricPingPong(el, tx, tw - bw);", self.island)
+        self.assertIn("if (compactLyrics()) { el._follow = tw - bw;", self.island)
+        self.assertIn("isLyricLine = !!(S.closedTitle && line && m.playing);", self.island)
+        self.assertIn("const line = rows ? compactLineText(rows, compactLyricAt(rows, compactPos())) : S.line;", self.island)
         self.assertIn("setCompactText(text, txt, isLyricLine)", self.island)
 
     def test_dock_title_loops_three_times_without_going_back(self):
@@ -42,3 +45,23 @@ class TitleCarouselTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LyricsViewContract(unittest.TestCase):
+    def setUp(self):
+        self.js = (ROOT / "web" / "island" / "island.js").read_text(encoding="utf-8")
+        self.css = (ROOT / "web" / "island" / "island.css").read_text(encoding="utf-8")
+
+    def test_open_island_shows_the_whole_synced_track(self):
+        self.assertIn('class="lyr-track"', self.js)
+        self.assertIn("function placeLyricsTrack(", self.js)
+        self.assertIn('island.classList.toggle("lyr-synced", synced && open && tab === "music");', self.js)
+        self.assertIn("#island.open.music-open.has-lyrics.lyr-synced { height: 336px; }", self.css)
+        # sin letra sincronizada la isla conserva su alto de siempre
+        self.assertIn("#island.open.music-open.has-lyrics { height: 268px; }", self.css)
+        self.assertIn(".m-lyrics.synced .l.gap.cur", self.css)
+
+    def test_bubble_words_do_not_use_the_widget_class(self):
+        self.assertIn('class="cw"', self.js)
+        self.assertIn("#compact .c-text .cw", self.css)
+

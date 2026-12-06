@@ -235,7 +235,7 @@ function targetBox() {
     tw = 464;
     const baseOpen = island.classList.contains("tall")
       ? 282
-      : (island.classList.contains("music-open") ? (island.classList.contains("has-lyrics") ? 268 : 204) : 244);
+      : (island.classList.contains("music-open") ? (island.classList.contains("has-lyrics") ? (island.classList.contains("lyr-synced") ? LYR_OPEN_H : 268) : 204) : 244);
     th = baseOpen + (island.classList.contains("has-open-toast") ? 42 : 0);
   } else if (island.classList.contains("toast")) {
     if (island.classList.contains("toast-quiet")) { tw = 300; th = Math.max(44, island.offsetHeight || 44); }
@@ -358,7 +358,7 @@ function setOpen(v, forcedTab) {
     const toastLive = !!(toast && toast.until > Date.now());
     const sh = resolveIslandShape(false, toastLive);
     island.dataset.mode = sh.mode;
-    island.classList.remove("open", "tall", "music-open", "has-lyrics", "has-open-toast");
+    island.classList.remove("open", "tall", "music-open", "has-lyrics", "lyr-synced", "has-open-toast");
     island.classList.toggle("slim", sh.slim);
     island.classList.toggle("hide-max", sh.hideMax);
     renderOpenToast();
@@ -887,7 +887,8 @@ const MARQ_LOOPS = 3;
 function stopCompactMarquee(el) {
   if (el._anim) { try { el._anim.cancel(); } catch (e) { } el._anim = null; }
   el._marqDone = false;
-  el.classList.remove("marq");
+  el._follow = 0;
+  el.classList.remove("marq", "follow", "follow-l");
   const tx = el.querySelector(".c-tx");
   if (tx) {
     tx.style.transform = "";
@@ -929,14 +930,18 @@ function fitCompactLine(el) {
   const tw = Math.round(twx);
   if (!tw) return;
   /* misma medida (rAF, ResizeObserver, shape…): no se reinicia el recorrido */
-  if (el._bw === bw && el._tw === tw && (el._anim || el._marqDone || tw <= bw + 1)) return;
+  if (el._bw === bw && el._tw === tw && (el._anim || el._marqDone || el._follow || tw <= bw + 1)) return;
   /* el carrusel solo depende del ancho del título: si la burbuja cambia de tamaño pero el
      título sigue sin caber, la vuelta en marcha continúa sin saltar al principio */
   if (el._tw === tw && !el._lyric && (el._anim || el._marqDone) && tw > bw + 1) { el._bw = bw; return; }
   el._bw = bw; el._tw = tw;
   stopCompactMarquee(el);
   if (tw <= bw + 1) return;                       /* cabe entero: se queda quieto */
-  if (el._lyric) return lyricPingPong(el, tx, tw - bw);
+  if (el._lyric) {
+    /* con la letra sincronizada, la frase se desliza siguiendo lo que se canta (stepCompactLyric) */
+    if (compactLyrics()) { el._follow = tw - bw; el.classList.add("follow"); startCompactLyric(); return; }
+    return lyricPingPong(el, tx, tw - bw);
+  }
   /* carrusel: dos copias idénticas (título + hueco) y se desplaza exactamente la mitad
      (-50 %). La costura la calcula el navegador con el ancho real del momento, así que no
      hay salto aunque la fuente (Nunito…) termine de cargar o cambie a mitad de vuelta */
@@ -982,6 +987,69 @@ function lyricPingPong(el, tx, dist) {
   ], { duration: total, iterations: Infinity, easing: "linear" });
 }
 
+/* ---- letra en la burbuja: palabra a palabra y, si no cabe, sigue lo que se canta ---- */
+let cmMedia = null, cmMediaAt = 0, cmRaf = 0, cmLast = 0;
+function compactPos() {
+  const m = S.media;
+  if (!m) return 0;
+  if (m !== cmMedia) { cmMedia = m; cmMediaAt = performance.now(); }   /* estado nuevo: posición fresca */
+  return Math.min(m.duration || 1e9, (m.position || 0) + (m.playing ? (performance.now() - cmMediaAt) / 1000 : 0));
+}
+function compactLyrics() {
+  const L = S.lyricsData, m = S.media;
+  if (!S.lyrics || !L || !L.synced || !L.synced.length || !m || L.loading) return null;
+  return L.key === (m.title || "") + "|" + (m.artist || "") ? L.synced : null;
+}
+function compactLyricAt(rows, pos) { let i = -1; while (i + 1 < rows.length && rows[i + 1][0] <= pos) i++; return i; }
+function compactLineText(rows, i) { return i >= 0 ? String(rows[i][1] || "").trim() : ""; }
+function compactWords(txt) {
+  return String(txt).split(/(\s+)/).map((tok) => !tok ? "" : (/^\s+$/.test(tok) ? tok : `<span class="cw" data-len="${tok.length}">${esc(tok)}</span>`)).join("");
+}
+function startCompactLyric() { if (!cmRaf) cmRaf = requestAnimationFrame(stepCompactLyric); }
+function stepCompactLyric(now) {
+  cmRaf = 0;
+  const el = $("#c-text");
+  const m = S.media;
+  if (open || !el || !el._lyric || !m || !m.playing) return;
+  const rows = compactLyrics();
+  if (!rows) return;
+  /* unas 30 actualizaciones por segundo bastan para que se vea fluido y gasta la mitad */
+  if (now - cmLast < 30) { cmRaf = requestAnimationFrame(stepCompactLyric); return; }
+  cmLast = now;
+  const pos = compactPos();
+  const i = compactLyricAt(rows, pos);
+  if (compactLineText(rows, i) !== el._txt) { renderCompact(); if (!el._lyric) return; startCompactLyric(); return; }
+  const main = el.querySelector(".c-line:last-child .c-main");
+  const tx = main && main.parentElement;
+  if (main && i >= 0) {
+    const words = el._words || (el._words = [...main.querySelectorAll(".cw")]);
+    if (words.length) {
+      const t0 = Number(rows[i][0]) || 0;
+      const next = i + 1 < rows.length ? Number(rows[i + 1][0]) : t0 + 4.5;
+      const singDur = Math.max(0.45, Math.min(Math.max(0.45, next - t0), Math.max(2.6, words.length * 0.48)));
+      const frac = Math.max(0, Math.min(1, (pos - t0) / singDur));
+      const weights = words.map((w) => Math.max(2, Number(w.dataset.len) || 2));
+      const total = weights.reduce((a, b) => a + b, 0) || 1;
+      let acc = 0;
+      for (let k = 0; k < words.length; k++) {
+        const a = acc / total; acc += weights[k]; const b = acc / total;
+        const wp = frac <= a ? 0 : (frac >= b ? 100 : ((frac - a) / Math.max(1e-4, b - a)) * 100);
+        words[k].style.setProperty("--wp", wp.toFixed(1) + "%");
+      }
+      /* frase larga: lo cantado se queda hacia el 55 % de la burbuja, así el final aparece
+         antes de que termine la frase y da tiempo a leerlo */
+      if (el._follow > 0 && tx) {
+        const want = Math.max(0, Math.min(el._follow, frac * (el._tw || 0) - (el._bw || 0) * 0.55));
+        el._fx = (el._fx || 0) + (want - (el._fx || 0)) * 0.12;
+        if (Math.abs(want - el._fx) < 0.3) el._fx = want;
+        tx.style.transform = `translate3d(${(-el._fx).toFixed(1)}px, 0, 0)`;
+        el.classList.toggle("follow-l", el._fx > 2);
+      }
+    }
+  }
+  cmRaf = requestAnimationFrame(stepCompactLyric);
+}
+
 function setCompactText(el, txt, lyric = false) {
   if (!el) return;
   /* mismo texto y sigue montado: no se recoloca nada (un aviso con HTML propio lo habría quitado) */
@@ -1005,24 +1073,34 @@ function setCompactText(el, txt, lyric = false) {
     tx.className = "c-tx";
     const main = document.createElement("span");
     main.className = "c-main";
-    main.textContent = txt;
+    if (lyric && compactLyrics()) main.innerHTML = compactWords(txt); else main.textContent = txt;
+    el._words = null; el._fx = 0;
     tx.appendChild(main);
     line.appendChild(tx);
     el.appendChild(line);
-    line.animate([{ opacity: 0, transform: "translateX(-14px)" }, { opacity: 1, transform: "translateX(0px)" }],
-      { duration: 260, easing: "cubic-bezier(.22,.61,.36,1)" });
+    /* la letra sube como en un karaoke: la frase nueva entra desde abajo */
+    line.animate(lyric ? [{ opacity: 0, transform: "translateY(10px)", filter: "blur(2px)" }, { opacity: 1, transform: "translateY(0px)", filter: "blur(0px)" }]
+      : [{ opacity: 0, transform: "translateX(-14px)" }, { opacity: 1, transform: "translateX(0px)" }],
+      { duration: lyric ? 300 : 260, easing: "cubic-bezier(.22,.61,.36,1)" });
+    if (lyric) startCompactLyric();
     requestAnimationFrame(() => requestAnimationFrame(() => fitCompactLine(el)));
     clearTimeout(el._fitT);
     el._fitT = setTimeout(() => fitCompactLine(el), 450);  /* cuando acaba de cambiar el ancho */
   };
   if (old && txt) {
+    const followX = el._follow ? (old.querySelector(".c-tx") || {}).style?.transform : "";
     stopCompactMarquee(el);
-    old.animate([{ opacity: 1, transform: "translateY(0px)" }, { opacity: 0, transform: "translateY(9px)" }],
-      { duration: 170, easing: "ease-in" });
+    if (followX) old.querySelector(".c-tx").style.transform = followX;
+    const wasLyric = old.querySelector(".cw") && lyric;
+    const oldTx = old.querySelector(".c-tx"), keepX = oldTx ? oldTx.style.transform : "";
+    if (oldTx && keepX) oldTx.style.transform = keepX;   /* sale desde donde estaba, sin volver al principio */
+    old.animate(wasLyric ? [{ opacity: 1, transform: "translateY(0px)", filter: "blur(0px)" }, { opacity: 0, transform: "translateY(-10px)", filter: "blur(2px)" }]
+      : [{ opacity: 1, transform: "translateY(0px)" }, { opacity: 0, transform: "translateY(9px)" }],
+      { duration: wasLyric ? 160 : 170, easing: "ease-in", fill: "forwards" });
     /* con temporizador, no con onfinish: si la ventana está oculta el reloj de animaciones
        se congela y el texto nuevo no llegaría a montarse */
     clearTimeout(el._swapT);
-    el._swapT = setTimeout(build, 170);
+    el._swapT = setTimeout(build, wasLyric ? 160 : 170);
     return;
   }
   build();
@@ -1099,8 +1177,12 @@ function renderCompact() {
     /* un aviso o una actividad (descarga, agente…) quita la carátula de la burbuja; al volver
        la música hay que ponerla otra vez, porque setArt no repite si la canción es la misma */
     $("#c-art").classList.toggle("on", !!(m.hasArt && artKey));
-    isLyricLine = !!(S.closedTitle && S.line && m.playing);
-    txt = S.closedTitle ? (isLyricLine ? S.line : m.title + (m.artist ? " · " + m.artist : "")) : "";
+    /* la frase se calcula aquí con la letra y el tiempo de la canción: cambia en su momento
+       exacto, no cuando llega el siguiente estado del servidor */
+    const rows = compactLyrics();
+    const line = rows ? compactLineText(rows, compactLyricAt(rows, compactPos())) : S.line;
+    isLyricLine = !!(S.closedTitle && line && m.playing);
+    txt = S.closedTitle ? (isLyricLine ? line : m.title + (m.artist ? " · " + m.artist : "")) : "";
     eq.classList.add("on"); if (S.visualizer === "pixeles") eq.classList.add("px"); if (!m.playing) eq.classList.add("paused");
   }
   else if (S.hudStripOn || (rule && rule.mode === "hud")) {
@@ -1153,6 +1235,7 @@ function renderCompact() {
   island.classList.toggle("toast", mode === "toast");
   island.classList.toggle("has-music-wash", !!(m && m.title && S.liveMusic !== false && S.musicTint !== false && (mode === "wide" || mode === "wide-sm")));
   if (txt !== null) setCompactText(text, txt, isLyricLine);
+  if (isLyricLine && compactLyrics()) startCompactLyric();
   badge.textContent = bdg; badge.className = "c-badge " + bcls;
   if (island.className !== prev) { shape(true); wakeNotch(680); }
   if (mode === "toast" && !open) {
@@ -1439,6 +1522,7 @@ let lastLyrIdx = -99, lastLyrCurIdx = -99, lastLyrRenderKey = "", lyricsRaf = 0;
 let lyrOffset = 0, lyrPlainOffset = 0, lyrManualUntil = 0, lastLyrTrackKey = "";
 function stopLyricsSweep() { if (lyricsRaf) { cancelAnimationFrame(lyricsRaf); lyricsRaf = 0; } }
 function resetLyricsScroll() { lyrOffset = 0; lyrPlainOffset = 0; lyrManualUntil = 0; }
+const LYR_OPEN_H = 336;   /* isla abierta con letra: sitio para 4-5 frases */
 function renderKaraokeTokens(rawText) {
   return String(rawText || "♪").split(/(\s+)/).map((tok) => {
     if (!tok) return "";
@@ -1450,9 +1534,16 @@ function updateLyricsKaraoke(pos) {
   if (!lyr || !lyr.synced || !lyr.synced.length || lyrOffset !== 0) return;
   const row = $("#m-lyrics .l.cur[data-t]:not(.browse)");
   if (!row) return;
+  const curIdx = lastLyrCurIdx;
+  /* pausa (frase vacía o intro): los tres puntos se van llenando hasta la siguiente frase */
+  if (row.classList.contains("gap")) {
+    const g0 = curIdx < 0 ? 0 : (Number(lyr.synced[curIdx][0]) || 0);
+    const g1 = Number((lyr.synced[curIdx + 1] || [g0 + 4])[0]) || (g0 + 4);
+    row.style.setProperty("--gp", Math.max(0, Math.min(1, (pos - g0) / Math.max(0.5, g1 - g0))).toFixed(3));
+    return;
+  }
   const words = [...row.querySelectorAll(".w")];
   if (!words.length) return;
-  const curIdx = lastLyrCurIdx;
   if (curIdx < 0 || curIdx >= lyr.synced.length) return;
   const t0 = Number(lyr.synced[curIdx][0]) || 0;
   const rawNext = (curIdx + 1 < lyr.synced.length) ? Number(lyr.synced[curIdx + 1][0]) : (t0 + 4.5);
@@ -1468,6 +1559,8 @@ function updateLyricsKaraoke(pos) {
     const end = acc / totalW;
     const wp = frac <= start ? 0 : (frac >= end ? 100 : ((frac - start) / Math.max(1e-4, end - start)) * 100);
     words[i].style.setProperty("--wp", wp.toFixed(1) + "%");
+    words[i].classList.toggle("sung", wp >= 100);
+    words[i].classList.toggle("singing", wp > 0 && wp < 100);
   }
 }
 function stepLyricsSweep() {
@@ -1480,6 +1573,14 @@ function stepLyricsSweep() {
   if (i !== lastLyrCurIdx) renderLyrics();
   else updateLyricsKaraoke(pos);
   if (lastMedia && lastMedia.playing) lyricsRaf = requestAnimationFrame(stepLyricsSweep);
+}
+/* la frase activa se queda a un tercio del alto: se ve lo que viene y algo de lo anterior */
+function placeLyricsTrack(el, active) {
+  const track = el.querySelector(".lyr-track");
+  if (!track) return;
+  const stage = el.clientHeight || 180;
+  const y = active ? Math.max(0, active.offsetTop - stage * 0.3) : 0;
+  track.style.transform = `translate3d(0, ${-Math.round(y)}px, 0)`;
 }
 function renderLyrics(force = false) {
   const el = $("#m-lyrics"), box = $(".music");
@@ -1508,8 +1609,10 @@ function renderLyrics(force = false) {
   el.classList.toggle("on", has);
   if (box) box.classList.toggle("has-lyrics", has);
   island.classList.toggle("has-lyrics", has && open && tab === "music");
+  island.classList.toggle("lyr-synced", synced && open && tab === "music");
   if (!has) { el._html = null; lastLyrIdx = -99; lastLyrCurIdx = -99; lastLyrRenderKey = ""; stopLyricsSweep(); wakeNotch(120); shape(open); return; }
   if (waiting || inst || noLyr) {
+    el.classList.remove("synced"); el._trackKey = null;
     lastLyrIdx = -99; lastLyrCurIdx = -99; lastLyrRenderKey = "";
     stopLyricsSweep();
     if (paint(`<div class="l next">${waiting ? "Buscando letra…" : (inst ? "♪ Instrumental" : "Sin letra disponible")}</div>`)) {
@@ -1519,6 +1622,7 @@ function renderLyrics(force = false) {
     return;
   }
   if (!synced) {
+    el.classList.remove("synced"); el._trackKey = null;
     lastLyrIdx = -99; lastLyrCurIdx = -99; lastLyrRenderKey = "";
     stopLyricsSweep();
     const maxOff = Math.max(0, plainLines.length - 3);
@@ -1533,33 +1637,49 @@ function renderLyrics(force = false) {
   const pos = curPos(); let cur = -1;
   while (cur + 1 < lyr.synced.length && lyr.synced[cur + 1][0] <= pos) cur++;
   const view = lyrOffset !== 0 ? Math.max(0, Math.min(lyr.synced.length - 1, cur + lyrOffset)) : cur;
+  /* La letra entera se monta una vez por canción; al cambiar de frase solo se mueven clases
+     y la pista se desliza (transición CSS), sin repintar ni parpadeos. */
+  if (el._trackKey !== curKey || !el.querySelector(".lyr-track")) {
+    el._trackKey = curKey;
+    el._html = null;
+    const first = Number(lyr.synced[0][0]) || 0;
+    const intro = first > 3 ? `<div class="l gap intro" data-i="-1" data-t="0"><i></i><i></i><i></i></div>` : "";
+    el.innerHTML = `<div class="lyr-track">${intro}${lyr.synced.map((row, k) => {
+      const raw = String(row[1] || "").trim();
+      if (!raw || raw === "♪") return `<div class="l gap" data-i="${k}" data-t="${row[0]}"><i></i><i></i><i></i></div>`;
+      return `<div class="l" data-i="${k}" data-t="${row[0]}">${renderKaraokeTokens(raw)}</div>`;
+    }).join("")}</div>`;
+    el._rows = [...el.querySelectorAll(".lyr-track > .l")];
+    lastLyrIdx = -99; lastLyrCurIdx = -99;
+    wakeNotch(120);
+    shape(open);
+  }
+  el.classList.add("synced");
   if (force || view !== lastLyrIdx || cur !== lastLyrCurIdx || lastLyrRenderKey !== curKey) {
     lastLyrIdx = view; lastLyrCurIdx = cur; lastLyrRenderKey = curKey;
-    const rawLine = (k) => (lyr.synced[k] && lyr.synced[k][1]) ? lyr.synced[k][1] : "♪";
-    const idxs = [];
-    if (view > 0) idxs.push(view - 1);
-    idxs.push(view);
-    if (view + 1 < lyr.synced.length) idxs.push(view + 1);
-    if (view <= 0 && view + 2 < lyr.synced.length) idxs.push(view + 2);
-    const changed = paint(idxs.map((k) => {
-      const cls = lyrOffset !== 0
-        ? (k === view ? "cur browse" : (k < view ? "prev" : "next"))
-        : (k === cur ? "cur" : (k < cur ? "prev" : "next"));
-      const dt = k >= 0 ? `data-t="${lyr.synced[k][0]}"` : "";
-      const txtHtml = (k >= 0 && k === cur && lyrOffset === 0) ? renderKaraokeTokens(rawLine(k)) : esc(k >= 0 ? rawLine(k) : "♪");
-      return `<div class="l ${cls}" ${dt}>${txtHtml}</div>`;
-    }).join(""));
-    updateLyricsKaraoke(pos);
-    if (changed) {
-      wakeNotch(120);
-      shape(open);
+    const browsing = lyrOffset !== 0;
+    let active = null;
+    for (const r of el._rows) {
+      const i = Number(r.dataset.i);
+      const on = i === view;
+      if (on) active = r;
+      r.classList.toggle("cur", on);
+      r.classList.toggle("browse", on && browsing);
+      r.classList.toggle("prev", i < view);
+      r.classList.toggle("next", i > view);
+      r.style.setProperty("--d", String(Math.min(4, Math.abs(i - view))));
+      if (!on) r.querySelectorAll(".w.sung, .w.singing").forEach((w) => { w.classList.remove("sung", "singing"); w.style.removeProperty("--wp"); });
     }
+    placeLyricsTrack(el, active);
+    updateLyricsKaraoke(pos);
   } else {
     updateLyricsKaraoke(pos);
   }
   if (open && tab === "music" && !lyricsRaf) lyricsRaf = requestAnimationFrame(stepLyricsSweep);
 }
 if ($("#m-lyrics")) {
+  /* al abrir la isla o cambiar su alto, la frase activa vuelve a su sitio */
+  try { new ResizeObserver(() => { const el = $("#m-lyrics"); if (el.classList.contains("synced")) placeLyricsTrack(el, el.querySelector(".lyr-track > .l.cur")); }).observe($("#m-lyrics")); } catch {}
   $("#m-lyrics").onclick = (e) => {
     const row = e.target.closest(".l[data-t]");
     if (!row) return;
