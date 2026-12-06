@@ -210,3 +210,65 @@ class RemovedFeaturesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WatchdogHangTests(unittest.TestCase):
+    """El vigilante aparte devuelve la barra si NEGA se cuelga (sin procesos reales)."""
+
+    def _run(self, alive_seq, hidden=True):
+        from nega import watchdog
+        t = [0.0]
+        seq = list(alive_seq)
+        restored = []
+
+        def sleep(s):
+            t[0] += s
+        res = watchdog.watch(1, alive=lambda: seq.pop(0) if seq else False, hidden=lambda: hidden,
+                             restore=lambda: restored.append(t[0]), sleep=sleep, clock=lambda: t[0],
+                             max_loops=len(alive_seq))
+        return restored, res
+
+    def test_hang_after_running_restores_once(self):
+        restored, _ = self._run([True] + [False] * 30)
+        self.assertEqual(len(restored), 1)
+
+    def test_short_hiccup_does_not_restore(self):
+        restored, _ = self._run([True, False, False, True, False, True] * 4)
+        self.assertEqual(restored, [])
+
+    def test_never_answered_yet_is_startup_not_hang(self):
+        restored, _ = self._run([False] * 40)
+        self.assertEqual(restored, [])
+
+    def test_nothing_to_restore_if_taskbar_not_hidden(self):
+        restored, _ = self._run([True] + [False] * 30, hidden=False)
+        self.assertEqual(restored, [])
+
+
+class GuardHeartbeatTests(unittest.TestCase):
+    def test_guard_pauses_when_main_loop_stops_beating(self):
+        from nega import taskbar
+        old = dict(taskbar._guard)
+        try:
+            taskbar.guard_set(True)
+            now = taskbar._guard["beat"]
+            self.assertTrue(taskbar._guard_active(now + 1))
+            self.assertFalse(taskbar._guard_active(now + taskbar.BEAT_STALE_S + 1))
+            taskbar.guard_set(False)
+            self.assertFalse(taskbar._guard_active(now))
+        finally:
+            taskbar._guard.clear()
+            taskbar._guard.update(old)
+
+    def test_restore_taskbar_turns_guard_off_first(self):
+        src = (ROOT / "nega" / "server.py").read_text(encoding="utf-8")
+        body = src[src.index("    def restore_taskbar(self):"):]
+        body = body[:body.index("\n    async def ")]
+        self.assertIn("taskbar.guard_set(False)", body)
+
+    def test_island_crash_gives_taskbar_back(self):
+        src = (ROOT / "nega" / "__main__.py").read_text(encoding="utf-8")
+        loop = src[src.index("proc_now.wait()"):]
+        loop = loop[:loop.index("time.sleep(2)")]
+        self.assertIn("srv.windows_ready.clear()", loop)
+        self.assertIn("srv.restore_taskbar()", loop)

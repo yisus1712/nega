@@ -607,6 +607,9 @@ class Server:
             self.restore_taskbar()
 
     def restore_taskbar(self):
+        # El vigilante se apaga antes: si no, volvería a esconder la barra nativa en 150 ms
+        # y el usuario se quedaría sin ninguna barra (p. ej. cuando la isla falla 3 veces).
+        taskbar.guard_set(False)
         cfg = self.store.config
         if cfg.get("taskbar_hidden_by_nega") or cfg.get("dock") or cfg.get("hide_taskbar_only"):
             ah = cfg.get("taskbar_autohide_before")
@@ -2988,6 +2991,12 @@ class Server:
         await lan_site.start()
         self._lan_site = lan_site
 
+    async def _heartbeat_loop(self):
+        """Latido del bucle principal: si deja de latir (cuelgue), la barra de Windows vuelve."""
+        while True:
+            taskbar.heartbeat()
+            await asyncio.sleep(2.0)
+
     def _init_updater_bg(self):
         try:
             self.state["update"] = updater.init(self.store.config)
@@ -3101,6 +3110,7 @@ class Server:
                 self.store.config["lan_enabled"] = False
                 self.store.save_config()
         self.loop.create_task(self.ticker())
+        self.loop.create_task(self._heartbeat_loop())
         self.loop.create_task(self.notif_loop())
         self.loop.create_task(self.fg_loop())
         self.loop.call_later(6.0, lambda: self.loop.run_in_executor(None, self._init_updater_bg))

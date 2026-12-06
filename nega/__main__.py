@@ -442,6 +442,15 @@ def main():
                 # 20 s: mientras tanto la barra de Windows sigue visible y, en cuanto llega el aviso,
                 # se oculta. Antes se rendía a los 20 s y dejaba las dos barras a la vez para siempre.
                 srv.restore_taskbar()
+                _hide_taskbar_when_ready()
+            except Exception as e:
+                print("Barra de tareas:", e)
+            _kill_orphan_islands()
+
+        def _hide_taskbar_when_ready():
+            """Oculta la barra nativa solo cuando la isla y todos los Dock tienen datos pintados."""
+            from . import taskbar
+            try:
                 t_wait = time.monotonic()
                 while not srv.windows_ready.wait(1.0):
                     if srv.quit_requested or time.monotonic() - t_wait > 180:
@@ -476,7 +485,6 @@ def main():
                     srv.restore_taskbar()
             except Exception as e:
                 print("Barra de tareas:", e)
-            _kill_orphan_islands()
 
         threading.Thread(target=_setup_taskbar_and_watchdog, daemon=True, name="boot-setup").start()
         # Esperar a que el hilo de lanzamiento de Electron termine (máx. 8 s)
@@ -493,6 +501,14 @@ def main():
                 code = proc_now.wait()
                 if srv.quit_requested:
                     break
+                # La isla/Dock se cerró sin pedirlo: devolver YA la barra de Windows y no
+                # volver a ocultarla hasta que la nueva isla avise de que está lista.
+                srv.windows_ready.clear()
+                try:
+                    srv.restore_taskbar()
+                except Exception:
+                    pass
+                threading.Thread(target=_hide_taskbar_when_ready, daemon=True, name="taskbar-rehide").start()
                 if time.monotonic() - t_start > 45:
                     crashes = 0
                 if code == 3:

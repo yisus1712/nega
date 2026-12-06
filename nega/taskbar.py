@@ -1011,10 +1011,24 @@ def icon_png(path, size=64):
 
 
 # ---------- vigilante: la barra de Windows no vuelve a salir mientras la de Nega esté puesta ----------
-_guard = {"on": False, "peek_until": 0, "peek_show": True, "reserve": DOCK_PX}
+_guard = {"on": False, "peek_until": 0, "peek_show": True, "reserve": DOCK_PX, "beat": 0.0}
+# Si el bucle principal de NEGA deja de latir este tiempo (cuelgue), el vigilante deja de
+# esconder la barra de Windows: así el proceso vigilante aparte puede devolverla sin pelearse.
+BEAT_STALE_S = 45.0
+
+
+def heartbeat():
+    import time as _t
+    _guard["beat"] = _t.time()
+
+
+def _guard_active(now_t):
+    return _guard["on"] and (now_t - _guard["beat"]) < BEAT_STALE_S
 
 
 def guard_set(on, reserve_px=None):
+    if on:
+        heartbeat()
     _guard["on"] = bool(on)
     if reserve_px is not None:
         _guard["reserve"] = int(reserve_px)
@@ -1036,8 +1050,8 @@ def start_guard():
         was_ov = False
         while True:
             try:
-                if _guard["on"]:
-                    now_t = _t.time()
+                now_t = _t.time()
+                if _guard_active(now_t):
                     peeking = now_t < _guard["peek_until"]
                     for h in _trays():
                         vis = bool(u32.IsWindowVisible(h))
@@ -1049,7 +1063,7 @@ def start_guard():
                             if _t.time() - last_rehide_log > 2.0:
                                 last_rehide_log = _t.time()
                                 _log(f"guard_rehid hwnd={h} still_vis={bool(u32.IsWindowVisible(h))}")
-                elif _appbar["hwnd"]:
+                elif _appbar["hwnd"] and not _guard["on"]:
                     appbar_remove()
                 n += 1
             except Exception as e:
@@ -1082,7 +1096,7 @@ def _hook_loop():
             refreshed = now
 
     def cb(hook, event, hwnd, id_obj, id_child, thread, ms):
-        if id_obj != 0 or not hwnd or not _guard["on"] or _t.time() < _guard["peek_until"]:
+        if id_obj != 0 or not hwnd or not _guard_active(_t.time()) or _t.time() < _guard["peek_until"]:
             return
         refresh_trays()
         if int(hwnd) in trays and u32.IsWindowVisible(hwnd):
