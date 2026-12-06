@@ -65,3 +65,8 @@ class LyricsViewContract(unittest.TestCase):
         self.assertIn('class="cw"', self.js)
         self.assertIn("#compact .c-text .cw", self.css)
 
+    def test_backing_vocals_go_on_their_own_smaller_line(self):
+        self.assertIn("function renderLyricRow(raw)", self.js)
+        self.assertIn('<span class="lbg">', self.js)
+        self.assertIn(".m-lyrics.synced .l .lbg", self.css)
+

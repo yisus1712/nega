@@ -1531,6 +1531,29 @@ function renderKaraokeTokens(rawText) {
     return `<span class="w" data-len="${tok.length}">${esc(tok)}</span>`;
   }).join("");
 }
+/* Una frase de la letra sincronizada. Lo que va entre paréntesis son los coros (voces de
+   fondo): van en una línea más pequeña debajo de la voz principal. El orden de relleno es el
+   del texto original, así un coro del final se ilumina al final de la frase. */
+function renderLyricRow(raw) {
+  const segs = [], re = /\(([^()]*)\)/g;
+  let last = 0, mt;
+  while ((mt = re.exec(raw))) {
+    if (mt.index > last) segs.push({ t: raw.slice(last, mt.index), bg: false });
+    if (mt[1].trim()) segs.push({ t: mt[1], bg: true });
+    last = re.lastIndex;
+  }
+  if (last < raw.length) segs.push({ t: raw.slice(last), bg: false });
+  if (!segs.some((g) => !g.bg && g.t.trim())) segs.forEach((g) => { g.bg = false; });  /* todo coro: va como principal */
+  let k = 0;
+  const main = [], back = [];
+  for (const g of segs) {
+    for (const tok of g.t.split(/\s+/)) {
+      if (!tok) continue;
+      (g.bg ? back : main).push(`<span class="w" data-k="${k++}" data-len="${tok.length}">${esc(tok)}</span>`);
+    }
+  }
+  return main.join(" ") + (back.length ? `<span class="lbg">${back.join(" ")}</span>` : "");
+}
 function updateLyricsKaraoke(pos) {
   if (!lyr || !lyr.synced || !lyr.synced.length || lyrOffset !== 0) return;
   const row = $("#m-lyrics .l.cur[data-t]:not(.browse)");
@@ -1544,7 +1567,7 @@ function updateLyricsKaraoke(pos) {
     row.classList.toggle("ending", g1 - pos < 0.35);
     return;
   }
-  const words = [...row.querySelectorAll(".w")];
+  const words = row._words || (row._words = [...row.querySelectorAll(".w")].sort((a, b) => (+a.dataset.k || 0) - (+b.dataset.k || 0)));
   if (!words.length) return;
   if (curIdx < 0 || curIdx >= lyr.synced.length) return;
   const t0 = Number(lyr.synced[curIdx][0]) || 0;
@@ -1581,7 +1604,8 @@ function placeLyricsTrack(el, active) {
   const rows = el._rows;
   if (!rows || !rows.length) return;
   const stage = el.clientHeight || 180;
-  const y = Math.round(active ? Math.max(0, active.offsetTop - stage * 0.3) : 0);
+  /* la frase activa arriba del todo, como en Spicy Lyrics: debajo se ve lo que viene */
+  const y = Math.round(active ? Math.max(0, active.offsetTop - Math.min(22, stage * 0.08)) : 0);
   const ai = active ? rows.indexOf(active) : 0;
   /* cada línea se mueve por su cuenta: las que van detrás del salto salen un poco más tarde */
   const fwd = ai >= (el._lastAi ?? ai);
@@ -1660,7 +1684,7 @@ function renderLyrics(force = false) {
     el.innerHTML = `<div class="lyr-track">${intro}${lyr.synced.map((row, k) => {
       const raw = String(row[1] || "").trim();
       if (!raw || raw === "♪") return `<div class="l gap" data-i="${k}" data-t="${row[0]}"><i></i><i></i><i></i></div>`;
-      return `<div class="l" data-i="${k}" data-t="${row[0]}">${renderKaraokeTokens(raw)}</div>`;
+      return `<div class="l" data-i="${k}" data-t="${row[0]}">${renderLyricRow(raw)}</div>`;
     }).join("")}</div>`;
     el._rows = [...el.querySelectorAll(".lyr-track > .l")];
     lastLyrIdx = -99; lastLyrCurIdx = -99;

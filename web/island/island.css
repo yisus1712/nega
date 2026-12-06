@@ -385,7 +385,7 @@ section[data-pane="music"].has-media .m-tools { display: flex; }
 .m-lyrics.synced .lyr-track { padding: 4px 0 80px; }
 .m-lyrics.synced .l {
   --d: 3; --ty: 0px; --dl: 0;
-  animation: none; font-size: 18px; line-height: 1.2; font-weight: 800; letter-spacing: -.012em;
+  animation: none; font-size: 20px; line-height: 1.18; font-weight: 800; letter-spacing: -.012em;
   color: rgba(255,255,255,.34); margin: 0 0 12px; text-align: left; text-shadow: none;
   filter: blur(calc(min(var(--d), 4) * 1.1px)); opacity: calc(1 - min(var(--d), 5) * .1);
   transform-origin: left center; transform: translate3d(0, var(--ty), 0) scale(.95);
@@ -408,6 +408,8 @@ section[data-pane="music"].has-media .m-tools { display: flex; }
 /* el halo con drop-shadow: text-shadow con el texto recortado pinta una caja oscura */
 .m-lyrics.synced .l.cur:not(.browse) .w.singing { transform: translateY(-.07em) scale(1.04); filter: drop-shadow(0 0 7px rgba(255,255,255,.6)); }
 .m-lyrics.synced .l.cur:not(.browse) .w.sung { transform: none; filter: drop-shadow(0 0 3px rgba(255,255,255,.18)); }
+/* coros: una línea más pequeña bajo la voz principal, con el mismo relleno */
+.m-lyrics.synced .l .lbg { display: block; font-size: .62em; font-weight: 700; line-height: 1.25; margin-top: 3px; letter-spacing: 0; }
 /* pausas: tres puntos que crecen, suben y brillan uno tras otro; al final se recogen */
 .m-lyrics.synced .l.gap { display: flex; gap: 7px; align-items: center; height: 22px; margin-bottom: 12px; padding-left: 2px; }
 .m-lyrics.synced .l.gap i {
