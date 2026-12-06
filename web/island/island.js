@@ -1682,6 +1682,20 @@ function placeLyricsTrack(el, active) {
     r.style.setProperty("--ty", -y + "px");
   }
 }
+/* ¿se ha cantado ya la última frase? (deja unos segundos para que termine de oírse) */
+function lyricsOver(L, pos) {
+  if (!L || !L.synced || !L.synced.length) return false;
+  if (L._endT === undefined) {
+    let k = L.synced.length - 1;
+    while (k >= 0 && !/[^\s♪]/.test(String(L.synced[k][1] || ""))) k--;
+    if (k < 0) L._endT = Infinity;
+    else {
+      const words = String(L.synced[k][1]).trim().split(/\s+/).length;
+      L._endT = Number(L.synced[k][0]) + Math.min(7, Math.max(3, words * 0.55)) + 1.5;
+    }
+  }
+  return pos > L._endT;
+}
 function renderLyrics(force = false) {
   const el = $("#m-lyrics"), box = $(".music");
   /* renderLyrics se llama muchas veces por segundo (tickBar), pero el HTML casi nunca cambia:
@@ -1700,14 +1714,22 @@ function renderLyrics(force = false) {
     resetLyricsScroll();
   }
   if (lyrOffset !== 0 && Date.now() > lyrManualUntil) lyrOffset = 0;
-  const synced = !!(S.lyrics && lyr && lyr.synced && lyr.synced.length);
+  let synced = !!(S.lyrics && lyr && lyr.synced && lyr.synced.length);
+  /* la letra ya terminó (solo queda música hasta el final): la isla vuelve a su tamaño de
+     reproductor sin letra; si se rebobina, la letra vuelve */
+  const over = synced && lyricsOver(lyr, curPos());
+  if (over) synced = false;
   const plainLines = (!synced && S.lyrics && lyr && lyr.plain) ? String(lyr.plain).split(/\r?\n/).map((x) => x.trim()).filter(Boolean) : [];
   const waiting = !!(S.lyrics && S.media && S.media.title && !lyr);
   const inst = !!(S.lyrics && S.media && S.media.title && lyr && lyr.instrumental && !synced && !plainLines.length);
   const noLyr = !!(S.lyrics && S.media && S.media.title && lyr && (lyr.none || (!synced && !plainLines.length && !inst)));
-  const has = synced || plainLines.length > 0 || waiting || inst || noLyr;
+  const has = !over && (synced || plainLines.length > 0 || waiting || inst || noLyr);
   el.classList.toggle("on", has);
-  if (box) box.classList.toggle("has-lyrics", has);
+  if (box) {
+    /* el cambio de disposición se funde para que no salte de golpe mientras la isla cambia de alto */
+    if (box.classList.contains("has-lyrics") !== has && open && tab === "music") box.animate([{ opacity: 0.15 }, { opacity: 1 }], { duration: 420, easing: "ease-out" });
+    box.classList.toggle("has-lyrics", has);
+  }
   island.classList.toggle("has-lyrics", has && open && tab === "music");
   island.classList.toggle("lyr-synced", synced && open && tab === "music");
   if (!has) { el._html = null; lastLyrIdx = -99; lastLyrCurIdx = -99; lastLyrRenderKey = ""; stopLyricsSweep(); wakeNotch(120); shape(open); return; }
