@@ -151,14 +151,15 @@ function makeIslandWindow(disp) {
   w._monKey = `${scPt.x},${scPt.y}`;
   placeWinOn(w, disp);
   w.loadURL(`${BASE}/island?mx=${scPt.x}&my=${scPt.y}`);
-  w.once("ready-to-show", () => { if (islandVisible) w.showInactive(); });
+  // Mostrar solo cuando la pagina ha cargado de verdad (nunca una ventana vacia).
+  w.webContents.on("did-finish-load", () => { if (islandVisible) { try { w.showInactive(); } catch {} } });
   w.webContents.on("did-fail-load", () => setTimeout(() => {
     try {
       const [mx, my] = String(w._monKey || "").split(",");
       const qs = mx && my ? `?mx=${encodeURIComponent(mx)}&my=${encodeURIComponent(my)}` : "";
       w.loadURL(`${BASE}/island${qs}`);
     } catch {}
-  }, 1500));
+  }, 150));
   w.on("closed", () => { islandWins = islandWins.filter((x) => x !== w); if (win === w) win = islandWins[0] || null; });
   // Si alguien cierra la isla (Windows, Alt+F4, un cierre que venga de fuera) se cierra Nega
   // entera; si el cierre normal no llega en 1,2 s, se destruye igual.
@@ -247,10 +248,11 @@ function createDocks() {
     d.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);
     const dockUrl = `${BASE}/dock?mx=${scPt.x}&my=${scPt.y}&pos=${encodeURIComponent(dockPos)}`;
     d.loadURL(dockUrl);
-    d.once("ready-to-show", () => d.showInactive());
+    // Mostrar solo cuando la barra ha cargado de verdad (nunca una ventana vacia).
+    d.webContents.on("did-finish-load", () => { if (dockOn && !d.isDestroyed()) { try { d.showInactive(); } catch {} } });
     d.webContents.on("did-fail-load", () => setTimeout(() => {
       try { if (dockOn && !d.isDestroyed()) d.loadURL(dockUrl); } catch {}
-    }, 1200));
+    }, 150));
     d.on("closed", () => { docks = docks.filter((x) => x !== d); });
     docks.push(d);
   }
