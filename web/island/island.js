@@ -828,15 +828,8 @@ function apply() {
   const hid = new Set(S.tabsHidden || []);
   $$("#tabs button[data-tab]").forEach((b) => { if (b.dataset.tab !== "settings") b.style.display = hid.has(b.dataset.tab) ? "none" : ""; });
   if (host.dockState) host.dockState(!!S.dock, S.dockAllScreens !== false, S.dockPos || "abajo", !!S.dockBelow, !!(S.dockAutohide || S.dockAutohideMode === "always"));
-  // HUD de volumen y micrófono cuando cambian fuera
+  // HUD de micrófono cuando cambia fuera (el OSD de volumen se ha eliminado a petición del usuario)
   const au = S.audio || {};
-  const av = au.volume;
-  if (av !== undefined) {
-    if (lastVolHud !== null && av !== lastVolHud && S.hudVolume !== false && !open) {
-      toast = { text: (au.muted ? "Silencio · " : "Volumen · ") + av + "%", until: Date.now() + 2000 };
-    }
-    lastVolHud = av;
-  }
   if (au.micMuted !== undefined) {
     if (lastMicHud !== null && au.micMuted !== lastMicHud && S.micHud !== false && !open) {
       toast = { text: au.micMuted ? "Micrófono silenciado" : "Micrófono activo", until: Date.now() + 2200 };

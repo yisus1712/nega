@@ -496,7 +496,6 @@
       <div class="kicker">Configuración</div><h1>Acerca de</h1>
       <div class="row"><div><b id="aver">Nega</b><p>Todo funciona en tu PC y tu Wi-Fi local; sin cuentas ni telemetría.</p></div><button class="btn" id="copyimg">Copiar como imagen</button></div>
       <div class="row"><div><b>Actualizaciones locales</b><p id="updabout">Comprobando cambios…</p></div><div style="display:flex;gap:8px"><button class="btn" id="chkupd">Comprobar cambios</button><button class="btn light" id="applyupd2" style="display:none">Actualizar y reiniciar</button></div></div>
-      <div class="row"><div><b>Consumo actual y diagnóstico</b><p id="diagtxt">Midiendo…</p></div><button class="btn" id="diagsave">Guardar informe</button></div>
       <div class="row"><div><b>Accesos directos y menú Enviar a</b><p>Recrea accesos en Escritorio, Menú Inicio y Enviar a → Nega.</p></div><button class="btn" id="shortcuts">Crear accesos</button></div>
       <div class="row"><div><b>Restaurar configuración original</b><p>Devuelve todos los ajustes de isla, dock, atajos y widgets a sus valores por defecto.</p></div><button class="btn" id="resetcfg">Restaurar todo</button></div>
       <div class="row"><div><b>Salir de Nega</b><p>Cierra Nega y restaura la barra de Windows.</p></div><button class="btn red" id="quit">Salir</button></div>
@@ -1303,7 +1302,6 @@ if ($("#notch-ai-save")) $("#notch-ai-save").onclick = async () => {
   const b = $("#notch-ai-save"); b.textContent = "Guardado ✓"; setTimeout(() => (b.textContent = "Guardar"), 1800);
 };
 $("#testnotif").onclick = () => act({ a: "notify", text: "Aviso de prueba desde Herramientas ✓" });
-$("#diagsave").onclick = async () => { await act({ a: "diag_save" }); $("#diagsave").textContent = "Guardado ✓"; setTimeout(() => ($("#diagsave").textContent = "Guardar informe"), 2500); };
 let resetArmTimer = null;
 $("#resetcfg").onclick = async () => {
   const b = $("#resetcfg");
@@ -1341,19 +1339,12 @@ $("#copyimg").onclick = async () => {
   g.fillText(`Host: ${st.host || "PC"} · Puerto: ${S.port || 8765}`, 32, 92);
   g.fillStyle = "#c9d1d9";
   g.fillText(`CPU: ${Math.round(st.cpu || 0)}% · RAM: ${Math.round(st.ram || 0)}% (${st.ramUsed || 0}/${st.ramTotal || 0} GB)`, 32, 126);
-  g.fillText($("#diagtxt").textContent || "", 32, 158);
+  g.fillText(`Tema: ${S.theme} · Forma: ${S.mode}`, 32, 158);
   g.fillStyle = "rgba(235,238,242,.5)"; g.font = "12px Segoe UI";
   g.fillText(`Tema: ${S.theme} · Forma: ${S.mode} · Barra: ${S.dock ? "Activa" : "Windows"}`, 32, 190);
   await act({ a: "clipboard_set_png", dataUrl: c.toDataURL("image/png") });
   $("#copyimg").textContent = "Copiado ✓"; setTimeout(() => ($("#copyimg").textContent = "Copiar como imagen"), 2000);
 };
-setInterval(async () => {
-  if (document.hidden) return;
-  try {
-    const dg = await fetch("/api/local/diag").then((r) => r.json());
-    if ($("#diagtxt")) $("#diagtxt").textContent = `Ahora mismo: ${dg.memMb} MB · ${dg.cpu}% CPU`;
-  } catch {}
-}, 4000);
 $("#wset").onclick = async () => {
   const q = $("#wq").value.trim(); if (!q) return;
   const g = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=es&name=${encodeURIComponent(q)}`).then((r) => r.json()).catch(() => ({}));
