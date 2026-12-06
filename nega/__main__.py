@@ -265,38 +265,6 @@ def main():
     if args.sin_isla:
         srv.island_on = False
 
-    # Arrancar Electron lo antes posible en paralelo con la inicialización de atajos y barra de tareas.
-    import subprocess
-    root = Path(__file__).resolve().parent.parent
-    electron = _electron_bin(root)
-    procs = []
-
-    def launch():
-        cfg_now = srv.store.config
-        mode_now = cfg_now.get("dock_autohide_mode")
-        if mode_now not in ("max", "always", "off"):
-            mode_now = "max" if cfg_now.get("dock_autohide", True) else "off"
-        extra = [
-            f"--island={'1' if srv.island_on else '0'}",
-            f"--island-pos={cfg_now.get('island_pos', 'centro')}",
-            f"--island-mon={cfg_now.get('island_monitor', 'primary')}",
-            f"--side-pct={int(cfg_now.get('side_height_pct', 50))}",
-            f"--dock={'1' if cfg_now.get('dock') else '0'}",
-            f"--dock-all={'1' if cfg_now.get('dock_all_screens', True) else '0'}",
-            f"--dock-pos={cfg_now.get('dock_pos', 'abajo')}",
-            f"--dock-below={'1' if cfg_now.get('dock_below') else '0'}",
-            f"--dock-auto={'1' if mode_now != 'off' else '0'}",
-        ]
-        if cfg_now.get("island_cpu"):
-            extra.append("--cpu")
-        if args.abrir_ajustes:
-            extra.append("--open-settings")
-            args.abrir_ajustes = False
-        p = subprocess.Popen([str(electron), str(root / "isla"), f"--port={srv.port}", f"--ppid={os.getpid()}", *extra],
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        procs.append(p)
-        _boost_priority(p.pid)
-        return p
 
     # (Electron ya se lanza en paralelo arriba; aquí no se relanza.)
 
@@ -470,12 +438,15 @@ def main():
                 # Esperar a que Electron avise de que la isla y TODOS los Dock tienen datos
                 # pintados. Si no llega el aviso, NO se oculta la barra nativa: el usuario
                 # conserva el acceso al escritorio.
-                srv.windows_ready.wait(20)
-                if first_proc is None or not srv.windows_ready.is_set():
-                    try:
-                        srv.restore_taskbar()
-                    except Exception:
-                        pass
+                # En un PC lento (primer arranque, antivirus analizando) esto puede tardar más de
+                # 20 s: mientras tanto la barra de Windows sigue visible y, en cuanto llega el aviso,
+                # se oculta. Antes se rendía a los 20 s y dejaba las dos barras a la vez para siempre.
+                srv.restore_taskbar()
+                t_wait = time.monotonic()
+                while not srv.windows_ready.wait(1.0):
+                    if srv.quit_requested or time.monotonic() - t_wait > 180:
+                        return
+                if srv.quit_requested:
                     return
                 if srv.store.config.get("dock"):
                     cfg = srv.store.config
