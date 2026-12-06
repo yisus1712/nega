@@ -93,12 +93,16 @@ iniciar.bat --sin-panel     no abre el panel al empezar
 iniciar.bat --puerto 9000   otro puerto
 ```
 
-## Actualizaciones automáticas
+## Actualizaciones
 
-Nega se actualiza sola desde su repositorio de GitHub: al arrancar (y cada pocos minutos)
-comprueba si hay commits nuevos en la rama por defecto o una release más reciente. Si hay
-algo nuevo, avisa en la isla y en Ajustes; con `auto_update` activo se descarga el código,
-se aplica en caliente y la app se reinicia en unos segundos. La carpeta `datos/` no se toca.
+Nega consulta las **Releases** publicadas de su repositorio de GitHub (al arrancar y cada
+pocos minutos). Solo una release con versión mayor que la instalada cuenta como
+actualización; un commit suelto no avisa. Cuando la hay, la campana del Dock se anima y,
+al pulsarla, se abre **Ajustes > Actualizaciones** con la versión y sus novedades.
 
-El repositorio se toma del remoto `origin` de git, así que basta con subir el proyecto.
+Al pulsar «Descargar e instalar» se baja el instalador de la release, se comprueba que su
+SHA-256 coincide con el que publica GitHub y se ejecuta en silencio sobre la misma carpeta;
+Nega se cierra, devuelve la barra de Windows y vuelve a abrirse sola. Si la huella no
+coincide o falta, no se instala nada. La carpeta `datos/` no se toca.
+
 Detalles y cómo publicar una versión, en `README.md`.
