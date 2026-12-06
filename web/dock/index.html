@@ -1062,7 +1062,7 @@ function renderSys() {
   const nbEl = $("#nb");
   if (upd) { nbEl.textContent = (D.notifs || 0) > 0 ? String(D.notifs) : "↑"; nbEl.classList.add("on", "upd"); }
   else { nbEl.textContent = D.notifs || ""; nbEl.classList.remove("upd"); nbEl.classList.toggle("on", (D.notifs || 0) > 0); }
-  bellTip = upd ? `Nueva versión${D.update.latest ? " " + D.update.latest : ""} · pulsa para actualizar` : "Notificaciones";
+  bellTip = upd ? `Nueva versión${D.update.latest ? " " + D.update.latest : ""} · pulsa para ver las novedades` : "Notificaciones";
   drawDockSvg(dock.getBoundingClientRect());
   shape();
 }
@@ -1349,7 +1349,7 @@ function makeTrayBtn(a, inBar) {
   const im = new Image();
   im.onload = () => { const ph = b.querySelector(".ph"); if (ph) ph.replaceWith(im); };
   im.src = `/api/local/trayicon?v=3&id=${encodeURIComponent(a.id || "")}&p=${encodeURIComponent(a.exe || "")}&bn=${encodeURIComponent(a.bn || "")}&sys=${encodeURIComponent(a.systemTarget || "")}&t=${Math.floor(Date.now() / 1500)}`;
-  b.onmouseenter = () => tip(b, a.name || "");
+  b.onmouseenter = () => { const cur = (_trayCache || []).find((x) => x.id === a.id) || a; tip(b, cur.tip || cur.name || ""); };
   b.onmouseleave = () => tip(null);
   b.onclick = () => {
     tip(null);

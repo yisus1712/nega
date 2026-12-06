@@ -1201,31 +1201,6 @@ def _promoted_buttons(uia, U, shell: int, tries: int = 12):
     return []
 
 
-def _speaker_png(pct: int | None, muted: bool = False, size: int = 40) -> bytes:
-    """Altavoz blanco con ondas según el volumen, como el icono que pinta EarTrumpet en la bandeja."""
-    from PIL import ImageDraw
-    S = size * 4
-    im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    w = (255, 255, 255, 255)
-    lw = max(4, S // 22)
-    # cuerpo del altavoz
-    d.polygon([(S * .14, S * .40), (S * .30, S * .40), (S * .50, S * .22), (S * .50, S * .78), (S * .30, S * .60), (S * .14, S * .60)], fill=w)
-    if muted or pct == 0:
-        d.line([(S * .62, S * .38), (S * .84, S * .62)], fill=w, width=lw)
-        d.line([(S * .84, S * .38), (S * .62, S * .62)], fill=w, width=lw)
-    else:
-        n = 3 if pct is None or pct >= 66 else (2 if pct >= 33 else 1)
-        for k in range(n):
-            r = S * (.12 + .11 * k)
-            cx, cy = S * .50, S * .50
-            d.arc([cx - r, cy - r, cx + r, cy + r], start=-50, end=50, fill=w, width=lw)
-    im = im.resize((size, size), Image.LANCZOS)
-    buf = io.BytesIO()
-    im.save(buf, "PNG")
-    return buf.getvalue()
-
-
 def _read_promoted(notify_entries: list[dict]) -> list[dict]:
     shell = u32.FindWindowW("Shell_TrayWnd", None)
     if not shell:
@@ -1254,15 +1229,9 @@ def _read_promoted(notify_entries: list[dict]) -> list[dict]:
         m = _match_exe_for_label(name, notify_entries)
         bn = (m["bn"] if m else f"uia:{re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_') or idx}")
         iid = _item_id("tb", f"{bn}:{idx}")
+        # Sin imagen inventada: Windows no deja leer los píxeles de su barra oculta, así que se usa
+        # el icono real del programa y el texto de estado que publica la propia app (tooltip vivo).
         has_live = False
-        if bn == "eartrumpet.exe":
-            mm = re.search(r"(\d{1,3})\s*%", name)
-            pct = int(mm.group(1)) if mm else None
-            low = name.lower()
-            png = _speaker_png(pct, muted=("silenc" in low or "mute" in low))
-            with _CACHE_LOCK:
-                _ICON_PNG_CACHE[iid] = png
-            has_live = True
         label = (m["name"] if m and bn in _TRAY_FRIENDLY else "") or name.split(":")[0].strip() or (m["name"] if m else "App")
         out.append({
             "id": iid, "name": label[:60], "tip": name[:120], "exe": m["exe"] if m else "", "bn": bn,
