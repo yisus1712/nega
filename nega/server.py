@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 import urllib.parse
 import webbrowser
@@ -189,6 +190,9 @@ class Server:
         self.unread = {}
         self._last_locks = system.key_locks()
         self.quit_requested = False
+        # Las ventanas (isla + docks) avisan aqui cuando ya tienen datos pintados.
+        # La barra de Windows no se oculta hasta que esten todas.
+        self.windows_ready = threading.Event()
         self._auto_upd_at = None
         self._auto_upd_running = False
         self.on_quit = None
@@ -202,6 +206,11 @@ class Server:
         # contadores para el perfilado (GET/DELETE no cambian nada, solo cuentan)
         self._perf = {"t0": time.time(), "http": 0, "ws": 0, "paths": {}}
         self.new_code()
+        # instantanea visual inicial (sin secretos)
+        try:
+            self.save_visual_snapshot()
+        except Exception:
+            pass
 
     # ---------- vinculación ----------
     def new_code(self):
@@ -2087,6 +2096,10 @@ class Server:
                     pass
             self._notify_cfg()
             return web.json_response({"ok": True})
+        elif a == "windows_ready":
+            # Electron avisa de que isla y todos los Dock tienen datos pintados.
+            self.windows_ready.set()
+            return web.json_response({"ok": True})
         elif a == "quit":
             self.quit_requested = True
             await self.set_lan(False)
@@ -2371,7 +2384,61 @@ class Server:
             except Exception:
                 self.local_clients.discard(ws)
 
+    def visual_snapshot(self):
+        """Estado visual minimo para pintar la interfaz al instante.
+        Sin tokens, contrasenas, dispositivos ni rutas de datos personales."""
+        cfg = self.store.config
+        try:
+            pins = [{"name": p.get("name"), "path": p.get("path"), "exe": p.get("exe")}
+                    for p in self.dock_pins()]
+        except Exception:
+            pins = []
+        return {
+            "version": 1,
+            "dock": bool(cfg.get("dock")),
+            "dock_all_screens": bool(cfg.get("dock_all_screens", True)),
+            "dock_pos": cfg.get("dock_pos", "abajo"),
+            "dock_style": cfg.get("dock_style", "isla"),
+            "dock_size": cfg.get("dock_size", 100),
+            "dock_pins": pins,
+            "island": bool(cfg.get("island", True)),
+            "island_pos": cfg.get("island_pos", "centro"),
+            "island_monitor": cfg.get("island_monitor", "primary"),
+            "theme": cfg.get("theme", "negro"),
+            "accent": cfg.get("accent", "#eef3f8"),
+            "font": cfg.get("font", "segoe"),
+            "clock": cfg.get("clock", "sistema"),
+            "start_menu": cfg.get("start_menu", "nega"),
+            "liquid_glass": cfg.get("liquid_glass", True),
+            "glass_opacity": cfg.get("glass_opacity", 88),
+            "dock_hide_mode": self._dock_hide_mode(cfg),
+            "dock_magnify": cfg.get("dock_magnify", True),
+            "dock_magnify_scale": cfg.get("dock_magnify_scale", 150),
+            "dock_previews": cfg.get("dock_previews", True),
+            "dock_media": cfg.get("dock_media", True),
+            "dock_badges": cfg.get("dock_badges", True),
+        }
+
+    def save_visual_snapshot(self):
+        """Guarda la instantanea en datos\\visual-snapshot.json (sin secretos)."""
+        try:
+            p = _store_mod.APPDATA / "visual-snapshot.json"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_name(p.name + ".tmp")
+            tmp.write_text(json.dumps(self.visual_snapshot(), ensure_ascii=False), encoding="utf-8")
+            tmp.replace(p)
+        except Exception:
+            pass
+
+    async def local_visual(self, req):
+        self.local_only(req)
+        return web.json_response(self.visual_snapshot(), headers={"Cache-Control": "no-store"})
+
     def _notify_cfg(self):
+        try:
+            self.save_visual_snapshot()
+        except Exception:
+            pass
         try:
             loop = asyncio.get_running_loop()
             loop.create_task(self.broadcast({"t": "config_changed"}))
@@ -2715,6 +2782,7 @@ class Server:
         r.add_get("/api/local/startapps", self.local_startapps)
         r.add_static("/dock-static/", WEB / "dock")
         r.add_get("/api/local/dock", self.local_dock)
+        r.add_get("/api/local/visual", self.local_visual)
         r.add_get("/api/local/perfstats", self.local_perfstats)
         r.add_get("/api/local/audio_mixer", self.local_audio_mixer)
         r.add_get("/api/local/net", self.local_net)

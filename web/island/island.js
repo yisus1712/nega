@@ -4,6 +4,10 @@ const REPLY_ON = false; // responder WhatsApp desde la isla: desactivado a petic
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const host = window.isla || { mouse() {}, focus() {}, pos() {}, visible() {}, dragOut() {}, quit() {}, pathOf: () => null, shape() {} };
+/* Handshake con Electron: la isla solo se muestra con datos pintados. */
+let _readyData = false, _readyInteractive = false;
+function signalData() { if (!_readyData) { _readyData = true; requestAnimationFrame(() => { try { host.ready && host.ready("data"); } catch {} }); } }
+function signalInteractive() { if (!_readyInteractive) { _readyInteractive = true; try { host.ready && host.ready("interactive"); } catch {} } }
 const island = $("#island");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (s) => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`; };
@@ -657,6 +661,7 @@ async function poll() {
     if (r.ok) {
       S = await r.json();
       apply();
+      signalData();
     }
   } catch {}
   $("#clock").textContent = clockStr(new Date());
@@ -1319,7 +1324,7 @@ $$("[data-media]").forEach((b) => (b.onclick = async (e) => {
     setTimeout(poll1, 850);
   }
 }));
-async function poll1() { try { S = await api(stateUrl(true)).then((r) => r.json()); apply(); } catch {} }
+async function poll1() { try { S = await api(stateUrl(true)).then((r) => r.json()); apply(); signalData(); } catch {} }
 let appVolLockUntil = 0;
 function paintVol(el) { el.style.setProperty("--p", el.value + "%"); }
 function volInput(el) {
@@ -2398,4 +2403,5 @@ try {
 } catch {}
 wakeNotch(400);
 poll();
+signalInteractive();
 setTimeout(() => shape(false), 600);

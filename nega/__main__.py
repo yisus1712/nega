@@ -461,13 +461,11 @@ def main():
                     _wd = subprocess.Popen([_wd_exe, "-m", "nega.watchdog", str(os.getpid())],
                                            cwd=str(root), creationflags=0x00000008 | 0x00000200, close_fds=True)
                 _boost_priority(_wd.pid)
-                # Esperar a que la isla (Electron) haya arrancado antes de ocultar la barra de Windows.
-                # Si no arranca, NO se oculta la barra nativa (el usuario conserva acceso al escritorio).
-                for _ in range(40):
-                    if first_proc is not None:
-                        break
-                    time.sleep(0.2)
-                if first_proc is None:
+                # Esperar a que Electron avise de que la isla y TODOS los Dock tienen datos
+                # pintados. Si no llega el aviso, NO se oculta la barra nativa: el usuario
+                # conserva el acceso al escritorio.
+                srv.windows_ready.wait(20)
+                if first_proc is None or not srv.windows_ready.is_set():
                     try:
                         srv.restore_taskbar()
                     except Exception:

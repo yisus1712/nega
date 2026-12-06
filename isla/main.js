@@ -91,6 +91,35 @@ const ESTANTE_ROOT = path.resolve(__dirname, "..", "datos", "Estante");
 const act = (body) => fetch(`${BASE}/api/local/action`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
 const state = () => fetch(`${BASE}/api/local/state?lite=1`).then((r) => r.json()).catch(() => null);
 
+/* ---------- handshake de ventanas listas ----------
+   Cada ventana avisa: dom -> renderer -> data (datos pintados) -> interactive.
+   Solo se muestra al usuario con "data" y la barra de Windows solo se oculta
+   cuando la isla y TODOS los Dock han enviado "data". */
+const readyStates = new Map();
+function markReady(w, st) {
+  if (!w || w.isDestroyed()) return;
+  let s = readyStates.get(w.id);
+  if (!s) { s = new Set(); readyStates.set(w.id, s); }
+  s.add(st);
+  if (st === "data") {
+    try {
+      if (w === win && !islandVisible) { /* isla oculta por config */ }
+      else if (!w.isVisible()) w.showInactive();
+    } catch {}
+  }
+  if (st === "data" || st === "interactive") maybeWindowsReady();
+}
+let windowsReadySent = false;
+function maybeWindowsReady() {
+  const wins = [...islandWins, ...docks].filter((w) => w && !w.isDestroyed());
+  if (!wins.length) return;
+  const all = wins.every((w) => (readyStates.get(w.id) || new Set()).has("data"));
+  if (all && !windowsReadySent) {
+    windowsReadySent = true;
+    act({ a: "windows_ready" });
+  }
+}
+
 /* ---------- isla ---------- */
 function targetDisplays() {
   const all = screen.getAllDisplays();
@@ -151,8 +180,8 @@ function makeIslandWindow(disp) {
   w._monKey = `${scPt.x},${scPt.y}`;
   placeWinOn(w, disp);
   w.loadURL(`${BASE}/island?mx=${scPt.x}&my=${scPt.y}`);
-  // Mostrar solo cuando la pagina ha cargado de verdad (nunca una ventana vacia).
-  w.webContents.on("did-finish-load", () => { if (islandVisible) { try { w.showInactive(); } catch {} } });
+  // No se muestra aqui: se muestra cuando la pagina avisa de que tiene datos ("data").
+  w.webContents.on("did-finish-load", () => markReady(w, "dom"));
   w.webContents.on("did-fail-load", () => setTimeout(() => {
     try {
       const [mx, my] = String(w._monKey || "").split(",");
@@ -174,6 +203,7 @@ function makeIslandWindow(disp) {
   return w;
 }
 function syncIslands() {
+  windowsReadySent = false;
   const targets = targetDisplays();
   while (islandWins.length > targets.length) {
     const extra = islandWins.pop();
@@ -226,6 +256,7 @@ setInterval(() => {
 }, 2500);
 function createDocks() {
   if (docks.length) return;
+  windowsReadySent = false;
   const targets = dockAllScreens ? screen.getAllDisplays() : [screen.getPrimaryDisplay()];
   for (const disp of targets) {
     const b = disp.bounds;
@@ -248,8 +279,8 @@ function createDocks() {
     d.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);
     const dockUrl = `${BASE}/dock?mx=${scPt.x}&my=${scPt.y}&pos=${encodeURIComponent(dockPos)}`;
     d.loadURL(dockUrl);
-    // Mostrar solo cuando la barra ha cargado de verdad (nunca una ventana vacia).
-    d.webContents.on("did-finish-load", () => { if (dockOn && !d.isDestroyed()) { try { d.showInactive(); } catch {} } });
+    // No se muestra aqui: se muestra cuando el renderer avisa de que tiene datos ("data").
+    d.webContents.on("did-finish-load", () => markReady(d, "dom"));
     d.webContents.on("did-fail-load", () => setTimeout(() => {
       try { if (dockOn && !d.isDestroyed()) d.loadURL(dockUrl); } catch {}
     }, 150));
@@ -275,6 +306,14 @@ ipcMain.on("shape", (e, r) => {
   try { w.setShape(Array.isArray(r) ? r : [r]); } catch {}
 });
 ipcMain.on("mouse", () => {});
+ipcMain.on("win-ready", (e, st) => {
+  if (!isLocalSender(e)) return;
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (!w) return;
+  const s = String(st || "");
+  if (!["dom", "renderer", "data", "interactive"].includes(s)) return;
+  markReady(w, s);
+});
 ipcMain.on("focus", (e, on) => {
   if (!isLocalSender(e)) return;
   const w = BrowserWindow.fromWebContents(e.sender) || win;
