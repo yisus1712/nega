@@ -88,7 +88,7 @@ body.pos-derecha #island { left: auto; right: 14px; transform: none; }
 .c-text > .c-line { display: inline-block; white-space: nowrap; max-width: none; vertical-align: middle; }
 .c-text > .c-line > .c-tx { display: inline-block; will-change: transform; }
 /* en la burbuja la marquesina se desvanece en los bordes: no se ve ningún corte */
-#compact .c-text { text-overflow: clip; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 9px, #000 calc(100% - 11px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 9px, #000 calc(100% - 11px), transparent 100%); }
+#compact .c-text { text-overflow: clip; -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 9px), transparent 100%); mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 9px), transparent 100%); }
 /* Lo que no cabe no se desplaza: baja a una segunda línea y se lee entero */
 /* solo cerrada: abierta la isla tiene su propio tamaño */
 #island:not(.open).wide.two-line { width: 382px; height: 50px; }

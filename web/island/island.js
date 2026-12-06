@@ -900,15 +900,20 @@ function fitCompactLine(el) {
   const travel = Math.max(1500, Math.round((dist / 58) * 1000));  /* 58 px/s: ritmo de lectura, sin carreras */
   const holdA = 1000;                             /* pausa para leer el principio */
   const holdB = 1500;                             /* pausa con el final a la vista */
-  const back = Math.max(420, Math.round((dist / 480) * 1000));    /* vuelta rápida, sin salto */
-  const total = holdA + travel + holdB + back;
-  const at = (ms) => Math.min(0.999, ms / total);
+  const outMs = 210;                              /* barrido hacia abajo al terminar */
+  const inMs = 260;                               /* entra de nuevo desde la izquierda */
+  const total = holdA + travel + holdB + outMs + inMs;
+  const at = (ms) => Math.min(0.9995, ms / total);
+  const o3 = at(holdA + travel + holdB);
   el._anim = tx.animate([
-    { transform: "translateX(0px)", offset: 0 },
-    { transform: "translateX(0px)", offset: at(holdA) },
-    { transform: `translateX(${-dist}px)`, offset: at(holdA + travel) },
-    { transform: `translateX(${-dist}px)`, offset: at(holdA + travel + holdB), easing: "ease-in-out" },
-    { transform: "translateX(0px)", offset: 1 },
+    { transform: "translate3d(0px, 0px, 0)", opacity: 1, offset: 0 },
+    { transform: "translate3d(0px, 0px, 0)", opacity: 1, offset: at(holdA) },
+    { transform: `translate3d(${-dist}px, 0px, 0)`, opacity: 1, offset: at(holdA + travel) },
+    { transform: `translate3d(${-dist}px, 0px, 0)`, opacity: 1, offset: o3, easing: "ease-in" },
+    { transform: `translate3d(${-dist}px, 9px, 0)`, opacity: 0, offset: at(holdA + travel + holdB + outMs) },
+    { transform: "translate3d(0px, 9px, 0)", opacity: 0, offset: Math.min(0.9996, o3 + (outMs + 1) / total), easing: "cubic-bezier(.22,.61,.36,1)" },
+    { transform: "translate3d(0px, 0px, 0)", opacity: 1, offset: at(holdA + travel + holdB + outMs + inMs) },
+    { transform: "translate3d(0px, 0px, 0)", opacity: 1, offset: 1 },
   ], { duration: total, iterations: Infinity, easing: "linear" });
 }
 
@@ -916,21 +921,41 @@ function setCompactText(el, txt) {
   if (!el) return;
   if (el._txt === txt) return;          /* mismo texto: no se recoloca nada */
   el._txt = txt;
-  stopCompactMarquee(el);
   el._bw = 0; el._tw = 0;
-  el.textContent = "";
   island.classList.remove("two-line");
-  if (!txt) return;
-  const line = document.createElement("span");
-  line.className = "c-line";
-  const tx = document.createElement("span");
-  tx.className = "c-tx";
-  tx.textContent = txt;
-  line.appendChild(tx);
-  el.appendChild(line);
-  requestAnimationFrame(() => requestAnimationFrame(() => fitCompactLine(el)));
-  clearTimeout(el._fitT);
-  el._fitT = setTimeout(() => fitCompactLine(el), 450);  /* cuando acaba de cambiar el ancho */
+  const tok = (el._swapTok = (el._swapTok || 0) + 1);
+  const old = el.querySelector(".c-line");
+  /* frase nueva: la anterior baja y se desvanece, y la nueva entra desde la izquierda.
+     Así el cambio de frase reinicia la posición sin deslizar de vuelta. */
+  const build = () => {
+    if (tok !== el._swapTok) return;    /* mientras salía llegó otro texto */
+    stopCompactMarquee(el);
+    el.textContent = "";
+    if (!txt) return;
+    const line = document.createElement("span");
+    line.className = "c-line";
+    const tx = document.createElement("span");
+    tx.className = "c-tx";
+    tx.textContent = txt;
+    line.appendChild(tx);
+    el.appendChild(line);
+    line.animate([{ opacity: 0, transform: "translateX(-14px)" }, { opacity: 1, transform: "translateX(0px)" }],
+      { duration: 260, easing: "cubic-bezier(.22,.61,.36,1)" });
+    requestAnimationFrame(() => requestAnimationFrame(() => fitCompactLine(el)));
+    clearTimeout(el._fitT);
+    el._fitT = setTimeout(() => fitCompactLine(el), 450);  /* cuando acaba de cambiar el ancho */
+  };
+  if (old && txt) {
+    stopCompactMarquee(el);
+    old.animate([{ opacity: 1, transform: "translateY(0px)" }, { opacity: 0, transform: "translateY(9px)" }],
+      { duration: 170, easing: "ease-in" });
+    /* con temporizador, no con onfinish: si la ventana está oculta el reloj de animaciones
+       se congela y el texto nuevo no llegaría a montarse */
+    clearTimeout(el._swapT);
+    el._swapT = setTimeout(build, 170);
+    return;
+  }
+  build();
 }
 
 function renderCompact() {

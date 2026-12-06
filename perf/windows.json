@@ -1,0 +1,209 @@
+{
+  "when": "2026-12-06 01:17:08",
+  "pids": [
+    392,
+    5792,
+    10024,
+    11208,
+    12692,
+    15984,
+    21052,
+    22452
+  ],
+  "monitors": [
+    {
+      "x": 0,
+      "y": 0,
+      "w": 1920,
+      "h": 1080
+    },
+    {
+      "x": 1920,
+      "y": 0,
+      "w": 1536,
+      "h": 864
+    }
+  ],
+  "windows": [
+    {
+      "hwnd": 14942492,
+      "pid": 15984,
+      "title": "Nega · barra",
+      "class": "Chrome_WidgetWin_1",
+      "rect": {
+        "x": 1920,
+        "y": 604,
+        "w": 1536,
+        "h": 260
+      },
+      "visible": true,
+      "minimized": false,
+      "cloaked": false
+    },
+    {
+      "hwnd": 53610238,
+      "pid": 15984,
+      "title": "Nega · barra",
+      "class": "Chrome_WidgetWin_1",
+      "rect": {
+        "x": 0,
+        "y": 820,
+        "w": 1920,
+        "h": 260
+      },
+      "visible": true,
+      "minimized": false,
+      "cloaked": false
+    },
+    {
+      "hwnd": 64752338,
+      "pid": 15984,
+      "title": "Nega · isla",
+      "class": "Chrome_WidgetWin_1",
+      "rect": {
+        "x": 620,
+        "y": 0,
+        "w": 680,
+        "h": 400
+      },
+      "visible": true,
+      "minimized": false,
+      "cloaked": false
+    },
+    {
+      "hwnd": 21235164,
+      "pid": 5792,
+      "title": "",
+      "class": "Chrome_WidgetWin_0",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0
+      },
+      "visible": false,
+      "minimized": false,
+      "cloaked": false
+    },
+    {
+      "hwnd": 21299406,
+      "pid": 5792,
+      "title": "",
+      "class": "Chrome_WidgetWin_0",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0
+      },
+      "visible": false,
+      "minimized": false,
+      "cloaked": false
+    },
+    {
+      "hwnd": 6883268,
+      "pid": 5792,
+      "title": "",
+      "class": "Chrome_WidgetWin_0",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0
+      },
+      "visible": false,
+      "minimized": false,
+      "cloaked": false
+    },
+    {
+      "hwnd": 1771666,
+      "pid": 15984,
+      "title": "",
+      "class": "Electron_NotifyIconHostWindow",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0
+      },
+      "visible": false,
+      "minimized": false,
+      "cloaked": false
+    },
+    {
+      "hwnd": 8848550,
+      "pid": 15984,
+      "title": "",
+      "class": "Chrome_WidgetWin_0",
+      "rect": {
+        "x": 26,
+        "y": 26,
+        "w": 1440,
+        "h": 789
+      },
+      "visible": false,
+      "minimized": false,
+      "cloaked": false
+    },
+    {
+      "hwnd": 23070528,
+      "pid": 15984,
+      "title": "",
+      "class": "Base_PowerMessageWindow",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0
+      },
+      "visible": false,
+      "minimized": false,
+      "cloaked": false
+    },
+    {
+      "hwnd": 22087966,
+      "pid": 15984,
+      "title": "MSCTFIME UI",
+      "class": "MSCTFIME UI",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0
+      },
+      "visible": false,
+      "minimized": false,
+      "cloaked": false
+    },
+    {
+      "hwnd": 25627570,
+      "pid": 15984,
+      "title": "Default IME",
+      "class": "IME",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0
+      },
+      "visible": false,
+      "minimized": false,
+      "cloaked": false
+    },
+    {
+      "hwnd": 40633724,
+      "pid": 5792,
+      "title": "Default IME",
+      "class": "IME",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 0
+      },
+      "visible": false,
+      "minimized": false,
+      "cloaked": false
+    }
+  ]
+}
