@@ -4,11 +4,9 @@ Controla tu PC desde el móvil por tu Wi-Fi, sin nube ni cuentas: ratón y tecla
 
 Todo va directo de tu teléfono a tu ordenador, en tu red local.
 
-## Descargar (beta)
+## Descargar
 
-**[Nega-Setup.exe](https://github.com/yisus1712/nega/releases/latest/download/Nega-Setup.exe)** — lo más fácil: descarga, doble clic y siguiente, siguiente. Lleva Python, la isla y todo lo necesario dentro, y crea el acceso directo en el escritorio.
-
-**[Nega-Portable-1.2.0.zip](https://github.com/yisus1712/nega/releases/latest/download/Nega-Portable-1.2.0.zip)** — si prefieres no instalar: descomprime, abre `iniciar.bat` y listo.
+**[Descargar NEGA](https://github.com/yisus1712/nega/releases/latest)**: en la última versión, descarga `Nega-Setup-X.Y.Z.exe`. Doble clic y siguiente, siguiente. Lleva Python, la isla y todo lo necesario dentro, y crea el acceso directo en el escritorio. Si ya tienes NEGA, se instala encima y conserva tus ajustes.
 
 La primera vez Windows pregunta por el firewall: marca **Redes privadas** y *Permitir*.
 
