@@ -75,7 +75,13 @@ class PackagingConfigTests(unittest.TestCase):
     """Punto 4 y 5: una sola fuente de configuracion para las dos variantes."""
 
     def test_required_app_files_exist(self):
-        missing = [f for f in CFG["requiredFiles"] if not (ROOT / f.replace("/", os.sep)).is_file()]
+        # node_modules no está en el repositorio: lo crea «npm install» al compilar, y
+        # build-setup.ps1 ya comprueba que exista antes de empaquetar. En una copia recién
+        # clonada (GitHub Actions) se omite.
+        have_nm = (ROOT / "isla" / "node_modules").is_dir()
+        missing = [f for f in CFG["requiredFiles"]
+                   if (have_nm or "/node_modules/" not in f)
+                   and not (ROOT / f.replace("/", os.sep)).is_file()]
         self.assertEqual(missing, [], f"faltan archivos obligatorios: {missing}")
 
     def test_variants_share_appid_and_runtime(self):
