@@ -395,7 +395,10 @@ header { padding-left: calc(14px + env(safe-area-inset-left, 0px)); padding-righ
   touch-action: none; border: 0;
   background: #000 !important; box-shadow: none !important;
   -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-#screen-box.full #screen-img { width: 100%; max-width: none; transform-origin: center center; will-change: transform; }
+/* encajar la pantalla entera: en horizontal el móvil es más alargado que el monitor y con width:100%
+   se cortaban arriba y abajo (la barra de títulos de las ventanas no se veía) */
+#screen-box.full { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); height: 100dvh; }
+#screen-box.full #screen-img { width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center center; will-change: transform; }
 #screen-box.full.zooming #screen-img { transition: none; }
 #scr-exit { position: fixed; z-index: 210; top: calc(10px + env(safe-area-inset-top, 0px)); left: calc(10px + env(safe-area-inset-left, 0px)); right: auto;
   width: 40px; height: 40px; padding: 0; border-radius: 20px; display: grid; place-items: center;

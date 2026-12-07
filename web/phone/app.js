@@ -474,7 +474,9 @@ async function screenLoop() {
   if (document.hidden) { setTimeout(screenLoop, 600); return; }
   const t0 = performance.now();
   try {
-    const w = Math.min(1920, Math.round(img.clientWidth * (window.devicePixelRatio || 1)) || 1100);
+    /* en pantalla completa la imagen se encaja (no se estira): se pide al menos del ancho del hueco */
+    const bw = isFull() ? Math.max(screenBox.clientWidth, screenBox.clientHeight * 16 / 9) : img.clientWidth;
+    const w = Math.min(1920, Math.round(bw * (window.devicePixelRatio || 1)) || 1100);
     const r = await api(`/api/screen.jpg?w=${w}&_=${Date.now()}`);
     const cur = (r.headers.get("X-Cursor") || "").split(",").map(Number);
     const url = URL.createObjectURL(await r.blob());

@@ -2988,6 +2988,8 @@ class Server:
             resp.headers.setdefault("X-Frame-Options", "DENY")
             if req.path.startswith(("/island", "/dock", "/ajustes", "/panel", "/start", "/agent-ui")):
                 resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+            elif req.path.startswith("/static/") and not req.path.endswith(".png"):
+                resp.headers["Cache-Control"] = "no-cache"
             return resp
 
         app = web.Application(client_max_size=512 * 1024 * 1024, middlewares=[_no_cache_ui])
@@ -3089,6 +3091,10 @@ class Server:
             resp.headers.setdefault("X-Frame-Options", "DENY")
             if req.secure:
                 resp.headers.setdefault("Strict-Transport-Security", "max-age=86400")
+            if req.path.startswith("/static/") and not req.path.endswith(".png"):
+                # la app del móvil: que compruebe siempre si hay versión nueva (con ETag apenas cuesta);
+                # si no, el navegador podía quedarse días con un app.js/style.css viejo tras actualizar
+                resp.headers["Cache-Control"] = "no-cache"
             return resp
 
         app = web.Application(client_max_size=512 * 1024 * 1024, middlewares=[_lan_sec_middleware])
