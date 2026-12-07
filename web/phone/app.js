@@ -901,13 +901,14 @@ function renderStats(s) {
   const u = Math.max(0, Math.floor(s.uptime || 0));
   const up = !s.uptime ? "" : u < 3600 ? `${Math.max(1, Math.floor(u / 60))} min`
     : u < 86400 ? `${Math.floor(u / 3600)} h ${Math.floor(u % 3600 / 60)} min` : `${Math.floor(u / 86400)} d ${Math.floor(u % 86400 / 3600)} h`;
-  /* disco: lo libre en GB dice más que el % usado (que se confundía con todo el PC) */
-  const diskTile = s.diskFree !== undefined
-    ? tile(`${Math.round(s.diskFree / 1e9)} GB`, (lang === "en" ? "Free on " : "Libre en ") + (s.diskDrive || "C:"), s.disk)
-    : (s.disk !== undefined ? tile(Math.round(s.disk) + "%", t("disk"), s.disk) : "");
-  const html = tile(Math.round(s.cpu) + "%", t("cpu"), s.cpu) + tile(Math.round(s.ram) + "%", t("ram"), s.ram)
-    + diskTile
-    + (s.battery ? tile(s.battery.percent + "%", t("battery"), s.battery.percent) : tile(up, t("uptime"), 0));
+  /* rendimiento como el Administrador de tareas: CPU, RAM, GPU y actividad del disco
+     (lo que hace ahora, no lo lleno que está) */
+  const tiles = [tile(Math.round(s.cpu) + "%", t("cpu"), s.cpu), tile(Math.round(s.ram) + "%", t("ram"), s.ram)];
+  if (s.gpu !== undefined) tiles.push(tile(Math.round(s.gpu) + "%", "GPU", s.gpu));
+  if (s.diskBusy !== undefined) tiles.push(tile(Math.round(s.diskBusy) + "%", t("disk"), s.diskBusy));
+  if (s.battery) tiles.push(tile(s.battery.percent + "%", t("battery"), s.battery.percent));
+  if (tiles.length < 4) tiles.push(tile(up, t("uptime"), 0));
+  const html = tiles.slice(0, 4).join("");
   $("#stats").innerHTML = html; $("#np-stats").innerHTML = html;
   if (s.host) { $("#host").textContent = s.host; $("#pc-name").textContent = s.host; }
 }

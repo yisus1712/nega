@@ -80,6 +80,16 @@ def stats(include_gpu=True):
         if gpu:
             out["gpu"] = gpu["pct"]
             out["gpuTemp"] = gpu["temp"]
+    # GPU (cualquier marca) y actividad del disco, como el Administrador de tareas (~2 ms)
+    try:
+        from . import perfmon
+        pm = perfmon.sample()
+        if "gpu" in pm and "gpu" not in out:
+            out["gpu"] = pm["gpu"]
+        if "diskBusy" in pm:
+            out["diskBusy"] = pm["diskBusy"]
+    except Exception:
+        pass
     try:
         b = psutil.sensors_battery()
         if b:
