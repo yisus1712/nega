@@ -90,8 +90,11 @@ def stats(include_gpu=True):
     except Exception:
         pass
     try:
-        d = psutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
+        drv = os.environ.get("SystemDrive", "C:")
+        d = psutil.disk_usage(drv + "\\")
         out["disk"] = d.percent
+        out["diskFree"] = int(d.free)
+        out["diskDrive"] = drv
     except Exception:
         pass
     return out

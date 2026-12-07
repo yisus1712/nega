@@ -1147,7 +1147,8 @@ class Server:
         self._pair_fails_by_ip.pop(ip_k, None)
         name = str(data.get("name") or "Móvil")[:40]
         token = self.store.add_device(name)
-        ttl_s = max(1, int(self.store.config.get("token_ttl_days", 7) or 7)) * 86400
+        ttl_days = int(self.store.config.get("token_ttl_days", 0) or 0)
+        ttl_s = (ttl_days if ttl_days > 0 else 3650) * 86400  # 0 = no caduca
         self.new_code()  # cada código sirve una sola vez
         self.notify(f"Móvil vinculado: {name}")
         resp = web.json_response({"token": token, "host": self.state["stats"]["host"], "expiresIn": ttl_s})
@@ -1666,7 +1667,7 @@ class Server:
             "lanEnabled": bool(cfg.get("lan_enabled", False)),
             "lanPort": self.lan_port,
             "remoteClipEnabled": bool(cfg.get("remote_clip_enabled", False)),
-            "tokenTtlDays": int(cfg.get("token_ttl_days", 7) or 7),
+            "tokenTtlDays": int(cfg.get("token_ttl_days", 0) or 0),
             "qrPng": qr_png,
             "code": self.current_code() if cfg.get("lan_enabled", False) else "",
             "expires": self.code_exp if cfg.get("lan_enabled", False) else 0,
@@ -1966,7 +1967,7 @@ class Server:
                 self.store.config["lan_port"] = max(1024, min(65535, int(v)))
                 self.lan_port = self.store.config["lan_port"]
             elif k == "token_ttl_days":
-                self.store.config["token_ttl_days"] = max(1, min(30, int(v)))
+                self.store.config["token_ttl_days"] = max(0, min(30, int(v)))
             elif k == "port":
                 p = max(1024, min(65535, int(v)))
                 self.store.config["port"] = p

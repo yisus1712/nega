@@ -316,7 +316,9 @@ island.addEventListener("transitionend", (e) => {
 });
 
 /* ---------- abrir / cerrar ---------- */
+let shelfHintUntil = 0; // acaban de llegar archivos del móvil: la próxima apertura va al Estante
 function pickOpenTab() {
+  if (Date.now() < shelfHintUntil && !(S.tabsHidden || []).includes("shelf")) { shelfHintUntil = 0; return "shelf"; }
   const m = S.openTabMode || "last";
   if (m === "music") return "music";
   if (m === "activity") return (S.activities || []).length ? "activity" : (S.media && S.media.title ? "music" : "widgets");
@@ -763,6 +765,7 @@ function apply() {
     const evBrand = evApp && !/^nega$/i.test(evApp) && BRAND_CATALOG.some((b) => b.re.test(evApp)) ? evApp : "Nega";
     const quiet = !!evs[0].quiet;
     const ms = quiet ? 2400 : 4500;
+    if (/ te envió \d+ archivo/.test(txt)) shelfHintUntil = Date.now() + 120000;
     if (!/^Conectado/.test(txt)) { toast = { key: `ev-${top}`, app: evBrand, text: txt, quiet, until: Date.now() + ms }; scheduleToastClear(ms); }
   }
   const ns = S.notifs || [];
@@ -2025,30 +2028,37 @@ let shelfSig = "";
 const EXT_COLORS = { pdf: "#ff7a7a", doc: "#7aa7ff", docx: "#7aa7ff", xls: "#4fd18b", xlsx: "#4fd18b", ppt: "#ffaa5c", pptx: "#ffaa5c", zip: "#c9a2ff", rar: "#c9a2ff", mp3: "#ff8ad8", wav: "#ff8ad8", mp4: "#ffd25c", mov: "#ffd25c", txt: "#d7dbe0", exe: "#9aa3ab" };
 const IMG = /\.(png|jpe?g|gif|webp|bmp)$/i;
 function renderShelf() {
-  const files = S.shelfFiles || [];
-  const sig = files.map((f) => f.name + f.size + (f.mediaInfo || "")).join("|");
+  /* Lo que llega del móvil (carpeta Recibidos) sale aquí arriba, marcado «Del móvil»;
+     antes solo aparecía en la pestaña Móvil, cortado por abajo, y parecía que no llegaba nada. */
+  const rx = (S.receivedFiles || []).slice().sort((x, y) => (y.mtime || 0) - (x.mtime || 0)).slice(0, 20).map((f) => ({ ...f, area: "received" }));
+  const files = rx.concat((S.shelfFiles || []).map((f) => ({ ...f, area: "shelf" })));
+  const sig = files.map((f) => f.area + f.name + f.size + (f.mediaInfo || "")).join("|");
   if (sig === shelfSig && $("#shelf").childElementCount) return;
   shelfSig = sig;
   const el = $("#shelf");
   if (!files.length) {
     el.className = "shelf empty-drop";
-    el.innerHTML = `${ICON.drop}<b>Suelta archivos aquí</b><span>O clic derecho en un archivo → Enviar a → Nega (móvil)</span>`;
+    el.innerHTML = `${ICON.drop}<b>Suelta archivos aquí</b><span>Lo que mandes desde el móvil también aparece aquí</span>`;
     return;
   }
   el.className = "shelf";
   el.innerHTML = "";
   files.forEach((f) => {
     const ext = (f.name.split(".").pop() || "").toLowerCase();
+    const fromPhone = f.area === "received";
     const d = document.createElement("div");
-    d.className = "file"; d.draggable = true; d.title = f.name + (f.mediaInfo ? " · " + f.mediaInfo : "") + " · doble clic para abrir";
+    d.className = "file" + (fromPhone ? " from-phone" : ""); d.draggable = true;
+    d.title = f.name + (f.mediaInfo ? " · " + f.mediaInfo : "") + (fromPhone ? " · llegó del móvil" : "") + " · doble clic para abrir";
     const isImg = IMG.test(f.name);
-    const url = `/api/files/shelf/${encodeURIComponent(f.name)}?inline=1`.replace(/'/g, "%27");
+    const url = `/api/files/${f.area}/${encodeURIComponent(f.name)}?inline=1`.replace(/'/g, "%27");
+    const tag = fromPhone ? "Del móvil" : (f.mediaInfo || "");
     d.innerHTML = `<div class="ext" style="${isImg ? "color:transparent" : `background:${EXT_COLORS[ext] || "#3ddc97"}`}">${esc(ext.slice(0, 4).toUpperCase())}</div>
-      <div class="nm">${esc(f.name)}</div><div class="sz">${size(f.size)}</div>${f.mediaInfo ? `<div class="mtag">${esc(f.mediaInfo)}</div>` : ""}<button class="x" title="Quitar del Estante">${ICON.x}</button>`;
+      <div class="nm">${esc(f.name)}</div><div class="sz">${size(f.size)}</div>${tag ? `<div class="mtag">${esc(tag)}</div>` : ""}<button class="x" title="${fromPhone ? "Borrar" : "Quitar del Estante"}">${ICON.x}</button>`;
     if (isImg) d.querySelector(".ext").style.backgroundImage = `url("${url}")`;
-    d.addEventListener("dragstart", (e) => { e.preventDefault(); host.dragOut((S.shelf || "") + "\\" + f.name); });
-    d.addEventListener("dblclick", () => act({ a: "openfile", area: "shelf", name: f.name }));
-    d.querySelector(".x").onclick = async (e) => { e.stopPropagation(); await fetch(`/api/files/shelf/${encodeURIComponent(f.name)}`, { method: "DELETE" }); poll1(); };
+    const dir = fromPhone ? (S.received || "") : (S.shelf || "");
+    d.addEventListener("dragstart", (e) => { e.preventDefault(); host.dragOut(dir + "\\" + f.name); });
+    d.addEventListener("dblclick", () => act({ a: "openfile", area: f.area, name: f.name }));
+    d.querySelector(".x").onclick = async (e) => { e.stopPropagation(); await fetch(`/api/files/${f.area}/${encodeURIComponent(f.name)}`, { method: "DELETE" }); poll1(); };
     el.appendChild(d);
   });
 }

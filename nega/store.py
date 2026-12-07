@@ -57,7 +57,7 @@ DEFAULTS = {
     "lan_enabled": False,
     "lan_port": 8766,
     "remote_clip_enabled": False,
-    "token_ttl_days": 7,
+    "token_ttl_days": 0,  # 0 = el móvil vinculado no caduca
     "auto_update": False,         # instalar sola las releases (por defecto se pregunta)
     "update_channel": "stable",   # "stable" o "beta" (incluye prereleases)
     "auto_update_delay": 60,      # segundos de aviso antes de aplicar
@@ -263,6 +263,16 @@ class Store:
         for m in self.config["macros"]:
             m.setdefault("id", secrets.token_hex(4))
         self.devices = _read(DEVICES_FILE, {})
+        if not self.config.get("devices_no_expiry_migrated"):
+            # Antes los móviles caducaban a los 7 días sin que nadie lo hubiera elegido:
+            # ahora no caducan (se pueden quitar a mano en Ajustes → Móvil).
+            if int(self.config.get("token_ttl_days", 0) or 0) == 7:
+                self.config["token_ttl_days"] = 0
+            if not int(self.config.get("token_ttl_days", 0) or 0):
+                for d in self.devices.values():
+                    d.pop("expires", None)
+                _write(DEVICES_FILE, dict(self.devices))
+            self.config["devices_no_expiry_migrated"] = True
         self.received = Path(self.config["received_dir"])
         self.shelf = Path(self.config["shelf_dir"])
         self.received.mkdir(parents=True, exist_ok=True)
@@ -281,6 +291,7 @@ class Store:
         fresh["shelf_dir"] = str(APPDATA / "Estante")
         fresh["dock_autohide_migrated_max"] = True
         fresh["update_manual_migrated"] = True
+        fresh["devices_no_expiry_migrated"] = True
         fresh["taskbar_hidden_by_nega"] = prev_hidden
         fresh["taskbar_autohide_before"] = prev_autohide
         for m in fresh["macros"]:
@@ -317,21 +328,30 @@ class Store:
                     base[k] = bool(overrides[k])
         return base
 
+    # Al vincular, el móvil puede todo (portapapeles, energía y editar botones incluidos):
+    # quien vincula es el dueño del PC con el código que solo se ve en su pantalla.
+    NEW_DEVICE_PERMS = {"control": True, "screen": True, "files": True,
+                        "clipboard": True, "macros_edit": True, "power": True}
+
     def add_device(self, name, perms=None, ttl_days=None):
         token = secrets.token_urlsafe(32)
         now = time.time()
-        days = int(ttl_days if ttl_days is not None else self.config.get("token_ttl_days", 7) or 7)
-        days = max(1, min(30, days))
+        days = int(ttl_days if ttl_days is not None else (self.config.get("token_ttl_days", 0) or 0))
+        days = max(0, min(30, days))
+        clean = (str(name or "").strip()[:40] or "Móvil")
         entry = {
             "id": secrets.token_hex(4),
-            "name": (str(name or "").strip()[:40] or "Móvil"),
+            "name": clean,
             "added": now,
             "last": now,
-            "expires": now + days * 86400,
-            "perms": self._default_perms(perms),
+            "perms": self._default_perms({**self.NEW_DEVICE_PERMS, **(perms or {})}),
         }
+        if days:
+            entry["expires"] = now + days * 86400
         key = self._hash_token(token)
         with _lock:
+            # Volver a vincular el mismo móvil sustituye al anterior en vez de apilarlos
+            self.devices = {k: d for k, d in self.devices.items() if d.get("name") != clean}
             self.devices[key] = entry
             _write(DEVICES_FILE, dict(self.devices))
         return token

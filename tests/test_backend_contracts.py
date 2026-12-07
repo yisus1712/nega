@@ -56,10 +56,16 @@ class BackendLogicTests(unittest.TestCase):
                 dev = st.check(tok)
                 self.assertIsNotNone(dev)
                 self.assertEqual(dev["name"], "iPhone Test")
-                self.assertFalse(dev["perms"]["clipboard"])
-                self.assertFalse(dev["perms"]["power"])
-                self.assertFalse(dev["perms"]["macros_edit"])
-                # Expiración real de token
+                # Al vincular, todo activado (lo pidió Don) y sin caducidad
+                self.assertTrue(dev["perms"]["clipboard"])
+                self.assertTrue(dev["perms"]["power"])
+                self.assertTrue(dev["perms"]["macros_edit"])
+                self.assertNotIn("expires", dev)
+                # Volver a vincular el mismo móvil no lo duplica
+                st.add_device("iPhone Test")
+                self.assertEqual(sum(1 for d in st.devices.values() if d["name"] == "iPhone Test"), 1)
+                tok = st.add_device("iPhone Test")
+                # Expiración real de token (si alguien la configura)
                 for v in st.devices.values():
                     v["expires"] = 1.0
                 self.assertIsNone(st.check(tok))

@@ -897,9 +897,16 @@ $("#m-dialog").addEventListener("close", async () => {
 /* ---------- PC ---------- */
 function renderStats(s) {
   const tile = (v, label, pct) => `<div class="tile4"><i style="height:${Math.max(0, Math.min(100, pct || 0))}%"></i><b>${v}</b><span>${label}</span></div>`;
-  const up = s.uptime ? `${Math.floor(s.uptime / 86400)}d ${Math.floor(s.uptime % 86400 / 3600)}h` : "";
+  /* tiempo encendido legible: «45 min», «3 h 20 min», «2 d 4 h» (antes «0d 0h» la primera hora) */
+  const u = Math.max(0, Math.floor(s.uptime || 0));
+  const up = !s.uptime ? "" : u < 3600 ? `${Math.max(1, Math.floor(u / 60))} min`
+    : u < 86400 ? `${Math.floor(u / 3600)} h ${Math.floor(u % 3600 / 60)} min` : `${Math.floor(u / 86400)} d ${Math.floor(u % 86400 / 3600)} h`;
+  /* disco: lo libre en GB dice más que el % usado (que se confundía con todo el PC) */
+  const diskTile = s.diskFree !== undefined
+    ? tile(`${Math.round(s.diskFree / 1e9)} GB`, (lang === "en" ? "Free on " : "Libre en ") + (s.diskDrive || "C:"), s.disk)
+    : (s.disk !== undefined ? tile(Math.round(s.disk) + "%", t("disk"), s.disk) : "");
   const html = tile(Math.round(s.cpu) + "%", t("cpu"), s.cpu) + tile(Math.round(s.ram) + "%", t("ram"), s.ram)
-    + (s.disk !== undefined ? tile(Math.round(s.disk) + "%", t("disk"), s.disk) : "")
+    + diskTile
     + (s.battery ? tile(s.battery.percent + "%", t("battery"), s.battery.percent) : tile(up, t("uptime"), 0));
   $("#stats").innerHTML = html; $("#np-stats").innerHTML = html;
   if (s.host) { $("#host").textContent = s.host; $("#pc-name").textContent = s.host; }

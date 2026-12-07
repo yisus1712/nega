@@ -182,7 +182,8 @@ class ServerSecurityHttpTests(AioHTTPTestCase):
 
     async def test_remote_shelf_delete_clip_macros_and_rce_blocked(self):
         self.srv.store.config["lan_enabled"] = True
-        tok = self.srv.store.add_device("PhoneSec")
+        # el permiso por dispositivo sigue funcionando aunque los nuevos vengan con todo activado
+        tok = self.srv.store.add_device("PhoneSec", perms={"clipboard": False, "macros_edit": False, "power": False})
         dev = self.srv.store.check(tok)
         shelf_file = self.srv.store.shelf / "importante.txt"
         shelf_file.write_text("no borrar", "utf-8")
