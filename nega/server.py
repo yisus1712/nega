@@ -437,6 +437,13 @@ class Server:
             self.store.save_config()
             self._notify_cfg()
             return web.json_response({"ok": True})
+        if a == "ready":
+            res = await asyncio.get_running_loop().run_in_executor(None, wol.readiness)
+            return web.json_response(res)
+        if a == "prepare":
+            ok = await asyncio.get_running_loop().run_in_executor(
+                None, wol.request_prepare, _store_mod.APPDATA / "wol-preparado.txt")
+            return web.json_response({"ok": ok})
         if a == "disable_fast_startup":
             ok = await asyncio.get_running_loop().run_in_executor(None, wol.request_disable_fast_startup)
             return web.json_response({"ok": ok})

@@ -156,6 +156,8 @@
   }
   .wcard.on .wslot { background: var(--accent); border-color: var(--accent); color: #090b0e; }
   .codebox { background: #101013; border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-top: 8px; }
+  .wol-check { list-style: none; margin: 8px 0 0; padding: 0; font-size: 12.5px; display: grid; gap: 4px; }
+  .wol-check li.ok { color: #3ddc97; } .wol-check li.no { color: #ffb35c; }
   .codebox pre { font: 11px/1.45 Consolas, monospace; color: #d6dde6; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
   .agent-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
   .achip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-size: 12px; cursor: pointer; }
@@ -465,6 +467,14 @@
       <div class="kicker">Móviles vinculados</div>
       <div class="list" id="devs"></div>
       <div class="kicker">Wake-on-LAN y Alexa</div>
+      <div class="row" style="align-items:flex-start">
+        <div style="flex:1;min-width:0"><b>Preparar este PC para encenderse a distancia</b>
+          <p>Nega activa lo que hace falta en Windows y en la tarjeta de red. Windows te pedirá permiso una vez.</p>
+          <ul class="wol-check" id="wol-check"><li>Comprobando…</li></ul>
+          <p style="margin-top:6px">Lo único que no se puede tocar desde Windows es la BIOS: si después no enciende, entra en la BIOS y activa «Wake on LAN» o «Power On By PCI-E».</p>
+        </div>
+        <button class="btn light" id="wol-prepare">Preparar</button>
+      </div>
       <div class="row">
         <div><b>Estado de Wake-on-LAN en este PC</b><p id="wol-status" class="mono">Detectando red y MAC…</p></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -1030,7 +1040,9 @@ function renderAgentPrompt() {
   $("#ag-prompt-title").textContent = `Prompt listo para ${selectedAgent}`;
   $("#ag-prompt").textContent = agentPrompt(selectedAgent, S.port || 8765);
 }
+let wolReadyAt = 0;
 async function loadWol() {
+  if (Date.now() - wolReadyAt > 30000) { wolReadyAt = Date.now(); loadWolReady(); }
   try {
     const w = await fetch("/api/local/wol").then((r) => r.json());
     const mac = w.savedMac || w.mac || "";
@@ -1052,6 +1064,35 @@ Cómo encender el PC desde fuera de casa:
 3. Para que encienda también tras apagar del todo: activa "Wake on LAN / Power On By PCI-E" en la BIOS, mantén "Inicio rápido" desactivado (botón de arriba si sale activo) y reserva la IP ${w.ip || "192.168.0.62"} para ${w.macColon || "34:5A:60:48:90:A0"} en el router.`;
   } catch {}
 }
+async function loadWolReady() {
+  const ul = $("#wol-check");
+  if (!ul) return null;
+  const r = await fetch("/api/local/wol", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ a: "ready" }) }).then((x) => x.json()).catch(() => null);
+  if (!r) { ul.innerHTML = "<li>No se pudo comprobar.</li>"; return null; }
+  const items = [
+    [r.fastStartupOff, "Inicio rápido de Windows desactivado"],
+    [r.magic, `La tarjeta de red escucha el paquete mágico${r.desc ? " (" + r.desc + ")" : ""}`],
+    [r.s5 !== false, "También con el PC apagado del todo"],
+    [r.armed, "Windows deja que la tarjeta encienda el equipo"],
+  ];
+  ul.replaceChildren(...items.map(([ok, txt]) => { const li = document.createElement("li"); li.className = ok ? "ok" : "no"; li.textContent = (ok ? "✓ " : "✗ ") + txt; return li; }));
+  if (r.wifi) { const li = document.createElement("li"); li.className = "no"; li.textContent = "⚠ Estás por Wi-Fi: el Wake-on-LAN casi nunca funciona por Wi-Fi con el PC apagado. Conéctalo por cable."; ul.append(li); }
+  const all = items.every(([ok]) => ok);
+  const b = $("#wol-prepare");
+  if (b) { b.textContent = all ? "Listo ✓" : "Preparar"; b.disabled = all; }
+  return all;
+}
+if ($("#wol-prepare")) $("#wol-prepare").onclick = async () => {
+  const b = $("#wol-prepare");
+  b.disabled = true; b.textContent = "Acepta el permiso de Windows…";
+  const r = await fetch("/api/local/wol", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ a: "prepare" }) }).then((x) => x.json()).catch(() => ({ ok: false }));
+  if (!r.ok) { b.disabled = false; b.textContent = "Preparar"; return; }
+  for (let i = 0; i < 20; i++) {
+    await new Promise((res) => setTimeout(res, 1500));
+    if (await loadWolReady()) return;
+  }
+  b.disabled = false; b.textContent = "Preparar";
+};
 if ($("#wol-test")) $("#wol-test").onclick = async () => {
   const b = $("#wol-test"); b.textContent = "Enviando…";
   const r = await fetch("/api/local/wol", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ a: "send", mac: $("#wol-mac").value.trim(), broadcast: $("#wol-bcast").value.trim() }) }).then((x) => x.json()).catch(() => ({ ok: false }));

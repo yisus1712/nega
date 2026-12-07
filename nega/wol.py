@@ -142,6 +142,89 @@ def request_disable_fast_startup():
         return False
 
 
+# ---- Preparar el PC para encenderse a distancia (una sola ventana de permiso) ----
+# Lo que Windows y la tarjeta de red necesitan para que el paquete mágico encienda el PC
+# apagado del todo. La BIOS no se puede tocar desde Windows: eso queda como paso a mano.
+_READY_PS = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$cfg = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -ne $null } | Select-Object -First 1
+$name = $cfg.InterfaceAlias
+$a = Get-NetAdapter -Name $name
+$props = @{}
+Get-NetAdapterAdvancedProperty -Name $name | ForEach-Object { $props[$_.RegistryKeyword] = [string]($_.RegistryValue -join ',') }
+$armed = (powercfg /devicequery wake_armed) -join "`n"
+$hb = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power').HiberbootEnabled
+[PSCustomObject]@{
+  iface = $name; desc = $a.InterfaceDescription; media = [string]$a.PhysicalMediaType; wifi = ($a.PhysicalMediaType -match '802.11')
+  magic = $props['*WakeOnMagicPacket']; s5 = $props['S5WakeOnLan']; linkSpeed = $props['WolShutdownLinkSpeed']
+  armed = ($armed -like ('*' + $a.InterfaceDescription + '*')); fastStartup = ($hb -eq 1)
+} | ConvertTo-Json -Compress
+"""
+
+_PREPARE_PS = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$log = New-Object System.Collections.Generic.List[string]
+$cfg = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -ne $null } | Select-Object -First 1
+$name = $cfg.InterfaceAlias
+$a = Get-NetAdapter -Name $name
+# 1) Inicio rápido fuera: con él, «apagar» es hibernar y la tarjeta no escucha
+Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name HiberbootEnabled -Value 0 -Type DWord
+$log.Add('fastStartupOff')
+# 2) La tarjeta de red escucha el paquete mágico, también con el PC apagado (S5)
+foreach ($kw in @('*WakeOnMagicPacket','S5WakeOnLan')) {
+  if (Get-NetAdapterAdvancedProperty -Name $name -RegistryKeyword $kw) {
+    Set-NetAdapterAdvancedProperty -Name $name -RegistryKeyword $kw -RegistryValue 1 -NoRestart
+    $log.Add($kw)
+  }
+}
+# 3) Windows deja que esa tarjeta despierte el equipo
+powercfg /deviceenablewake "$($a.InterfaceDescription)" | Out-Null
+$log.Add('deviceenablewake')
+Set-Content -Path $args[0] -Value (($log -join ',')) -Encoding UTF8
+"""
+
+
+def readiness() -> dict:
+    """Qué falta en este PC para el Wake-on-LAN (sin pedir permisos)."""
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", _READY_PS],
+                           capture_output=True, text=True, timeout=8, creationflags=0x08000000)
+        raw = (r.stdout or "").strip()
+        d = json.loads(raw[raw.index("{"):]) if "{" in raw else {}
+    except Exception:
+        d = {}
+    def on(v):
+        return str(v or "").strip() in ("1",)
+    has_s5 = d.get("s5") not in (None, "")
+    return {
+        "iface": d.get("iface") or "", "desc": d.get("desc") or "",
+        "wifi": bool(d.get("wifi")),
+        "magic": on(d.get("magic")),
+        "s5": on(d.get("s5")) if has_s5 else None,
+        "armed": bool(d.get("armed")),
+        "fastStartupOff": not bool(d.get("fastStartup")),
+    }
+
+
+def request_prepare(result_path) -> bool:
+    """Abre la ventana de permiso de Windows y prepara red y energía para el Wake-on-LAN."""
+    try:
+        from pathlib import Path
+        rp = Path(result_path)
+        rp.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            rp.unlink()
+        except FileNotFoundError:
+            pass
+        script = rp.with_name("wol-preparar.ps1")
+        script.write_text(_PREPARE_PS, encoding="utf-8-sig")
+        params = f'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{script}" "{rp}"'
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", "powershell.exe", params, None, 0)
+        return int(rc) > 32
+    except Exception:
+        return False
+
+
 def _is_public_webhook_host(host: str) -> bool:
     h = str(host or "").strip().lower()
     if not h or h in ("localhost", "localhost.localdomain") or h.endswith(".local"):
