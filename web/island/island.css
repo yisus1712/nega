@@ -1161,4 +1161,4 @@ body.dragging #island.ghost:not(.open):not(.toast) .ear { opacity: 0 !important;
 /* pestaña Móvil con un móvil vinculado: lo que ha mandado, con vista previa (como el Estante) */
 .p-linked { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; }
 .p-linked .pane-head .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.p-linked .pane-head .chip { flex: none; }
+.p-linked .pane-head .chip, .p-linked .pane-head b { flex: none; white-space: nowrap; }
