@@ -2905,7 +2905,10 @@ class Server:
                         pass
                 if busy:
                     # solo si algo cambió: antes se mandaba todo dos veces por segundo aunque fuera igual
-                    msg = {"t": "state", **self.state, "clip": self._clip_head()}
+                    if phone_media or phone_stats:
+                        msg = {"t": "state", **self.state, "clip": self._clip_head()}
+                    else:   # ratón, archivos, botones...: solo el aviso de portapapeles nuevo
+                        msg = {"t": "state", "clip": self._clip_head()}
                     try:
                         sig = json.dumps(msg, sort_keys=True, default=str)
                     except Exception:
