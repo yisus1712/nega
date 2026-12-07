@@ -467,28 +467,72 @@ $("#t-dialog").addEventListener("close", () => {
 });
 
 /* ---------- pantalla ---------- */
-let screenOn = false, screenUrl = null;
+let screenOn = false, screenUrl = null, scrWs = null, scrWsFailed = false;
 const img = $("#screen-img");
-async function screenLoop() {
+function screenWant() {
+  /* en pantalla completa la imagen se encaja (no se estira): se pide al menos del ancho del hueco */
+  const bw = isFull() ? Math.max(screenBox.clientWidth, screenBox.clientHeight * 16 / 9) : img.clientWidth;
+  return Math.min(1920, Math.round(bw * (window.devicePixelRatio || 1)) || 1100);
+}
+function showFrame(blob) {
+  const url = URL.createObjectURL(blob);
+  const prev = screenUrl;
+  screenUrl = url;
+  img.onload = () => { if (prev && prev !== url) URL.revokeObjectURL(prev); if (curPos) placeCursor(curPos.x, curPos.y); };
+  img.src = url;
+}
+/* Pantalla en directo por WebSocket: el PC manda fotogramas seguidos (hasta ~20 por segundo) y solo
+   cuando algo cambia; el móvil pide el siguiente al recibir cada uno, así nunca se atasca. */
+function screenLoop() {
   if (!screenOn) return;
   if (document.hidden) { setTimeout(screenLoop, 600); return; }
+  if (scrWsFailed) return screenPoll();
+  if (scrWs) return;
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const s = new WebSocket(`${proto}://${location.host}/api/screen/ws?t=${encodeURIComponent(token || "")}`);
+  s.binaryType = "blob";
+  let got = false;
+  scrWs = s;
+  s.onopen = () => {
+    const cfg = JSON.stringify({ t: "cfg", w: screenWant(), q: 62 });
+    s.send(cfg); s.send(JSON.stringify({ t: "more" }));   // dos en camino: mientras uno se pinta llega el siguiente
+  };
+  s.onmessage = (e) => {
+    if (typeof e.data === "string") {
+      try { const m = JSON.parse(e.data); if (m.t === "cur" && performance.now() - curAskAt > 400) placeCursor(m.x, m.y); } catch {}
+      return;
+    }
+    got = true;
+    try { s.send('{"t":"more"}'); } catch {}
+    showFrame(e.data);
+  };
+  s.onclose = () => {
+    if (scrWs === s) scrWs = null;
+    if (!got && screenOn) scrWsFailed = true;   // PC sin el directo (versión vieja): se usa el modo de fotos
+    if (screenOn) setTimeout(screenLoop, got ? 400 : 0);
+  };
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && scrWs) { try { scrWs.close(); } catch {} }
+});
+addEventListener("resize", () => { if (scrWs && scrWs.readyState === 1) try { scrWs.send(JSON.stringify({ t: "cfg", w: screenWant(), q: 62 })); } catch {} });
+async function screenPoll() {
+  if (!screenOn) return;
+  if (document.hidden) { setTimeout(screenPoll, 600); return; }
   const t0 = performance.now();
   try {
-    /* en pantalla completa la imagen se encaja (no se estira): se pide al menos del ancho del hueco */
-    const bw = isFull() ? Math.max(screenBox.clientWidth, screenBox.clientHeight * 16 / 9) : img.clientWidth;
-    const w = Math.min(1920, Math.round(bw * (window.devicePixelRatio || 1)) || 1100);
+    const w = screenWant();
     const r = await api(`/api/screen.jpg?w=${w}&_=${Date.now()}`);
     const cur = (r.headers.get("X-Cursor") || "").split(",").map(Number);
-    const url = URL.createObjectURL(await r.blob());
     if (cur.length === 2 && cur.every(Number.isFinite) && performance.now() - curAskAt > 400) placeCursor(cur[0], cur[1]);
-    const prev = screenUrl;
-    screenUrl = url;
-    img.onload = () => { if (prev && prev !== url) URL.revokeObjectURL(prev); };
-    img.src = url;
+    showFrame(await r.blob());
   } catch (e) { if (String(e.message).includes("Pillow")) { toast(e.message); stopScreen(); return; } }
-  setTimeout(screenLoop, Math.max(60, 350 - (performance.now() - t0)));
+  setTimeout(screenPoll, Math.max(60, 350 - (performance.now() - t0)));
 }
-function stopScreen() { screenOn = false; $("#scr-toggle").textContent = t("watch"); $("#scr-cursor").classList.add("hidden"); }
+function stopScreen() {
+  screenOn = false; $("#scr-toggle").textContent = t("watch"); $("#scr-cursor").classList.add("hidden");
+  if (scrWs) { try { scrWs.close(); } catch {} scrWs = null; }
+}
 /* Ratón del PC encima de la imagen: llega con cada captura y, mientras mueves el dedo en pantalla
    completa, se pide al PC unas 12 veces por segundo para que siga al dedo sin esperar a la imagen. */
 let curAskAt = 0, curTimer = null, curPos = null;
@@ -1257,8 +1301,10 @@ function camSendFormat() {
 async function camGrab() {
   const s = cam.ws;
   if (!cam.live || !s || s.readyState !== 1) return;
-  if (cam.busy || s.bufferedAmount > 200000) { cam.skipped++; return; }
-  cam.busy = true;
+  /* hasta dos fotogramas comprimiéndose a la vez: en iPhone toBlob tarda casi lo que dura un
+     fotograma y con uno solo se perdían la mitad (vídeo a saltos) */
+  if ((cam.busy || 0) >= 2 || s.bufferedAmount > 300000) { cam.skipped++; return; }
+  cam.busy = (cam.busy || 0) + 1;
   const t0 = performance.now();
   try {
     const v = $("#cam-video");
@@ -1273,14 +1319,17 @@ async function camGrab() {
     } else {
       c.drawImage(v, 0, 0, cam.bw, cam.bh);
     }
+    const seq = (cam.seq = (cam.seq || 0) + 1);
     const blob = await new Promise((r) => cam.canvas.toBlob(r, "image/jpeg", cam.quality));
-    if (blob && cam.live && s.readyState === 1) {
+    /* si uno más nuevo ya salió, este se descarta: nunca un salto hacia atrás */
+    if (blob && cam.live && s.readyState === 1 && seq > (cam.sentSeq || 0)) {
+      cam.sentSeq = seq;
       s.send(blob);
       cam.sent++; cam.bytes += blob.size;
     }
   } catch {}
   cam.encodeMs = cam.encodeMs * 0.8 + (performance.now() - t0) * 0.2;
-  cam.busy = false;
+  cam.busy = Math.max(0, (cam.busy || 0) - 1);
 }
 function camTick() {
   clearInterval(cam.tickTimer);

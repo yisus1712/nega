@@ -433,6 +433,27 @@ def screenshot(width=1100, quality=60):
     return buf.getvalue(), (w, h)
 
 
+_frame_prev = {"sig": None}
+
+
+def screen_frame(width=1280, quality=62, force=False):
+    """Fotograma para ver la pantalla en el móvil en directo. Devuelve bytes JPEG, o None si la
+    pantalla no ha cambiado desde el anterior (así no se manda nada y no se gasta CPU en comprimir)."""
+    if not HAVE_PIL:
+        return None
+    img = ImageGrab.grab()
+    sig = img.resize((96, 54), Image.NEAREST).tobytes()
+    if not force and sig == _frame_prev["sig"]:
+        return None
+    _frame_prev["sig"] = sig
+    w, h = img.size
+    if w > width:
+        img = img.resize((width, max(1, int(h * width / w))), Image.BILINEAR, reducing_gap=2.0)
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=quality, optimize=False)
+    return buf.getvalue()
+
+
 def screenshot_to_shelf(shelf_dir=None):
     if not HAVE_PIL:
         return None

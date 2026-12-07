@@ -1600,6 +1600,63 @@ class Server:
             hdr["X-Cursor"] = f"{cur[0]},{cur[1]}"   # el móvil pinta el ratón encima (la captura no lo incluye)
         return web.Response(body=res[0], content_type="image/jpeg", headers=hdr)
 
+    async def api_screen_ws(self, req):
+        """Pantalla del PC en directo para el móvil (antes: una foto cada ~0,35 s por HTTP).
+        El móvil pide «más» al recibir cada fotograma: nunca se acumulan y se adapta a su Wi-Fi.
+        Si la pantalla no cambia no se manda imagen, solo la posición del ratón."""
+        self.require_perm(req, "screen")
+        ws = web.WebSocketResponse(heartbeat=30, max_msg_size=1 << 16, compress=False)
+        await ws.prepare(req)
+        loop = asyncio.get_running_loop()
+        want = {"w": 1280, "q": 62, "credit": 0, "force": True}
+        credit = asyncio.Event()
+
+        async def reader():
+            async for msg in ws:
+                if msg.type != WSMsgType.TEXT:
+                    continue
+                try:
+                    m = json.loads(msg.data)
+                except Exception:
+                    continue
+                if m.get("t") == "cfg":
+                    try:
+                        want["w"] = max(320, min(1920, int(m.get("w") or 1280)))
+                        want["q"] = max(35, min(85, int(m.get("q") or 62)))
+                    except (TypeError, ValueError):
+                        pass
+                    want["force"] = True
+                if m.get("t") in ("cfg", "more"):
+                    want["credit"] = min(2, want["credit"] + 1)
+                    credit.set()
+
+        rt = asyncio.ensure_future(reader())
+        try:
+            last_cur, min_gap = None, 1 / 24
+            while not ws.closed and not rt.done():
+                await credit.wait()
+                t0 = time.perf_counter()
+                cur = winput.cursor_norm()
+                if cur and cur != last_cur:
+                    last_cur = cur
+                    await ws.send_str(json.dumps({"t": "cur", "x": cur[0], "y": cur[1]}))
+                force, want["force"] = want["force"], False
+                frame = await loop.run_in_executor(None, system.screen_frame, want["w"], want["q"], force)
+                if frame:
+                    await ws.send_bytes(frame)
+                    want["credit"] -= 1
+                    if want["credit"] <= 0:
+                        want["credit"] = 0
+                        credit.clear()
+                    await asyncio.sleep(max(0.0, min_gap - (time.perf_counter() - t0)))
+                else:
+                    await asyncio.sleep(0.05)   # pantalla quieta: mirar otra vez en 50 ms
+        except (ConnectionResetError, RuntimeError, asyncio.CancelledError):
+            pass
+        finally:
+            rt.cancel()
+        return ws
+
     async def api_art(self, req):
         self.guard(req)
         data = media.artwork()
@@ -3067,6 +3124,7 @@ class Server:
         r.add_post("/api/clip", self.api_clip_post)
         r.add_get("/api/clip/{id}/{idx}", self.api_clip_file)
         r.add_get("/api/screen.jpg", self.api_screen)
+        r.add_get("/api/screen/ws", self.api_screen_ws)
         r.add_get("/api/cam/status", self.api_cam_status)
         r.add_post("/api/cam/prepare", self.api_cam_prepare)
         r.add_get("/api/cam/ws", self.api_cam_ws)
@@ -3121,6 +3179,7 @@ class Server:
         r.add_post("/api/clip", self.api_clip_post)
         r.add_get("/api/clip/{id}/{idx}", self.api_clip_file)
         r.add_get("/api/screen.jpg", self.api_screen)
+        r.add_get("/api/screen/ws", self.api_screen_ws)
         r.add_get("/api/art", self.api_art)
         r.add_get("/api/lyrics", self.api_lyrics)
         r.add_get("/api/notifs", self.api_notifs)
