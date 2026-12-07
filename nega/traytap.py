@@ -299,6 +299,19 @@ def find_explorer_tray(exclude_pid=None):
             return h
 
 
+def other_taps(own_pid):
+    """Ventanas Shell_TrayWnd que no son de Explorer ni de este proceso (p. ej. el receptor del
+    Nega anterior, que tarda unos segundos en cerrarse tras un reinicio o una actualización)."""
+    out, h = [], None
+    while True:
+        h = u32.FindWindowExW(None, h, CLASS, None)
+        if not h:
+            return out
+        pid, exe = _exe_of_hwnd(h)
+        if pid != own_pid and not exe.lower().endswith("\\explorer.exe"):
+            out.append(h)
+
+
 # ---------------------------------------------------------------- proceso receptor
 class TrayTap:
     def __init__(self, port, parent_pid):
@@ -442,6 +455,21 @@ class TrayTap:
             u32.SetWindowPos(self.hwnd, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
                              0x0004 | 0x0010 | 0x0200)  # NOZORDER|NOACTIVATE|NOOWNERZORDER
 
+    def _announce(self):
+        """Pide a las apps que vuelvan a registrar sus iconos, pero solo cuando el receptor del
+        Nega anterior ya se ha ido: si no, apps como EarTrumpet (que solo registran su icono al
+        arrancar o con TaskbarCreated) se lo mandaban al receptor que se cerraba y en el Dock
+        salía su logo en vez del altavoz hasta cambiar el volumen."""
+        self._broadcast_taskbar_created()
+        if not other_taps(self.pid):
+            return
+        end = time.monotonic() + 15
+        while other_taps(self.pid) and time.monotonic() < end:
+            time.sleep(0.25)
+        self._to_front()
+        time.sleep(0.3)
+        self._broadcast_taskbar_created()
+
     def _broadcast_taskbar_created(self):
         # Igual que hace Explorer al arrancar: aviso sin esperar respuesta (SendNotifyMessage no bloquea
         # este hilo aunque alguna ventana del sistema esté colgada).
@@ -474,7 +502,7 @@ class TrayTap:
         self._mirror_rect()
         threading.Thread(target=self._publisher, daemon=True).start()
         threading.Thread(target=self._keep_first, daemon=True).start()
-        self._broadcast_taskbar_created()
+        threading.Thread(target=self._announce, daemon=True).start()
         self._dirty.set()
         msg = wt.MSG()
         while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
