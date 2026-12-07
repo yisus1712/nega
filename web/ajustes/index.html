@@ -74,6 +74,7 @@
   .updsb { margin-top: 8px; padding: 8px 10px; border-radius: 9px; background: rgba(61, 220, 151, .14); border: 1px solid rgba(61, 220, 151, .3); color: #9cf5cb; font-size: 12px; font-weight: 600; display: none; align-items: center; gap: 8px; }
   .updsb.on { display: flex; }
   body.sec-update #updbar, body.sec-update #updsb { display: none; }
+  #updnews.open, #updnews2.open { background: rgba(255,255,255,.16); }
   .updnotes { margin: 8px 0 0; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 12px; line-height: 1.5; color: rgba(235, 238, 242, .82); }
   .updsb i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: block; flex: none; }
   .preview { margin-top: 14px; border-radius: 16px; padding: 18px; background: radial-gradient(120% 120% at 20% 0%, #3b2a66, #120f24 60%, #0b0b10); display: flex; flex-direction: column; align-items: center; gap: 10px; border: 1px solid var(--line); }
@@ -200,7 +201,7 @@
   </aside>
   <main>
     <div id="conflict" class="warnbox"></div>
-    <div id="updbar" class="updbox"><div><b id="updt">Actualización de Nega disponible</b><p id="updp"></p></div><button class="btn light" id="applyupd">Ver novedades</button></div>
+    <div id="updbar" class="updbox"><div><b id="updt">Actualización de Nega disponible</b><p id="updp"></p></div><div style="display:flex;gap:8px;flex:none"><button class="btn" id="updnews">Novedades</button><button class="btn light" id="applyupd">Actualizar</button></div></div>
 
     <section data-s="general">
       <div class="kicker">Configuración</div><h1>General</h1>
@@ -512,7 +513,7 @@
 
     <section data-s="update">
       <div class="kicker">Configuración</div><h1>Actualizaciones</h1>
-      <div class="row"><div><b id="updcur">Versión instalada</b><p id="updabout">Comprobando…</p></div><div style="display:flex;gap:8px"><button class="btn" id="chkupd">Buscar actualizaciones</button><button class="btn light" id="applyupd2" style="display:none">Descargar e instalar</button></div></div>
+      <div class="row"><div><b id="updcur">Versión instalada</b><p id="updabout">Comprobando…</p></div><div style="display:flex;gap:8px"><button class="btn" id="chkupd">Buscar actualizaciones</button><button class="btn" id="updnews2" style="display:none">Novedades</button><button class="btn light" id="applyupd2" style="display:none">Descargar e instalar</button></div></div>
       <div class="row" id="updrelrow" style="display:none;align-items:flex-start"><div style="min-width:0;flex:1"><b id="updrelname">Novedades</b><p id="updrelmeta"></p><pre id="updnotes" class="updnotes"></pre></div></div>
       <p class="mono" id="updmsg" style="margin:8px 0 0"></p>
       <div class="kicker">Preferencias</div>
@@ -558,7 +559,7 @@ const WIDGET_LIST = [
   ["progress", "Progreso", "% transcurrido del día y del año"],
   ["vinyl", "Vinilo", "Disco giratorio de tu música"],
 ];
-let S = {}, applyingUpd = false, selectedAgent = "Orca", verLoaded = false;
+let S = {}, applyingUpd = false, selectedAgent = "Orca", verLoaded = false, updNewsOpen = false;
 const _sig = {};
 const unchanged = (k, val) => {
   const s = JSON.stringify(val);
@@ -937,10 +938,14 @@ Nega.exe --shelf archivo.zip`;
   if (u.available) {
     $("#updsb-tx").textContent = `Actualización (${u.latest || 1})`;
     $("#updt").textContent = u.latest ? `Nueva versión: ${u.latest}` : "Hay una nueva versión disponible";
-    $("#updp").textContent = "Mira las novedades en Actualizaciones. Tus ajustes y archivos no se tocan.";
+    $("#updp").textContent = "Pulsa Novedades para ver qué cambia. Tus ajustes y archivos no se tocan.";
     $("#updabout").textContent = `Disponible: ${u.latest}${u.prerelease ? " (beta)" : ""}`;
     $("#applyupd2").style.display = "";
-    $("#updrelrow").style.display = "";
+    $("#updnews2").style.display = "";
+    /* las notas van plegadas: solo se ven al pulsar «Novedades» */
+    $("#updrelrow").style.display = updNewsOpen ? "" : "none";
+    $("#updnews2").classList.toggle("open", updNewsOpen);
+    $("#updnews2").textContent = updNewsOpen ? "Ocultar novedades" : "Novedades";
     $("#updrelname").textContent = u.name || u.latest || "Novedades";
     const when = u.published ? new Date(u.published).toLocaleDateString() : "";
     const sz = u.asset && u.asset.size ? ` · ${(u.asset.size / 1048576).toFixed(1)} MB` : "";
@@ -951,7 +956,9 @@ Nega.exe --shelf archivo.zip`;
       ? u.lastError
       : (u.checkedAt ? `Tienes la última versión${u.latest ? " publicada (" + u.latest + ")" : ""}.` : "Aún no se ha comprobado.");
     $("#applyupd2").style.display = "none";
+    $("#updnews2").style.display = "none";
     $("#updrelrow").style.display = "none";
+    updNewsOpen = false;
   }
   if (!applyingUpd) $("#updmsg").textContent = u.applying ? (u.phase || "Actualizando…") : (u.lastError && u.available ? u.lastError : "");
   if (u.applying || applyingUpd) {
@@ -960,7 +967,7 @@ Nega.exe --shelf archivo.zip`;
   } else {
     const can = hasUpd && u.verifiable !== false;
     $("#applyupd").disabled = !can; $("#applyupd2").disabled = !can;
-    $("#applyupd").textContent = "Ver novedades"; $("#applyupd2").textContent = "Descargar e instalar";
+    $("#applyupd").textContent = "Actualizar"; $("#applyupd2").textContent = "Descargar e instalar";
   }
   $("#wcity").textContent = S.weatherCity ? S.weatherCity.name : "Sin ciudad";
 
@@ -1337,7 +1344,17 @@ async function triggerUpdate() {
     $("#updmsg").textContent = "Instalando… Nega volverá en unos segundos.";
   }
 }
-$("#applyupd").onclick = () => go("update");
+
+function showUpdNews(open) {
+  updNewsOpen = open;
+  const has = !!(S.update && S.update.available);
+  $("#updrelrow").style.display = has && open ? "" : "none";
+  $("#updnews2").classList.toggle("open", open);
+  $("#updnews2").textContent = open ? "Ocultar novedades" : "Novedades";
+}
+$("#updnews").onclick = () => { go("update"); showUpdNews(true); };
+$("#updnews2").onclick = () => showUpdNews(!updNewsOpen);
+$("#applyupd").onclick = () => { go("update"); triggerUpdate(); };
 $("#applyupd2").onclick = triggerUpdate;
 function paintCam() {
   const st = S.camSetup || {}, cam = S.cam || {}, el = $("#camst"), p = $("#camstp"), b = $("#camprep");
@@ -1489,7 +1506,16 @@ $("#wgeo").onclick = async () => { await act({ a: "geolocate" }); load(); };
   });
 })();
 const _wantUpd = new URLSearchParams(location.search).get("upd");
+/* la isla pide «Novedades»: se abre Actualizaciones con las notas desplegadas */
+function wantNews() {
+  if (localStorage.getItem("aj.news") !== "1") return;
+  localStorage.removeItem("aj.news");
+  go("update"); showUpdNews(true);
+}
+window.addEventListener("storage", (e) => { if (e.key === "aj.news") wantNews(); });
+window.addEventListener("focus", wantNews);
 go(_wantUpd ? "update" : (localStorage.getItem("aj.s") || "general"));
+wantNews();
 load();
 setInterval(() => { if (!applyingUpd && !document.hidden) load(); }, 5000);
 </script>

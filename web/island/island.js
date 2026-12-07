@@ -2793,6 +2793,9 @@ function renderSettings() {
   const upd = S.update && S.update.available;
   const su = $("#s-upd");
   if (su) { su.style.display = upd ? "" : "none"; if (upd) su.textContent = `Actualizar (${S.update.count || 1})`; }
+  /* «Novedades» solo mientras hay una versión nueva esperando; después desaparece */
+  const sn = $("#s-news");
+  if (sn) sn.style.display = upd ? "" : "none";
 }
 const setCfg = (key, value) => act({ a: "set", key, value }).then(poll1);
 $$("#s-theme button").forEach((b) => (b.onclick = () => setCfg("theme", b.dataset.v)));
@@ -2802,6 +2805,10 @@ $$("#s-dock button").forEach((b) => (b.onclick = () => act({ a: "dock", on: b.da
 $$("#s-lyrics button").forEach((b) => (b.onclick = () => setCfg("lyrics", b.dataset.v === "1")));
 $$("#s-clock button").forEach((b) => (b.onclick = () => setCfg("clock", b.dataset.v)));
 $("#s-panel").onclick = () => { setOpen(false); if (host.openSettings) host.openSettings(); else act({ a: "openpanel" }); };
+if ($("#s-news")) $("#s-news").onclick = () => {
+  try { localStorage.setItem("aj.s", "update"); localStorage.setItem("aj.news", "1"); } catch {}
+  setOpen(false); if (host.openSettings) host.openSettings(); else act({ a: "openpanel" });
+};
 if ($("#s-upd")) $("#s-upd").onclick = () => { setOpen(false); if (host.openSettings) host.openSettings(); else act({ a: "openpanel" }); };
 $("#s-hide").onclick = () => { setOpen(false); act({ a: "island", on: false }); };
 $("#s-quit").onclick = () => act({ a: "quit" });
