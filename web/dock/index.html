@@ -512,6 +512,10 @@ const edgeRect = () => {
 
 function dockRect() {
   const dock = $("#dock");
+  /* barra escondida con un juego a pantalla completa delante: la franja del borde no recoge
+     clics. Si la recogía, al disparar con el ratón en el borde el clic iba a la barra, la barra
+     pasaba al frente y el juego soltaba el ratón. El borde se sigue vigilando desde la app. */
+  if (dock.classList.contains("autohide") && D.fgFullFront && host.onDockEdge) return { x: 0, y: 0, width: 1, height: 1 };
   if (dock.classList.contains("autohide")) return edgeRect();
   const dp = _qs.get("pos") || D.dockPos || "abajo";
   if (dp === "izquierda" || dp === "derecha") {

@@ -82,3 +82,7 @@ class DockFullscreenEdgeContract(unittest.TestCase):
         self.assertIn('fetch("/api/local/dock_edge")', dock)
         self.assertIn("if (!j || !j.block) revealDock()", dock)
         self.assertIn('"/api/local/dock_edge", self.local_dock_edge', server)
+
+    def test_hidden_dock_takes_no_clicks_over_fullscreen_game(self):
+        dock = (ROOT / "web" / "dock" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('classList.contains("autohide") && D.fgFullFront && host.onDockEdge) return { x: 0, y: 0, width: 1, height: 1 }', dock)
