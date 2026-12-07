@@ -122,6 +122,7 @@ function connect() {
     else if (m.t === "files") { if (current === "files") loadFiles(); }
     else if (m.t === "macros") { macros = m.macros; renderMacros(); }
     else if (m.t === "error") toast(m.msg);
+    else if (m.t === "cursor") placeCursor(m.x, m.y);
     else if (m.t === "lyrics") loadLyrics(true);
     else if (m.t === "notif") toast(`${m.app}: ${m.title}${m.body ? " · " + m.body : ""}`);
     else if (m.t === "revoked") { unpaired(); toast(t("badCode")); }
@@ -475,7 +476,9 @@ async function screenLoop() {
   try {
     const w = Math.min(1920, Math.round(img.clientWidth * (window.devicePixelRatio || 1)) || 1100);
     const r = await api(`/api/screen.jpg?w=${w}&_=${Date.now()}`);
+    const cur = (r.headers.get("X-Cursor") || "").split(",").map(Number);
     const url = URL.createObjectURL(await r.blob());
+    if (cur.length === 2 && cur.every(Number.isFinite) && performance.now() - curAskAt > 400) placeCursor(cur[0], cur[1]);
     const prev = screenUrl;
     screenUrl = url;
     img.onload = () => { if (prev && prev !== url) URL.revokeObjectURL(prev); };
@@ -483,7 +486,26 @@ async function screenLoop() {
   } catch (e) { if (String(e.message).includes("Pillow")) { toast(e.message); stopScreen(); return; } }
   setTimeout(screenLoop, Math.max(60, 350 - (performance.now() - t0)));
 }
-function stopScreen() { screenOn = false; $("#scr-toggle").textContent = t("watch"); }
+function stopScreen() { screenOn = false; $("#scr-toggle").textContent = t("watch"); $("#scr-cursor").classList.add("hidden"); }
+/* Ratón del PC encima de la imagen: llega con cada captura y, mientras mueves el dedo en pantalla
+   completa, se pide al PC unas 12 veces por segundo para que siga al dedo sin esperar a la imagen. */
+let curAskAt = 0, curTimer = null, curPos = null;
+function placeCursor(x, y) {
+  curPos = { x, y };
+  const c = $("#scr-cursor"), box = screenBox, ir = img.getBoundingClientRect(), br = box.getBoundingClientRect();
+  if (!ir.width || !ir.height || !img.naturalWidth) return;
+  /* en otra pantalla (la imagen es la principal): se esconde */
+  if (x < 0 || y < 0 || x > 1 || y > 1) { c.classList.add("hidden"); return; }
+  c.style.left = (ir.left - br.left + box.scrollLeft + x * ir.width) + "px";
+  c.style.top = (ir.top - br.top + box.scrollTop + y * ir.height) + "px";
+  c.classList.remove("hidden");
+}
+function askCursor() {
+  if (curTimer) return;
+  curTimer = setTimeout(() => { curTimer = null; curAskAt = performance.now(); send({ t: "cursor" }); }, 80);
+}
+function flashClick() { const c = $("#scr-cursor"); c.classList.add("click"); setTimeout(() => c.classList.remove("click"), 180); }
+addEventListener("resize", () => { if (curPos) setTimeout(() => placeCursor(curPos.x, curPos.y), 50); });
 $("#scr-toggle").onclick = () => {
   if (screenOn) return stopScreen();
   screenOn = true; $("#scr-toggle").textContent = t("stop"); screenLoop();
@@ -493,7 +515,10 @@ $("#scr-zoom").onclick = () => $("#screen-box").classList.toggle("zoom");
 /* ---------- pantalla grande: pantalla completa, zoom y arrastre ---------- */
 const screenBox = $("#screen-box");
 let scrZoom = 1, scrX = 0, scrY = 0, lastTap = 0, fsT = null, fsHold = null;
-function applyScr() { img.style.transform = `translate(${scrX}px, ${scrY}px) scale(${scrZoom})`; }
+function applyScr() {
+  img.style.transform = `translate(${scrX}px, ${scrY}px) scale(${scrZoom})`;
+  if (curPos) setTimeout(() => placeCursor(curPos.x, curPos.y), 180);
+}
 function isFull() { const b = document.getElementById("screen-box"); return !!(b && b.classList.contains("full")); }
 let exitPulse = 0;
 function pulseExit() {
@@ -545,14 +570,15 @@ screenBox.addEventListener("touchmove", (e) => {
   if (!fsT.moved && Math.hypot(p.clientX - fsT.sx, p.clientY - fsT.sy) > 8) { fsT.moved = true; clearTimeout(fsHold); }
   if (!fsT.moved) return;
   const g = gain(Math.hypot(dx, dy), dt);
-  acc.x += dx * g; acc.y += dy * g; queue();
+  acc.x += dx * g; acc.y += dy * g; queue(); askCursor();
 }, { passive: true });
 screenBox.addEventListener("touchend", () => {
   if (!isFull()) return;
   clearTimeout(fsHold);
   if (!fsT) return;
   const quick = performance.now() - fsT.t < 300;
-  if (!fsT.held && !fsT.moved && quick) { send({ t: "click", b: "left" }); vibrate(5); }
+  if (!fsT.held && !fsT.moved && quick) { send({ t: "click", b: "left" }); vibrate(5); flashClick(); }
+  askCursor();
   fsT = null;
 }, { passive: true });
 screenBox.addEventListener("touchcancel", () => { clearTimeout(fsHold); fsT = null; });
@@ -595,6 +621,7 @@ img.addEventListener("touchend", () => {
   lastTap = now;
   const n = norm(sTouch.x, sTouch.y);
   send({ t: "tap", ...n, b: $("#scr-mode").value === "click" ? "left" : null });
+  placeCursor(n.x, n.y); if ($("#scr-mode").value === "click") flashClick();
   ripple(sTouch.x, sTouch.y); vibrate(5);
   sTouch = null;
 });

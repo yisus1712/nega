@@ -176,6 +176,17 @@ def screen_size():
     return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
 
 
+def cursor_norm():
+    """Posición del ratón en la pantalla principal, de 0 a 1 (la que ve el móvil). None si no se puede."""
+    p = wt.POINT()
+    if not user32.GetCursorPos(ctypes.byref(p)):
+        return None
+    w, h = screen_size()
+    if not w or not h:
+        return None
+    return round(p.x / w, 4), round(p.y / h, 4)
+
+
 def click(button="left", count=1):
     down, up = BUTTONS.get(button, BUTTONS["left"])
     seq = []

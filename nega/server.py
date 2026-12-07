@@ -1344,6 +1344,10 @@ class Server:
             winput.combo(str(m.get("k", "")))
         elif t == "keystate":
             winput.key_state(str(m.get("k", "")), bool(m.get("down")))
+        elif t == "cursor":
+            self._need_ws_perm(dev, "screen")
+            cur = winput.cursor_norm()
+            return {"t": "cursor", "x": cur[0], "y": cur[1]} if cur else None
         elif t == "tap":
             self._need_ws_perm(dev, "screen")
             w, h = winput.screen_size()
@@ -1590,8 +1594,11 @@ class Server:
         res = await asyncio.get_running_loop().run_in_executor(None, system.screenshot, w)
         if not res:
             raise web.HTTPServiceUnavailable(text="Falta Pillow para ver la pantalla")
-        return web.Response(body=res[0], content_type="image/jpeg",
-                            headers={"Cache-Control": "no-store"})
+        hdr = {"Cache-Control": "no-store"}
+        cur = winput.cursor_norm()
+        if cur:
+            hdr["X-Cursor"] = f"{cur[0]},{cur[1]}"   # el móvil pinta el ratón encima (la captura no lo incluye)
+        return web.Response(body=res[0], content_type="image/jpeg", headers=hdr)
 
     async def api_art(self, req):
         self.guard(req)
