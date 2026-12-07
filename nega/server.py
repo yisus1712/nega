@@ -1187,6 +1187,7 @@ class Server:
         await ws.prepare(req)
         ws._dev_id = dev.get("id")
         ws._tok = req.headers.get("X-Token") or req.cookies.get("nega") or req.query.get("t")
+        ws._view = {"tab": "", "hidden": False}
         self.clients.add(ws)
         self.notify(f"Conectado: {dev['name']}")
         try:
@@ -1207,6 +1208,13 @@ class Server:
                     break
                 try:
                     data = json.loads(msg.data)
+                    if isinstance(data, dict) and data.get("t") == "view":
+                        # qué está mirando el móvil: solo se calcula y se manda lo que se ve
+                        ws._view = {"tab": str(data.get("tab") or "")[:20], "hidden": bool(data.get("hidden"))}
+                        self._last_sent_state = None
+                        if not ws._view["hidden"]:
+                            await ws.send_json({"t": "state", **self.state, "clip": self._clip_head() if clip_ok else 0})
+                        continue
                     reply = await self.handle(data, dev=cur_dev)
                     if not reply and isinstance(data, dict):
                         reply = self._uipi_notice(data.get("t"))
@@ -2772,9 +2780,16 @@ class Server:
         while True:
             n += 1
             cfg = self.store.config
-            busy = bool(self.clients)
+            # Solo se trabaja para el móvil si está abierto y mirando algo que lo necesita:
+            # música/volumen en «media», rendimiento en «media» y «pc». Con el móvil en otra
+            # pestaña o en segundo plano no se mide ni se envía nada.
+            views = [getattr(w, "_view", {}) for w in list(self.clients)]
+            seen = {v.get("tab") for v in views if not v.get("hidden")}
+            busy = bool(seen)
+            phone_media = bool(seen & {"media", ""})
+            phone_stats = bool(seen & {"media", "pc", ""})
             try:
-                if busy or self.island_on:
+                if phone_media or self.island_on:
                     m = await media.now_playing(cfg.get("media_filter", "any"), cfg.get("media_apps", ""))
                     self.state["media"] = m
                     self._media_polled_at = time.time()
@@ -2862,7 +2877,7 @@ class Server:
                     except Exception:
                         pass
                 if (busy or self.island_on) and n % 2 == 0:
-                    want_gpu = busy or bool(cfg.get("hud_strip_on")) or any(
+                    want_gpu = phone_stats or bool(cfg.get("hud_strip_on")) or any(
                         r.get("mode") == "hud" for r in (cfg.get("app_rules") or []) if isinstance(r, dict)
                     ) or (now < self._stats_demand_until)
                     # los sensores solo a 1 Hz si alguien los está mirando (HUD, panel);
@@ -2889,11 +2904,19 @@ class Server:
                     except Exception:
                         pass
                 if busy:
-                    await self.broadcast({"t": "state", **self.state, "clip": self._clip_head()})
+                    # solo si algo cambió: antes se mandaba todo dos veces por segundo aunque fuera igual
+                    msg = {"t": "state", **self.state, "clip": self._clip_head()}
+                    try:
+                        sig = json.dumps(msg, sort_keys=True, default=str)
+                    except Exception:
+                        sig = None
+                    if sig is None or sig != getattr(self, "_last_sent_state", None):
+                        self._last_sent_state = sig
+                        await self.broadcast(msg)
             except Exception:
                 pass
             # con nadie conectado, despierta poco: casi 0 % de CPU en reposo
-            fast = busy or self.lyrics_on() or bool((self.state.get("media") or {}).get("playing"))
+            fast = phone_media or phone_stats or self.lyrics_on() or bool((self.state.get("media") or {}).get("playing"))
             await asyncio.sleep(0.5 if fast else 2.5)
 
     async def _on_notif(self, it):

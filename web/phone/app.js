@@ -110,7 +110,7 @@ function connect() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const q = token ? "?t=" + encodeURIComponent(token) : "";
   ws = new WebSocket(`${proto}://${location.host}/ws${q}`);
-  ws.onopen = () => { wsBackoff = 500; $("#dot").classList.add("ok"); hideSplash(); };
+  ws.onopen = () => { wsBackoff = 500; $("#dot").classList.add("ok"); hideSplash(); sendView(); };
   ws.onclose = () => {
     $("#dot").classList.remove("ok");
     if (!token) return;
@@ -305,11 +305,15 @@ $("#install-native").onclick = async () => {
 
 /* ---------- pestañas ---------- */
 let current = "mouse";
+/* el PC solo mide y manda lo que esta pestaña enseña (música, rendimiento...), y nada en segundo plano */
+function sendView() { try { send({ t: "view", tab: current, hidden: document.hidden }); } catch {} }
+document.addEventListener("visibilitychange", sendView);
 function show(tab) {
   current = tab;
   $$("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === (tab === "screen" ? "mouse" : tab)));
   $$("section.tab").forEach((s) => s.classList.toggle("active", s.id === "tab-" + tab));
   LS.set("tab", tab);
+  sendView();
   if (tab !== "screen") { stopScreen(); exitFull(); }
   if (tab === "files") loadFiles();
   if (tab === "apps") loadApps();
