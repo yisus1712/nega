@@ -2100,7 +2100,17 @@ class Server:
             self.store.save_config()
             self._notify_cfg()
         elif a == "autostart":
-            self.set_autostart(bool(d.get("on")))
+            want = bool(d.get("on"))
+            try:
+                self.set_autostart(want)
+            except Exception:
+                pass
+            # se comprueba de verdad: si Windows no dejó crear el inicio automático, se avisa
+            # en vez de dejar el interruptor encendido sin que haga nada
+            real = self.STARTUP_LNK.exists() or self.logon_task_active()
+            if want and not real:
+                self.notify("No se pudo activar el inicio con Windows. Vuelve a instalar Nega y marca «Iniciar Nega con Windows».")
+            self._notify_cfg()
         elif a == "focuswin":
             await asyncio.get_running_loop().run_in_executor(
                 None, taskbar.focus, d["hwnd"], True, bool(d.get("minimize"))

@@ -128,6 +128,33 @@ def _kill_orphan_islands(force=False):
             continue
 
 
+_BOOT_T0 = time.time()
+
+
+def _boot_log(phase):
+    """Apunta cuánto tarda cada fase del arranque (datos/arranque.log, últimas ~200 líneas).
+    Sirve para ver dónde se va el tiempo al encender Windows."""
+    try:
+        from pathlib import Path
+        d = Path(__file__).resolve().parent.parent / "datos"
+        f = d / "arranque.log"
+        try:
+            import psutil
+            created = psutil.Process().create_time()
+        except Exception:
+            created = _BOOT_T0
+        try:
+            up = time.time() - psutil.boot_time()
+        except Exception:
+            up = -1
+        line = f"{time.strftime('%Y-%m-%d %H:%M:%S')}" + chr(9) + f"{phase}" + chr(9) + f"+{time.time() - created:.1f}s desde el proceso" + chr(9) + f"{up:.0f}s desde que encendió Windows" + chr(10)
+        old = f.read_text(encoding="utf-8").splitlines(True)[-200:] if f.exists() else []
+        d.mkdir(parents=True, exist_ok=True)
+        f.write_text("".join(old) + line, encoding="utf-8")
+    except Exception:
+        pass
+
+
 def main():
     ap = argparse.ArgumentParser(prog="nega")
     ap.add_argument("--sin-isla", action="store_true", help="no mostrar la isla")
@@ -144,8 +171,10 @@ def main():
     _self_high()
     _keep_high_priority()
 
+    _boot_log("inicio")
     from pathlib import Path
     from .server import Server
+    _boot_log("modulos cargados")
 
     # Evitar dos instancias arrancando a la vez (mutex de sesión en Windows)
     _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -193,6 +222,7 @@ def main():
             err.append(e)
             ready.set()
             return
+        _boot_log("servidor listo")
         ready.set()
         loop.run_forever()
 
@@ -226,6 +256,7 @@ def main():
             args.abrir_ajustes = False
         p = subprocess.Popen([str(electron), str(root / "isla"), f"--port={srv.port}", f"--ppid={os.getpid()}", *extra],
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        _boot_log("isla lanzada")
         procs.append(p)
         _boost_priority(p.pid)
         return p

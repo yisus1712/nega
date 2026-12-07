@@ -66,6 +66,7 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Crear acceso directo en el Escritorio"; GroupDescription: "Accesos:"
 Name: "sendto"; Description: "Añadir ""Enviar a -> Nega (móvil)"" en el Explorador"; GroupDescription: "Integración:"
+Name: "autostart"; Description: "Iniciar Nega con Windows"; GroupDescription: "Inicio:"
 
 [Files]
 Source: "{#SourceRoot}\Nega.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -262,3 +263,55 @@ begin
   StopRunningNega(ExpandConstant('{app}'));
   Result := True;
 end;
+
+{ Inicio con Windows: la misma tarea al iniciar sesión que crea Nega desde Ajustes (arranca
+  enseguida y con prioridad alta, sin el retraso de la carpeta Inicio). }
+procedure CreateLogonTask();
+var
+  Xml, XmlPath, User, AppDir: String;
+  Lines: TArrayOfString;
+  Code: Integer;
+begin
+  AppDir := ExpandConstant('{app}');
+  User := GetEnv('USERDOMAIN') + '\' + GetUserNameString();
+  Xml :=
+    '<?xml version="1.0" encoding="UTF-8"?>' + #13#10 +
+    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">' +
+    '<RegistrationInfo><Description>Nega</Description><Author>' + User + '</Author></RegistrationInfo>' +
+    '<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>' + User + '</UserId></LogonTrigger></Triggers>' +
+    '<Principals><Principal id="Author"><UserId>' + User + '</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>' +
+    '<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>' +
+    '<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>' +
+    '<AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable>' +
+    '<RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>' +
+    '<IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>' +
+    '<AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden>' +
+    '<RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun><ExecutionTimeLimit>PT0S</ExecutionTimeLimit>' +
+    '<Priority>4</Priority></Settings>' +
+    '<Actions Context="Author"><Exec><Command>' + AppDir + '\Nega.exe</Command><Arguments>--sin-panel</Arguments>' +
+    '<WorkingDirectory>' + AppDir + '</WorkingDirectory></Exec></Actions></Task>';
+  XmlPath := ExpandConstant('{tmp}\nega-inicio.xml');
+  SetArrayLength(Lines, 1);
+  Lines[0] := Xml;
+  if SaveStringsToUTF8File(XmlPath, Lines, False) then
+  begin
+    if Exec(ExpandConstant('{sys}\schtasks.exe'), '/create /tn Nega /xml "' + XmlPath + '" /f', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+      DeleteFile(ExpandConstant('{userstartup}\Nega.lnk'));
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  { En la actualización desde la propia app no se toca: se respeta lo que el usuario eligió en Ajustes }
+  if (CurStep = ssPostInstall) and (not IsNegaUpdate()) and WizardIsTaskSelected('autostart') then
+    CreateLogonTask();
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Code: Integer;
+begin
+  if CurUninstallStep = usUninstall then
+    Exec(ExpandConstant('{sys}\schtasks.exe'), '/delete /tn Nega /f', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
