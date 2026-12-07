@@ -74,7 +74,97 @@ def _key(vk=0, scan=0, flags=0):
     return i
 
 
+# ---- ventanas de administrador (UIPI) ----
+# Windows no deja que un programa normal mande clics ni teclas a una ventana abierta como
+# administrador (Administrador de tareas, instaladores…). SendInput no da error: simplemente
+# no pasa nada. Se detecta para mover el cursor por otra vía y avisar al móvil.
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+user32.GetForegroundWindow.restype = wt.HWND
+user32.GetWindowThreadProcessId.argtypes = (wt.HWND, ctypes.POINTER(wt.DWORD))
+user32.GetCursorPos.argtypes = (ctypes.POINTER(wt.POINT),)
+kernel32.OpenProcess.argtypes = (wt.DWORD, wt.BOOL, wt.DWORD)
+kernel32.OpenProcess.restype = wt.HANDLE
+kernel32.GetCurrentProcess.restype = wt.HANDLE
+kernel32.CloseHandle.argtypes = (wt.HANDLE,)
+advapi32.OpenProcessToken.argtypes = (wt.HANDLE, wt.DWORD, ctypes.POINTER(wt.HANDLE))
+advapi32.GetTokenInformation.argtypes = (wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD))
+advapi32.GetSidSubAuthorityCount.argtypes = (ctypes.c_void_p,)
+advapi32.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
+advapi32.GetSidSubAuthority.argtypes = (ctypes.c_void_p, wt.DWORD)
+advapi32.GetSidSubAuthority.restype = ctypes.POINTER(wt.DWORD)
+
+_TOKEN_QUERY, _QUERY_LIMITED = 0x0008, 0x1000
+_TokenIntegrityLevel = 25
+
+
+def _integrity(hproc):
+    """Nivel de integridad del proceso (0x2000 normal, 0x3000 administrador, 0x4000 sistema) o None."""
+    tok = wt.HANDLE()
+    if not advapi32.OpenProcessToken(hproc, _TOKEN_QUERY, ctypes.byref(tok)):
+        return None
+    try:
+        need = wt.DWORD()
+        advapi32.GetTokenInformation(tok, _TokenIntegrityLevel, None, 0, ctypes.byref(need))
+        if not need.value:
+            return None
+        buf = ctypes.create_string_buffer(need.value)
+        if not advapi32.GetTokenInformation(tok, _TokenIntegrityLevel, buf, need, ctypes.byref(need)):
+            return None
+        sid = ctypes.c_void_p.from_buffer(buf).value  # TOKEN_MANDATORY_LABEL.Label.Sid
+        n = advapi32.GetSidSubAuthorityCount(sid)[0]
+        return advapi32.GetSidSubAuthority(sid, n - 1)[0]
+    finally:
+        kernel32.CloseHandle(tok)
+
+
+_own_il = [None]
+_fg_cache = [0, 0.0, False]  # hwnd, instante, bloqueada
+
+
+def _own_integrity():
+    if _own_il[0] is None:
+        try:
+            _own_il[0] = _integrity(kernel32.GetCurrentProcess()) or 0x2000
+        except Exception:
+            _own_il[0] = 0x2000
+    return _own_il[0]
+
+
+def foreground_blocked() -> bool:
+    """True si la ventana de delante está por encima de Nega (administrador o sistema)."""
+    import time
+    try:
+        h = user32.GetForegroundWindow()
+        if not h:
+            return False
+        now = time.monotonic()
+        if _fg_cache[0] == h and now - _fg_cache[1] < 1.0:
+            return _fg_cache[2]
+        pid = wt.DWORD()
+        user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        blocked = False
+        hp = kernel32.OpenProcess(_QUERY_LIMITED, False, pid.value) if pid.value else None
+        if hp:
+            try:
+                il = _integrity(hp)
+                # Token ilegible (p. ej. procesos aislados de navegador): no se supone nada
+                blocked = il is not None and il > _own_integrity()
+            finally:
+                kernel32.CloseHandle(hp)
+        _fg_cache[:] = [h, now, blocked]
+        return blocked
+    except Exception:
+        return False
+
+
 def move(dx, dy):
+    if foreground_blocked():
+        # SetCursorPos no pasa por el filtro de Windows: el cursor se sigue moviendo
+        p = wt.POINT()
+        if user32.GetCursorPos(ctypes.byref(p)):
+            user32.SetCursorPos(p.x + int(dx), p.y + int(dy))
+            return
     _send(_mouse(M_MOVE, int(dx), int(dy)))
 
 

@@ -1198,7 +1198,10 @@ class Server:
                     await ws.close()
                     break
                 try:
-                    reply = await self.handle(json.loads(msg.data), dev=cur_dev)
+                    data = json.loads(msg.data)
+                    reply = await self.handle(data, dev=cur_dev)
+                    if not reply and isinstance(data, dict):
+                        reply = self._uipi_notice(data.get("t"))
                     if reply:
                         await ws.send_json(reply)
                 except ValueError as e:
@@ -1296,6 +1299,20 @@ class Server:
             return
         if not (dev.get("perms") or {}).get(perm, False):
             raise ValueError(f"Sin permiso para: {perm}")
+
+    def _uipi_notice(self, t):
+        """Aviso (como mucho cada 20 s) cuando una ventana de administrador ignora el móvil."""
+        if t not in ("click", "button", "scroll", "text", "key", "keystate"):
+            return None
+        if not winput.foreground_blocked():
+            return None
+        now = time.monotonic()
+        if now - getattr(self, "_uipi_told", 0.0) < 20:
+            return None
+        self._uipi_told = now
+        return {"t": "error", "msg": "Delante hay una ventana de administrador (como el Administrador de tareas). "
+                "Windows no deja que el móvil haga clic ni escriba en ella; el cursor sí se mueve. "
+                "Para seguir, ciérrala o minimízala desde el propio PC."}
 
     async def handle(self, m, dev=None):
         is_remote = bool(dev and dev.get("id") != "local")
