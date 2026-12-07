@@ -102,7 +102,7 @@ function drawNotchSvg() {
     const isOpenNow = island.classList.contains("open");
     const isFloat = mode === "flotante" || isSide;
     const isPill = isFloat || isSlim;
-    const ear = (isPill || theme === "cristal") ? 0 : 14;
+    const ear = isPill ? 0 : 14; // en modo muesca los hombros salen siempre, también con el tema Cristal
     const pad = isPill ? 0 : 14;
     svg.style.left = (isPill ? 0 : -14) + "px";
     svg.style.width = (w + pad * 2) + "px";
