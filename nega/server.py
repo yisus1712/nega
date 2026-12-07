@@ -1661,7 +1661,8 @@ class Server:
                 pass
         loop = asyncio.get_running_loop()
         shelf_files = await loop.run_in_executor(None, _listdir, self.store.shelf, bool(cfg.get("shelf_media_info", True)))
-        recv_files = [] if lite else await loop.run_in_executor(None, _listdir, self.store.received, False)
+        # lo recibido del móvil también en la consulta ligera de la isla (antes salía vacío y no se veía nada)
+        recv_files = await loop.run_in_executor(None, _listdir, self.store.received, False)
         wol_info = None if lite else await loop.run_in_executor(None, wol.primary_network_info)
         return web.json_response({
             "theme": cfg.get("theme", "negro"), "mode": cfg.get("mode", "muesca"),

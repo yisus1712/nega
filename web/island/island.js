@@ -2027,11 +2027,28 @@ if ($("#act-open-agent")) $("#act-open-agent").onclick = (e) => {
 let shelfSig = "";
 const EXT_COLORS = { pdf: "#ff7a7a", doc: "#7aa7ff", docx: "#7aa7ff", xls: "#4fd18b", xlsx: "#4fd18b", ppt: "#ffaa5c", pptx: "#ffaa5c", zip: "#c9a2ff", rar: "#c9a2ff", mp3: "#ff8ad8", wav: "#ff8ad8", mp4: "#ffd25c", mov: "#ffd25c", txt: "#d7dbe0", exe: "#9aa3ab" };
 const IMG = /\.(png|jpe?g|gif|webp|bmp)$/i;
+function fileTile(f) {
+  const ext = (f.name.split(".").pop() || "").toLowerCase();
+  const fromPhone = f.area === "received";
+  const d = document.createElement("div");
+  d.className = "file" + (fromPhone ? " from-phone" : ""); d.draggable = true;
+  d.title = f.name + (f.mediaInfo ? " · " + f.mediaInfo : "") + (fromPhone ? " · llegó del móvil" : "") + " · doble clic para abrir";
+  const isImg = IMG.test(f.name);
+  const url = `/api/files/${f.area}/${encodeURIComponent(f.name)}?inline=1`.replace(/'/g, "%27");
+  const tag = f.tag !== undefined ? f.tag : (fromPhone ? "Del móvil" : (f.mediaInfo || ""));
+  d.innerHTML = `<div class="ext" style="${isImg ? "color:transparent" : `background:${EXT_COLORS[ext] || "#3ddc97"}`}">${esc(ext.slice(0, 4).toUpperCase())}</div>
+    <div class="nm">${esc(f.name)}</div><div class="sz">${size(f.size)}</div>${tag ? `<div class="mtag">${esc(tag)}</div>` : ""}<button class="x" title="${fromPhone ? "Borrar" : "Quitar del Estante"}">${ICON.x}</button>`;
+  if (isImg) d.querySelector(".ext").style.backgroundImage = `url("${url}")`;
+  const dir = fromPhone ? (S.received || "") : (S.shelf || "");
+  d.addEventListener("dragstart", (e) => { e.preventDefault(); host.dragOut(dir + "\\" + f.name); });
+  d.addEventListener("dblclick", () => act({ a: "openfile", area: f.area, name: f.name }));
+  d.querySelector(".x").onclick = async (e) => { e.stopPropagation(); await fetch(`/api/files/${f.area}/${encodeURIComponent(f.name)}`, { method: "DELETE" }); poll1(); };
+  return d;
+}
+const rxFiles = () => (S.receivedFiles || []).slice().sort((x, y) => (y.mtime || 0) - (x.mtime || 0)).slice(0, 20).map((f) => ({ ...f, area: "received" }));
 function renderShelf() {
-  /* Lo que llega del móvil (carpeta Recibidos) sale aquí arriba, marcado «Del móvil»;
-     antes solo aparecía en la pestaña Móvil, cortado por abajo, y parecía que no llegaba nada. */
-  const rx = (S.receivedFiles || []).slice().sort((x, y) => (y.mtime || 0) - (x.mtime || 0)).slice(0, 20).map((f) => ({ ...f, area: "received" }));
-  const files = rx.concat((S.shelfFiles || []).map((f) => ({ ...f, area: "shelf" })));
+  /* Lo que llega del móvil (carpeta Recibidos) sale aquí arriba, marcado «Del móvil» */
+  const files = rxFiles().concat((S.shelfFiles || []).map((f) => ({ ...f, area: "shelf" })));
   const sig = files.map((f) => f.area + f.name + f.size + (f.mediaInfo || "")).join("|");
   if (sig === shelfSig && $("#shelf").childElementCount) return;
   shelfSig = sig;
@@ -2043,24 +2060,7 @@ function renderShelf() {
   }
   el.className = "shelf";
   el.innerHTML = "";
-  files.forEach((f) => {
-    const ext = (f.name.split(".").pop() || "").toLowerCase();
-    const fromPhone = f.area === "received";
-    const d = document.createElement("div");
-    d.className = "file" + (fromPhone ? " from-phone" : ""); d.draggable = true;
-    d.title = f.name + (f.mediaInfo ? " · " + f.mediaInfo : "") + (fromPhone ? " · llegó del móvil" : "") + " · doble clic para abrir";
-    const isImg = IMG.test(f.name);
-    const url = `/api/files/${f.area}/${encodeURIComponent(f.name)}?inline=1`.replace(/'/g, "%27");
-    const tag = fromPhone ? "Del móvil" : (f.mediaInfo || "");
-    d.innerHTML = `<div class="ext" style="${isImg ? "color:transparent" : `background:${EXT_COLORS[ext] || "#3ddc97"}`}">${esc(ext.slice(0, 4).toUpperCase())}</div>
-      <div class="nm">${esc(f.name)}</div><div class="sz">${size(f.size)}</div>${tag ? `<div class="mtag">${esc(tag)}</div>` : ""}<button class="x" title="${fromPhone ? "Borrar" : "Quitar del Estante"}">${ICON.x}</button>`;
-    if (isImg) d.querySelector(".ext").style.backgroundImage = `url("${url}")`;
-    const dir = fromPhone ? (S.received || "") : (S.shelf || "");
-    d.addEventListener("dragstart", (e) => { e.preventDefault(); host.dragOut(dir + "\\" + f.name); });
-    d.addEventListener("dblclick", () => act({ a: "openfile", area: f.area, name: f.name }));
-    d.querySelector(".x").onclick = async (e) => { e.stopPropagation(); await fetch(`/api/files/${f.area}/${encodeURIComponent(f.name)}`, { method: "DELETE" }); poll1(); };
-    el.appendChild(d);
-  });
+  files.forEach((f) => el.appendChild(fileTile(f)));
 }
 /* soltar archivos sobre la isla */
 let dragDepth = 0;
@@ -2679,7 +2679,37 @@ async function loadFull() {
 }
 setInterval(() => { if (open && tab === "phone") loadFull(); }, 8000);
 function renderPhoneLite() { renderPhone(S); }
+/* Con un móvil ya vinculado la pestaña enseña lo que ha mandado (con vista previa), no el QR;
+   «Vincular otro móvil» vuelve a enseñar el código. */
+let phonePairView = false, phoneSig = "";
+$("#p-pair-again").onclick = () => { phonePairView = true; phoneSig = ""; loadFull(); };
+let phoneDevCount = -1;
 function renderPhone(s) {
+  const nDev = (s.devices || []).length;
+  if (phoneDevCount >= 0 && nDev > phoneDevCount) phonePairView = false;   // se acaba de vincular: fuera el QR
+  phoneDevCount = nDev;
+  const linked = nDev > 0;
+  const showPair = !linked || phonePairView;
+  $("#p-linked").style.display = showPair ? "none" : "";
+  $("#p-pair").style.display = showPair ? "" : "none";
+  if (!showPair) {
+    const names = (s.devices || []).map((d) => d.name).join(", ");
+    $("#p-linked-sub").textContent = `${names}${s.connected ? " · conectado" : ""}. Lo que envíes desde el móvil sale aquí: arrástralo fuera o doble clic para abrir.`;
+    const files = rxFiles().map((f) => ({ ...f, tag: "" }));
+    const sig = files.map((f) => f.name + f.size).join("|");
+    const el = $("#p-files");
+    if (sig !== phoneSig || !el.childElementCount) {
+      phoneSig = sig;
+      if (!files.length) {
+        el.className = "shelf empty-drop";
+        el.innerHTML = `${ICON.drop}<b>Aún no has enviado nada</b><span>En el móvil: pestaña Archivos → Enviar al PC</span>`;
+      } else {
+        el.className = "shelf"; el.innerHTML = "";
+        files.forEach((f) => el.appendChild(fileTile(f)));
+      }
+    }
+    return;
+  }
   const lanOn = !!s.lanEnabled;
   $("#p-qr").style.display = lanOn ? "" : "none";
   $("#p-code").textContent = lanOn ? (s.code || "").replace(/(\d{3})(\d{3})/, "$1 $2") : "LAN OFF";

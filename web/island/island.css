@@ -1157,3 +1157,8 @@ body.dragging #island.hide-max:not(.open):not(.toast) {
 }
 body.dragging #island.slim:not(.open):not(.toast) .ear,
 body.dragging #island.ghost:not(.open):not(.toast) .ear { opacity: 0 !important; }
+
+/* pestaña Móvil con un móvil vinculado: lo que ha mandado, con vista previa (como el Estante) */
+.p-linked { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; }
+.p-linked .pane-head .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.p-linked .pane-head .chip { flex: none; }
