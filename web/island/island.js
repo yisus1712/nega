@@ -2731,23 +2731,38 @@ function stepLightFade() {
   syncLightGradient();
   if (Math.abs(lightAlphaTarget - lightAlpha) >= 0.01) lightRaf = requestAnimationFrame(stepLightFade);
 }
-island.addEventListener("pointermove", (e) => {
-  lightHover = true;
-  lightAlphaTarget = 1.0;
-  if (!lightRaf) lightRaf = requestAnimationFrame(stepLightFade);
+/* El reflejo sigue al ratón. Con ratones de 1000 Hz llegan cientos de eventos por segundo:
+   antes cada uno medía la isla y repintaba el degradado (tirones al pasar por encima).
+   Ahora se guarda la última posición y se pinta como mucho una vez por fotograma. */
+let hoverEv = null, hoverRaf = 0;
+function paintHover() {
+  hoverRaf = 0;
+  const e = hoverEv;
+  if (!e) return;
+  hoverEv = null;
   const nl = $("#notch-light");
   if (nl) {
     const r = island.getBoundingClientRect();
     const svgLeft = (island.dataset.mode === "flotante" || island.classList.contains("slim") || island.classList.contains("ghost") || S.islandPos === "borde_izq" || S.islandPos === "borde_der") ? 0 : -14;
-    nl.setAttribute("cx", String(Math.round(e.clientX - r.left - svgLeft)));
-    nl.setAttribute("cy", String(Math.round(e.clientY - r.top)));
+    nl.setAttribute("cx", String(Math.round(e.x - r.left - svgLeft)));
+    nl.setAttribute("cy", String(Math.round(e.y - r.top)));
   }
-  const trg = e.target.closest(".chips button, .tile, #tabs button, button.primary, .wcard, .rem-row, .clip-item, .file");
+  const trg = e.trg;
   if (trg) {
     const tr = trg.getBoundingClientRect();
-    trg.style.setProperty("--mx", `${Math.round(e.clientX - tr.left)}px`);
-    trg.style.setProperty("--my", `${Math.round(e.clientY - tr.top)}px`);
+    trg.style.setProperty("--mx", `${Math.round(e.x - tr.left)}px`);
+    trg.style.setProperty("--my", `${Math.round(e.y - tr.top)}px`);
   }
+}
+island.addEventListener("pointermove", (e) => {
+  if (!lightHover || lightAlphaTarget !== 1.0) {
+    lightHover = true;
+    lightAlphaTarget = 1.0;
+    if (!lightRaf) lightRaf = requestAnimationFrame(stepLightFade);
+  }
+  const trg = e.target.closest ? e.target.closest(".chips button, .tile, #tabs button, button.primary, .wcard, .rem-row, .clip-item, .file") : null;
+  hoverEv = { x: e.clientX, y: e.clientY, trg };
+  if (!hoverRaf) hoverRaf = requestAnimationFrame(paintHover);
 }, { passive: true });
 island.addEventListener("pointerleave", () => {
   lightHover = false;
