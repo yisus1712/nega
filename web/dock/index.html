@@ -609,11 +609,21 @@ $("#dock").addEventListener("mousemove", (e) => {
   archTargetMix = 1;
   wakeMag();
 });
-$("#dock").addEventListener("mouseenter", revealDock);
-/* Con una app a pantalla completa delante (un juego en ventana sin bordes, un vídeo) el borde
-   no despliega la barra, igual que la de Windows: en un juego, al mirar hacia abajo el ratón
-   llega al borde y la barra saltaba encima de la partida. */
-const edgeReveal = () => { if (!D.fgFullFront) revealDock(); };
+$("#dock").addEventListener("mouseenter", () => edgeReveal());
+/* Con un juego a pantalla completa delante que tiene el ratón atrapado (moviendo la cámara) el
+   borde no despliega la barra: al mirar hacia abajo el ratón llegaba al borde y la barra saltaba
+   encima de la partida. Si el juego suelta el ratón (menús, al morir) sí se despliega. Se
+   pregunta en el momento, porque el estado cambia al instante. */
+let edgeAsking = false;
+const edgeReveal = () => {
+  if (!$("#dock").classList.contains("autohide")) { revealDock(); return; }
+  if (edgeAsking) return;
+  edgeAsking = true;
+  fetch("/api/local/dock_edge").then((r) => r.json())
+    .then((j) => { if (!j || !j.block) revealDock(); })
+    .catch(() => revealDock())
+    .finally(() => setTimeout(() => { edgeAsking = false; }, 120));
+};
 $("#dock-edge").addEventListener("mouseenter", edgeReveal);
 $("#dock-edge").addEventListener("pointerenter", edgeReveal);
 $("#dock-edge").addEventListener("mousemove", edgeReveal);

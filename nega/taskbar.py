@@ -1434,6 +1434,28 @@ def foreground_fullscreen():
         return False
 
 
+def game_has_mouse():
+    """True si un juego (o vídeo) a pantalla completa delante tiene el ratón «atrapado»: la
+    ventana de delante ocupa su monitor entero y el puntero está encerrado en él (ClipCursor,
+    lo que hacen los juegos mientras mueves la cámara). Cuando el juego lo suelta (menús, al
+    morir) el encierro desaparece y vuelve a valer el borde. Con una sola pantalla el encierro
+    coincide con la pantalla y no se distingue: entonces se da por atrapado."""
+    try:
+        if not foreground_fullscreen():
+            return False
+        clip = wt.RECT()
+        if not u32.GetClipCursor(ctypes.byref(clip)):
+            return True
+        vx, vy = u32.GetSystemMetrics(76), u32.GetSystemMetrics(77)
+        vr, vb = vx + u32.GetSystemMetrics(78), vy + u32.GetSystemMetrics(79)
+        if (clip.left, clip.top, clip.right, clip.bottom) != (vx, vy, vr, vb):
+            return True
+        mon = _mon_rect(u32.MonitorFromWindow(u32.GetForegroundWindow(), 2))
+        return mon == (vx, vy, vr, vb)
+    except Exception:
+        return False
+
+
 def foreground_info(mon_pt=None):
     """Devuelve (has_max_on_monitor, is_fullscreen, exe_name) por monitor de forma independiente y determinista."""
     import time as _t

@@ -79,5 +79,6 @@ class DockFullscreenEdgeContract(unittest.TestCase):
     def test_edge_reveal_respects_fullscreen_front(self):
         dock = (ROOT / "web" / "dock" / "index.html").read_text(encoding="utf-8")
         server = (ROOT / "nega" / "server.py").read_text(encoding="utf-8")
-        self.assertIn("if (!D.fgFullFront) revealDock()", dock)
-        self.assertIn('"fgFullFront": bool(fg_full_front)', server)
+        self.assertIn('fetch("/api/local/dock_edge")', dock)
+        self.assertIn("if (!j || !j.block) revealDock()", dock)
+        self.assertIn('"/api/local/dock_edge", self.local_dock_edge', server)

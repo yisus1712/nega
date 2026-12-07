@@ -652,6 +652,13 @@ class Server:
             self._perf = {"t0": time.time(), "http": 0, "ws": 0, "paths": {}}
         return web.json_response(out)
 
+    async def local_dock_edge(self, req):
+        """El ratón ha tocado el borde de la barra: ¿lo tiene atrapado un juego a pantalla completa?"""
+        self.local_only(req)
+        loop = asyncio.get_running_loop()
+        block = await loop.run_in_executor(None, taskbar.game_has_mouse)
+        return web.json_response({"block": bool(block)})
+
     async def local_dock(self, req):
         self.local_only(req)
         cfg = self.store.config
@@ -2921,6 +2928,7 @@ class Server:
         r.add_get("/api/local/startapps", self.local_startapps)
         r.add_static("/dock-static/", WEB / "dock")
         r.add_get("/api/local/dock", self.local_dock)
+        r.add_get("/api/local/dock_edge", self.local_dock_edge)
         r.add_get("/api/local/visual", self.local_visual)
         r.add_post("/api/local/startup_metric", self.local_startup_metric)
         r.add_get("/api/local/startup_metrics", self.local_startup_metrics)
