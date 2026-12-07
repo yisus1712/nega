@@ -1295,6 +1295,19 @@ $$("[data-open]").forEach((b) => (b.onclick = () => act({ a: "open", what: b.dat
 $("#peek").onclick = () => { act({ a: "peektray", on: true }); setTimeout(() => act({ a: "peektray", on: false }), 6000); };
 $("#tglmic").onclick = async () => { await act({ a: "mic" }); load(); };
 $("#newcode").onclick = async () => { await act({ a: "newcode" }); loadFull(); };
+/* El código cambia solo (caduca a los 5 min y cada uno sirve una vez): con la página del
+   móvil abierta se vuelve a pedir cada 3 s y, si cambió el código o los móviles, se repinta. */
+let pairSig = "";
+setInterval(async () => {
+  const sec = document.querySelector('section[data-s="phone"]');
+  if (document.hidden || !sec || getComputedStyle(sec).display === "none") return;
+  try {
+    const f = await fetch("/api/local/state").then((r) => r.json());
+    const sig = (f.code || "") + "|" + (f.devices || []).map((d) => d.id + JSON.stringify(d.perms || {})).join(",");
+    if (pairSig && sig !== pairSig) loadFull();
+    pairSig = sig;
+  } catch {}
+}, 3000);
 $("#openpanel").onclick = () => act({ a: "openpanel" });
 $("#openpanel2").onclick = () => act({ a: "openpanel" });
 $("#shortcuts").onclick = async () => { await act({ a: "shortcuts" }); $("#shortcuts").textContent = "Creados ✓"; setTimeout(() => ($("#shortcuts").textContent = "Crear accesos"), 2000); };

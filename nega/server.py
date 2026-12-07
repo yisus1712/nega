@@ -1143,7 +1143,7 @@ class Server:
             self.fails += 1
             ip_st["fails"] += 1
             self._pair_fails_by_ip[ip_k] = ip_st
-            raise web.HTTPForbidden(text="Código incorrecto o caducado")
+            raise web.HTTPForbidden(text="Ese código no vale o ya se usó. Escribe el que sale ahora en el PC.")
         self._pair_fails_by_ip.pop(ip_k, None)
         name = str(data.get("name") or "Móvil")[:40]
         token = self.store.add_device(name)

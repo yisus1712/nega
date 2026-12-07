@@ -1446,7 +1446,11 @@ if (hashCode) {
   lastPairCode = hashCode;
   otpSet(hashCode);
   if (needInstall) showInstall(); else showPair();
-  pair(hashCode);
+  /* En iPhone la app de la pantalla de inicio no comparte datos con Safari: vincular aquí
+     gastaba el código (sirve una vez) y luego la app pedía otro que el PC aún no enseñaba.
+     Se vincula ya dentro de la app; en Android sí se comparten y se vincula directamente. */
+  if (!(isIOS && !standalone)) pair(hashCode);
+  else history.replaceState(null, "", "/");
 } else if (needInstall) {
   showInstall();                       /* primera visita en el móvil: solo se instala */
 } else if (token) start().then(() => { if (bootCam) { bootCam = false; openCam(); } });
