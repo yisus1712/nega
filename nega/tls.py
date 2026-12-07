@@ -39,6 +39,12 @@ def _valid_ipv4_list(ips: list[str] | None) -> list[str]:
 
 
 def _generate_cert_pair(ips: list[str]) -> tuple[bytes, bytes]:
+    # Primero, firmado por la autoridad local (el móvil que confía en ella no avisa)
+    try:
+        from . import localca
+        return localca.issue_leaf(ips, "Nega LAN")
+    except Exception:
+        pass
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -73,6 +79,19 @@ def _generate_cert_pair(ips: list[str]) -> tuple[bytes, bytes]:
     return cert_pem, key_pem
 
 
+def _ca_available() -> bool:
+    try:
+        from . import localca
+        localca.ensure()
+        return True
+    except Exception:
+        return False
+
+
+def _is_ca_cert(cert_pem: bytes) -> bool:
+    return cert_pem.count(b"BEGIN CERTIFICATE") > 1
+
+
 def ensure_lan_ssl_context(ips: list[str] | None = None, cert_dir: Path | None = None) -> ssl.SSLContext:
     """SSLContext TLS 1.2+ con certificado local; se regenera si cambian las IP o caduca."""
     cdir = Path(cert_dir) if cert_dir else (ROOT / "datos" / "certs")
@@ -89,6 +108,8 @@ def ensure_lan_ssl_context(ips: list[str] | None = None, cert_dir: Path | None =
             age = time.time() - float(meta.get("created", 0))
             if meta.get("ips") != want_ips or age > 300 * 86400 or age < 0:
                 need_regen = True
+            elif not meta.get("ca") and _ca_available():
+                need_regen = True  # certificado antiguo autofirmado: pasa a la autoridad local
         except Exception:
             need_regen = True
 
@@ -108,7 +129,7 @@ def ensure_lan_ssl_context(ips: list[str] | None = None, cert_dir: Path | None =
         key_path.chmod(0o600)
     except Exception:
         pass
-    meta_path.write_text(json.dumps({"ips": want_ips, "created": time.time()}, indent=2), encoding="utf-8")
+    meta_path.write_text(json.dumps({"ips": want_ips, "created": time.time(), "ca": _is_ca_cert(cert_pem)}, indent=2), encoding="utf-8")
 
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2

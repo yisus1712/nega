@@ -51,10 +51,35 @@ def ensure():
         old = json.loads(STAMP.read_text(encoding="utf-8"))
     except Exception:
         old = None
-    if CERT.is_file() and KEY.is_file() and old == ips:
-        return str(CERT), str(KEY)
+    try:
+        from . import localca
+    except Exception:
+        localca = None
+    if CERT.is_file() and KEY.is_file():
+        if localca is not None:
+            try:
+                if localca.leaf_ok(CERT, ips):
+                    return str(CERT), str(KEY)
+            except Exception:
+                pass
+        elif old == ips:
+            return str(CERT), str(KEY)
 
     DIR.mkdir(parents=True, exist_ok=True)
+    # Firmado por la autoridad local (sin aviso en el móvil que confía en ella)
+    if localca is not None:
+        try:
+            chain, key_pem = localca.issue_leaf(ips, "Nega local")
+            KEY.write_bytes(key_pem)
+            CERT.write_bytes(chain)
+            STAMP.write_text(json.dumps(ips), encoding="utf-8")
+            try:
+                KEY.chmod(0o600)
+            except Exception:
+                pass
+            return str(CERT), str(KEY)
+        except Exception:
+            pass
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Nega local")])
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -71,7 +96,7 @@ def ensure():
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - datetime.timedelta(days=1))
-        .not_valid_after(now + datetime.timedelta(days=3650))
+        .not_valid_after(now + datetime.timedelta(days=397))
         .add_extension(x509.SubjectAlternativeName(san), critical=False)
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)

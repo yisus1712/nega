@@ -262,6 +262,12 @@ if ("caches" in window) {
         <input id="sens" type="hidden"><input id="accel" type="hidden">
         <button id="unpair" class="forget" data-i18n="unpair">Olvidar este PC en este móvil</button>
       </div>
+      <h2 data-i18n="trustTitle">Quitar el aviso de «sitio no seguro»</h2>
+      <div class="card" id="trust-card">
+        <p class="muted small" data-i18n="trustLead">Nega va cifrado por tu Wi-Fi, pero el móvil no conoce su certificado y avisa. Instálalo una vez y desaparecen el aviso y la «N» del icono. Solo vale para direcciones de tu casa, no para webs de Internet.</p>
+        <ol class="muted small" id="trust-steps" style="margin:8px 0 0 18px;padding:0"></ol>
+        <a id="trust-get" class="btnlink light" href="/nega.mobileconfig" target="_blank" rel="noopener" style="margin-top:10px" data-i18n="trustGet">Descargar certificado</a>
+      </div>
       <p class="muted small center" id="ver"></p>
     </section>
   </main>

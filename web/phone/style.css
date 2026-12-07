@@ -465,3 +465,6 @@ body.screenfull #tab-screen > p { display: none !important; }
 #cam-black.hidden { display: none; }
 #cam-black span { color: rgba(255,255,255,.22); font-size: 13px; transition: opacity 1.2s; }
 #cam-black.quiet span { opacity: 0; }
+/* Enlace con forma de botón (descargar el certificado de casa) */
+a.btnlink { display: flex; align-items: center; justify-content: center; height: 48px; border-radius: 14px; text-decoration: none; font-weight: 700; background: #f4f5f6; color: #000; }
+a.btnlink:active { transform: scale(.97); background: #dfe1e4; }

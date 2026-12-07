@@ -23,6 +23,8 @@ const EN = {
   received: "Received on the PC", addBtn: "New button", edit: "Edit", done: "Done",
   power: "Power (press and hold)", lock: "Lock", screenoff: "Screen off", sleep: "Sleep", restart: "Restart",
   shutdown: "Shut down", cancel: "Cancel shutdown", thisPhone: "This phone", sens: "Speed", accel: "Acceleration",
+  trustTitle: "Remove the “not secure” warning", trustGet: "Download certificate",
+  trustLead: "Nega is encrypted over your Wi-Fi, but the phone does not know its certificate and warns you. Install it once and both the warning and the “N” icon go away. It only works for addresses in your home, not for websites.",
   natural: "Natural scrolling", unpair: "Forget this PC on this phone", tMouse: "Mouse", tScreen: "Screen", tMedia: "Music",
   tFiles: "Files", tMacros: "Buttons", tPC: "PC", name: "Name", icon: "Icon", group: "Group", does: "What it does",
   aKeys: "Press keys (e.g. ctrl+shift+t)", aText: "Type some text", aOpen: "Open a program or file on the PC", aUrl: "Open a website",
@@ -1305,6 +1307,38 @@ $("#cam-torch").onclick = async () => {
     $("#cam-torch").classList.toggle("rec", on);
   } catch { toast(ct("torch")); }
 };
+
+/* ---------- certificado de casa (quita el aviso y la «N» del icono en iPhone) ---------- */
+const TRUST_STEPS = {
+  ios: {
+    es: ["Toca «Descargar certificado» y luego «Permitir».",
+      "Ajustes → General → VPN y gestión de dispositivos → «Nega» → Instalar.",
+      "Ajustes → General → Información → Ajustes de confianza de certificados → activa «Nega».",
+      "Si ya tenías Nega en la pantalla de inicio, bórrala y vuelve a añadirla para que salga el logo."],
+    en: ["Tap “Download certificate”, then “Allow”.",
+      "Settings → General → VPN & Device Management → “Nega” → Install.",
+      "Settings → General → About → Certificate Trust Settings → turn on “Nega”.",
+      "If Nega is already on your home screen, remove it and add it again to get the logo."],
+  },
+  android: {
+    es: ["Toca «Descargar certificado».",
+      "Ajustes → Seguridad → Más ajustes → Cifrado y credenciales → Instalar un certificado → Certificado de CA → elige «Nega.crt».",
+      "Vuelve a abrir Nega."],
+    en: ["Tap “Download certificate”.",
+      "Settings → Security → More settings → Encryption & credentials → Install a certificate → CA certificate → pick “Nega.crt”.",
+      "Open Nega again."],
+  },
+};
+function renderTrust() {
+  const box = $("#trust-steps"), a = $("#trust-get");
+  if (!box || !a) return;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const steps = TRUST_STEPS[ios ? "ios" : "android"][lang === "en" ? "en" : "es"];
+  a.href = ios ? "/nega.mobileconfig" : "/nega-ca.crt";
+  box.replaceChildren(...steps.map((x) => { const li = document.createElement("li"); li.textContent = x; return li; }));
+}
+renderTrust();
+$("#lang") && $("#lang").addEventListener("click", () => setTimeout(renderTrust, 0));
 
 /* ---------- arranque ---------- */
 async function start() {

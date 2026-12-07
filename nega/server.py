@@ -15,7 +15,7 @@ import segno
 from aiohttp import WSMsgType, web
 
 from . import (
-    activity, audio, camera, camsetup, clip, local_agent, localtls, lyrics, media, notif, obs, sensors,
+    activity, audio, camera, camsetup, clip, local_agent, localca, localtls, lyrics, media, notif, obs, sensors,
     startmenu, store as _store_mod, system, taskbar, tls, updater, widgets_data, winput, wol,
 )
 from .store import SAFE_MACRO_PRESETS, Store
@@ -301,6 +301,22 @@ class Server:
     # ---------- páginas ----------
     async def page_phone(self, req):
         return web.FileResponse(WEB / "phone" / "index.html", headers={"Cache-Control": "no-cache"})
+
+    async def page_ca_profile(self, req):
+        """Perfil de iPhone con la autoridad local (quita el aviso de sitio no seguro)."""
+        body = await asyncio.get_running_loop().run_in_executor(None, localca.mobileconfig)
+        return web.Response(body=body, headers={
+            "Content-Type": "application/x-apple-aspen-config",
+            "Content-Disposition": 'attachment; filename="Nega.mobileconfig"',
+            "Cache-Control": "no-store"})
+
+    async def page_ca_cert(self, req):
+        """La misma autoridad en formato .crt para Android."""
+        body = await asyncio.get_running_loop().run_in_executor(None, localca.ca_der)
+        return web.Response(body=body, headers={
+            "Content-Type": "application/x-x509-ca-cert",
+            "Content-Disposition": 'attachment; filename="Nega.crt"',
+            "Cache-Control": "no-store"})
 
     async def page_manifest(self, req):
         """Manifest de la app. Con ?t= (la llave del propio móvil) la app instalada abre ya vinculada."""
@@ -2923,6 +2939,8 @@ class Server:
         r.add_get("/sw.js", self.page_sw)
         r.add_get("/app.webmanifest", self.page_manifest)
         r.add_static("/static/", WEB / "phone")
+        r.add_get("/nega.mobileconfig", self.page_ca_profile)
+        r.add_get("/nega-ca.crt", self.page_ca_cert)
         r.add_get("/panel", self.page_panel)
         r.add_get("/island", self.page_island)
         r.add_get("/dock", self.page_dock)
@@ -3022,6 +3040,8 @@ class Server:
         r.add_get("/sw.js", self.page_sw)
         r.add_get("/app.webmanifest", self.page_manifest)
         r.add_static("/static/", WEB / "phone")
+        r.add_get("/nega.mobileconfig", self.page_ca_profile)
+        r.add_get("/nega-ca.crt", self.page_ca_cert)
         r.add_post("/api/pair", self.api_pair)
         r.add_get("/api/info", self.api_info)
         r.add_get("/ws", self.api_ws)
