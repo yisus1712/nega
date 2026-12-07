@@ -269,7 +269,9 @@ function showInstall() {
   $("#install-body").innerHTML =
     `<p class="sub">${en ? "To use Nega on your phone you have to add it to the Home Screen first. Then open it from its icon: full screen, like an app." : "Para usar Nega en el móvil hay que ponerla antes en la pantalla de inicio. Después ábrela desde su icono: a pantalla completa, como una app."}</p>` +
     `<div class="steps">${steps.map((s, i) => `<div class="step"><b class="n">${i + 1}</b>${s}</div>`).join("")}</div>` +
-    codeHtml;
+    codeHtml +
+    `<p class="sub" style="margin-top:14px"><a href="#" id="install-trust" style="color:inherit">${en ? "Seeing a “not secure” warning, or an “N” instead of the logo? Install the home certificate first." : "¿Te sale «sitio no seguro» o una «N» en vez del logo? Instala antes el certificado de casa."}</a></p>`;
+  $("#install-trust").onclick = (e) => { e.preventDefault(); trustSheet(); };
   $("#install-native-txt").textContent = en ? "Install Nega" : "Instalar Nega";
   $("#install-foot").textContent = en
     ? "Nega only works from its Home Screen icon: in the browser it cannot open full screen or use the camera."
@@ -1336,6 +1338,14 @@ function renderTrust() {
   const steps = TRUST_STEPS[ios ? "ios" : "android"][lang === "en" ? "en" : "es"];
   a.href = ios ? "/nega.mobileconfig" : "/nega-ca.crt";
   box.replaceChildren(...steps.map((x) => { const li = document.createElement("li"); li.textContent = x; return li; }));
+}
+function trustSheet() {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const en = lang === "en";
+  const steps = TRUST_STEPS[ios ? "ios" : "android"][en ? "en" : "es"];
+  sheet(`<h3>${esc(t("trustTitle"))}</h3><p>${esc(t("trustLead"))}</p>` +
+    `<div class="steps">${steps.map((x, i) => `<div class="step"><b class="n">${i + 1}</b>${esc(x)}</div>`).join("")}</div>` +
+    `<a class="btnlink" href="${ios ? "/nega.mobileconfig" : "/nega-ca.crt"}" target="_blank" rel="noopener" style="margin:12px 0">${esc(t("trustGet"))}</a>`);
 }
 renderTrust();
 $("#lang") && $("#lang").addEventListener("click", () => setTimeout(renderTrust, 0));
