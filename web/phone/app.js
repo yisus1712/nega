@@ -785,6 +785,40 @@ function fileRow(area, f, canDelete) {
   if (canDelete) div.querySelector("button").onclick = async () => { await api(url, { method: "DELETE" }); loadFiles(); };
   return div;
 }
+/* Descargas en iPhone con Nega en la pantalla de inicio: abrir el archivo dentro de la app lo
+   enseña a pantalla completa SIN botón de volver (no hay barra de Safari) y te quedas atrapado.
+   En su lugar se baja aquí y se abre el menú de compartir de iOS (Guardar imagen, Guardar en
+   Archivos, AirDrop...). Si iOS no deja compartir archivos, se abre en Safari, que sí tiene «Listo». */
+const dlCache = new Map();
+document.addEventListener("click", async (e) => {
+  const a = e.target.closest && e.target.closest("a[download]");
+  if (!a || !(isIOS && standalone)) return;
+  e.preventDefault();
+  const href = a.getAttribute("href");
+  const name = a.getAttribute("download") || a.textContent.split(" · ")[0].trim() || "archivo";
+  const en = lang === "en";
+  const openOutside = () => window.open(href, "_blank");
+  let file = dlCache.get(href);
+  if (!file) {
+    const old = a.textContent;
+    a.textContent = en ? "Preparing…" : "Preparando…";
+    try {
+      const r = await fetch(href, { credentials: "same-origin", headers: token ? { "X-Token": token } : {} });
+      if (!r.ok) throw new Error(String(r.status));
+      const b = await r.blob();
+      file = new File([b], name, { type: b.type || "application/octet-stream" });
+      dlCache.set(href, file);
+    } catch { a.textContent = old; toast(en ? "Could not download" : "No se pudo descargar"); return; }
+    a.textContent = old;
+  }
+  if (!(navigator.canShare && navigator.canShare({ files: [file] }))) { openOutside(); return; }
+  try {
+    await navigator.share({ files: [file] });
+  } catch (err) {
+    /* el permiso del toque puede caducar mientras se bajaba: un segundo toque ya lo abre al momento */
+    if (err && err.name === "NotAllowedError") { a.dataset.ready = "1"; toast(en ? "Ready: tap again to save" : "Listo: toca otra vez para guardarlo"); }
+  }
+});
 function fill(el, rows) { el.innerHTML = ""; if (!rows.length) el.innerHTML = `<p class="muted">${t("empty")}</p>`; rows.forEach((r) => el.appendChild(r)); }
 async function loadFiles() {
   try {

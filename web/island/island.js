@@ -261,7 +261,7 @@ function targetBox() {
   if (!isOpen && island.classList.contains("two-line")) th = Math.max(th, 50);
   const w = Math.ceil(tw * sc), h = Math.ceil(th * sc);
   const mg = Number.isFinite(+S.sideMargin) ? +S.sideMargin : 14;
-  const isSlimBox = !isOpen && (island.classList.contains("slim") || island.classList.contains("ghost")) && !island.classList.contains("toast");
+  const isSlimBox = !isOpen && !document.body.classList.contains("dragging") && (island.classList.contains("slim") || island.classList.contains("ghost")) && !island.classList.contains("toast");
   let top = isSide ? Math.round((innerHeight - h) / 2) : (isSlimBox ? 0 : (isFloat ? (S.topGap ?? 6) : 0));
   let left = Math.round((innerWidth - w) / 2);
   if (pos === "izquierda" || pos === "borde_izq") left = mg;
@@ -274,7 +274,7 @@ function shape(immediateGrow = false) {
   const t = targetBox();
   const pos = S.islandPos || "centro";
   const isSide = pos === "borde_izq" || pos === "borde_der";
-  const isSlimNow = !open && (island.classList.contains("slim") || island.classList.contains("ghost")) && !island.classList.contains("toast");
+  const isSlimNow = !open && !document.body.classList.contains("dragging") && (island.classList.contains("slim") || island.classList.contains("ghost")) && !island.classList.contains("toast");
   const isFloat = (island.dataset.mode || S.mode || "muesca") === "flotante";
   const padX = isSlimNow ? 2 : (open ? 18 : (isFloat ? 4 : 14));
   const padT = isSlimNow ? 2 : (open ? 8 : 4);

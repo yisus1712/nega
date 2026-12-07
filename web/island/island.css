@@ -1146,3 +1146,14 @@ body.pos-borde_izq.dragging #island:not(.open), body.pos-borde_der.dragging #isl
 @font-face { font-family: Nunito; src: url("/static/fonts/nunito.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 @font-face { font-family: Quicksand; src: url("/static/fonts/quicksand.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 @font-face { font-family: Comfortaa; src: url("/static/fonts/comfortaa.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+
+/* Arrastrar un archivo con la isla en «línea», «fantasma» u oculta (ventana maximizada): antes ganaban
+   las reglas de esas formas y el aviso «Suelta para guardar en el Estante» salía aplastado en 142×6. */
+body.dragging #island.slim:not(.open):not(.toast),
+body.dragging #island.ghost:not(.open):not(.toast),
+body.dragging #island.hide-max:not(.open):not(.toast) {
+  width: 340px !important; height: 68px !important; border-radius: 26px !important; top: 8px !important;
+  opacity: 1 !important; pointer-events: auto !important;
+}
+body.dragging #island.slim:not(.open):not(.toast) .ear,
+body.dragging #island.ghost:not(.open):not(.toast) .ear { opacity: 0 !important; }
