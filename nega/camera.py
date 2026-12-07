@@ -44,6 +44,22 @@ def _rgb_array(img):
     return arr
 
 
+def _fit(img, w, h):
+    """Encaja el fotograma en w×h sin deformarlo: mismo aspecto y bandas negras si sobra."""
+    iw, ih = img.size
+    if not iw or not ih:
+        return img.resize((w, h))
+    k = min(w / iw, h / ih)
+    nw, nh = max(2, round(iw * k)), max(2, round(ih * k))
+    if (nw, nh) != (iw, ih):
+        img = img.resize((nw, nh), Image.Resampling.BILINEAR)
+    if (nw, nh) == (w, h):
+        return img
+    base = Image.new("RGB", (w, h))
+    base.paste(img, ((w - nw) // 2, (h - nh) // 2))
+    return base
+
+
 class CameraBridge:
     def __init__(self):
         self._lock = threading.Lock()
@@ -116,8 +132,16 @@ class CameraBridge:
             ow = round(w * oh / h)
             ow -= ow % 2
         ow, oh = max(160, min(MAX_W, ow)), max(120, min(MAX_H, oh))
+        # La cámara virtual sale siempre en horizontal y con el mismo tamaño. Zoom, Discord o
+        # Teams se quedan con el formato del principio: si al girar el móvil se reabría con otra
+        # forma, la imagen salía estirada. El fotograma se encaja sin deformar (con bandas
+        # negras si va en vertical).
+        if oh > ow:
+            ow, oh = oh, ow
         mirror = bool(mirror)
-        if self.active and (ow, oh, fps, mirror) == (self.w, self.h, self.fps, self.mirror):
+        if self.active and (fps, mirror) == (self.fps, self.mirror):
+            self.src_w, self.src_h = w, h
+            self.name = str(name or self.name)[:40]
             return self.status()
         self.stop()
         self.src_w, self.src_h = w, h
@@ -230,7 +254,7 @@ class CameraBridge:
             if img.mode != "RGB":
                 img = img.convert("RGB")
             if img.size != (self.w, self.h):
-                img = img.resize((self.w, self.h), Image.Resampling.BILINEAR)
+                img = _fit(img, self.w, self.h)
             arr = _rgb_array(img)
             if self.mirror:
                 arr = np.ascontiguousarray(arr[:, ::-1])

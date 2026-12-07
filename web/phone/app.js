@@ -943,6 +943,7 @@ const CAM_TXT = {
     ready: "El PC ya tiene la cámara «{d}». Elígela en Zoom, Meet o Teams.",
     torch: "Linterna no disponible",
     live: "Dejar de emitir",
+    dark: "La cámara sigue emitiendo · toca para volver",
     slow: "La cámara no responde. Cierra las demás apps que la estén usando y vuelve a intentarlo.",
   },
   en: {
@@ -961,6 +962,7 @@ const CAM_TXT = {
     ready: "The PC now has the camera «{d}». Pick it in Zoom, Meet or Teams.",
     torch: "Torch not available",
     live: "Stop streaming",
+    dark: "The camera keeps streaming · tap to go back",
     slow: "The camera is not responding. Close any other app using it and try again.",
   },
 };
@@ -1151,6 +1153,22 @@ function camApplySize() {
   const b = $("#cam-rot");
   if (b) { b.classList.toggle("on", !!cam.rot); b.setAttribute("aria-pressed", cam.rot ? "true" : "false"); }
 }
+/* Si el móvil gira, el vídeo cambia de forma (p. ej. 1280x720 -> 720x1280). Antes se seguía
+   pintando con el tamaño del arranque y la imagen salía estirada: se rehace el marco */
+function camFollowVideo(v) {
+  const vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw || !vh || !cam.bw || !cam.bh) return;
+  if ((vw > vh) === (cam.bw > cam.bh) && Math.abs(vw / vh - cam.bw / cam.bh) < 0.02) return;
+  const long = Math.max(cam.bw, cam.bh);
+  let w, h;
+  if (vw >= vh) { w = Math.min(long, vw); h = Math.round((w * vh) / vw); }
+  else { h = Math.min(long, vh); w = Math.round((h * vw) / vh); }
+  w -= w % 2; h -= h % 2;
+  if (w < 16 || h < 16) return;
+  cam.bw = w; cam.bh = h;
+  camApplySize();
+  camSendFormat();
+}
 /* manda la forma nueva al PC para que la cámara virtual cambie de tamaño en caliente */
 function camSendFormat() {
   if (cam.ws && cam.ws.readyState === 1) {
@@ -1165,6 +1183,7 @@ async function camGrab() {
   const t0 = performance.now();
   try {
     const v = $("#cam-video");
+    camFollowVideo(v);
     const c = cam.ctx;
     if (cam.rot) {
       c.save();
@@ -1219,6 +1238,7 @@ function camStop(keepOpen) {
   $("#cam-badge").classList.remove("rec");
   $("#cam-torch").classList.add("hidden");
   camStats("");
+  camDark(false);
   if (!keepOpen) { $("#cam").classList.add("hidden"); $("#cam-note").classList.add("hidden"); }
 }
 function camTorchIcon() {
@@ -1259,6 +1279,21 @@ $("#cam-rot").onclick = () => {
   camSendFormat();
   if (cam.live) camShowStatus(cam.status || {}, null, null);
 };
+/* Pantalla negra: tapa todo y deja la cámara emitiendo; un toque la quita */
+function camDark(on) {
+  const b = $("#cam-black");
+  if (!b) return;
+  clearTimeout(cam.darkT);
+  b.classList.toggle("hidden", !on);
+  if (on) {
+    $("#cam-black-tip").textContent = ct("dark");
+    b.classList.remove("quiet");
+    cam.darkT = setTimeout(() => b.classList.add("quiet"), 3000);
+    if (!cam.wake) camWake();
+  }
+}
+if ($("#cam-dark")) $("#cam-dark").onclick = () => camDark(true);
+if ($("#cam-black")) $("#cam-black").onclick = () => camDark(false);
 $("#cam-q").onchange = () => { if (cam.live) camStart(); };
 $("#cam-torch").onclick = async () => {
   const t = cam.track;

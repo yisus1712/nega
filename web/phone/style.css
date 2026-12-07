@@ -460,3 +460,8 @@ body.screenfull header, body.screenfull nav { display: none !important; }
 body.screenfull main { padding: 0 !important; overflow: hidden; }
 body.screenfull #tab-screen .seg, body.screenfull #tab-screen .mbar,
 body.screenfull #tab-screen > p { display: none !important; }
+/* Pantalla negra mientras emite la cámara: ahorra batería y calor, la cámara sigue */
+#cam-black { position: fixed; inset: 0; z-index: 9999; background: #000; display: flex; align-items: flex-end; justify-content: center; padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
+#cam-black.hidden { display: none; }
+#cam-black span { color: rgba(255,255,255,.22); font-size: 13px; transition: opacity 1.2s; }
+#cam-black.quiet span { opacity: 0; }
