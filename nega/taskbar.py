@@ -1426,10 +1426,13 @@ def foreground_fullscreen():
     try:
         h = u32.GetForegroundWindow()
         if not h:
-            return False
+            return _still_fullscreen()
         hmon = u32.MonitorFromWindow(h, 2)
         st, _is_max, is_full, _exe_name = _inspect_window_candidate(h, hmon, _mon_rect(hmon), h)
-        return st == "ok" and bool(is_full)
+        if st != "ok":
+            return _still_fullscreen()   # el foco está un momento en algo de paso (la barra, el buscador)
+        _last_full_fg[0] = h if is_full else 0
+        return bool(is_full)
     except Exception:
         return False
 
@@ -1502,16 +1505,16 @@ def foreground_info(mon_pt=None):
     big = has_maximized_window(None)
     h = u32.GetForegroundWindow()
     if not h:
-        return big, False, ""
+        return big, _quns_fullscreen() or _still_fullscreen(), ""
     cls = ctypes.create_unicode_buffer(64)
     u32.GetClassNameW(h, cls, 64)
     if cls.value in SKIP_CLASSES or (cls.value.startswith("Chrome_WidgetWin") and _is_nega(h)):
-        return big, _quns_fullscreen(), ""
+        return big, _quns_fullscreen() or _still_fullscreen(), ""
     pid = wt.DWORD()
     u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
     exe = Path(_exe(pid.value) or "").name
     if exe.lower() in _IGNORE_BG_EXES:
-        return big, _quns_fullscreen(), ""
+        return big, _quns_fullscreen() or _still_fullscreen(), ""
     r = wt.RECT()
     u32.GetWindowRect(h, ctypes.byref(r))
     mr = _mon_rect(u32.MonitorFromWindow(h, 2))
@@ -1521,7 +1524,34 @@ def foreground_info(mon_pt=None):
     zoomed = bool(u32.IsZoomed(h))
     # Solo ocultar por fullscreen en D3D exclusivo o ventana real sin barra de título ni marco redimensionable
     full = _quns_fullscreen() or (covers and not zoomed and not (style & 0x00C00000) and not (style & 0x00040000))
+    _last_full_fg[0] = h if full else 0
     return big, full, exe
+
+
+# Ventana a pantalla completa que estaba delante la última vez. Mientras el foco pasa un momento
+# por algo que no cuenta (la propia barra de Nega, el buscador, ninguna ventana al cambiar), el
+# juego sigue ahí: se mantiene «pantalla completa» en vez de enseñar la isla un instante y volver
+# a ocultarla, que es lo que la hacía parpadear encima del juego.
+_last_full_fg = [0]
+
+
+def _still_fullscreen():
+    h = _last_full_fg[0]
+    if not h:
+        return False
+    try:
+        if not u32.IsWindow(h) or not u32.IsWindowVisible(h) or u32.IsIconic(h):
+            _last_full_fg[0] = 0
+            return False
+        r = wt.RECT()
+        u32.GetWindowRect(h, ctypes.byref(r))
+        mr = _mon_rect(u32.MonitorFromWindow(h, 2))
+        if r.left <= mr[0] + 2 and r.top <= mr[1] + 2 and r.right >= mr[2] - 2 and r.bottom >= mr[3] - 2:
+            return True
+    except Exception:
+        pass
+    _last_full_fg[0] = 0
+    return False
 
 
 def foreground_big():

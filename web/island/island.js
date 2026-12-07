@@ -825,8 +825,12 @@ function apply() {
     setOpen(true, S.openTab.tab);
     showTab(S.openTab.tab);
   }
-  if (hideFs && !toastLiveEarly && open) setOpen(false);
-  host.visible(S.island !== false && (!hideFs || toastLiveEarly) && (!sh.hideMax || toastLiveEarly || open));
+  /* a pantalla completa (un juego, un vídeo) no sale nada, ni siquiera los avisos, como hace
+     Windows: una ventana que aparece encima de un juego a pantalla completa lo hace parpadear */
+  const fsNow = S.hideInFullscreen !== false && !!S.fgFull;
+  const toastOk = toastLiveEarly && !fsNow;
+  if (hideFs && !toastOk && open) setOpen(false);
+  host.visible(S.island !== false && (!hideFs || toastOk) && (!sh.hideMax || toastOk || open));
   island.classList.toggle("hud-acc-dark", S.hudBgStyle === "acento" && isBrightRgb(hexToRgb(S.accent || "#eef3f8")));
   const hid = new Set(S.tabsHidden || []);
   $$("#tabs button[data-tab]").forEach((b) => { if (b.dataset.tab !== "settings") b.style.display = hid.has(b.dataset.tab) ? "none" : ""; });

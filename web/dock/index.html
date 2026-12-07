@@ -549,7 +549,19 @@ function addBox(rects, el, pad = 12) {
   if (r.width < 2 || r.height < 2) return;
   rects.push({ x: Math.max(0, Math.round(r.left - pad)), y: Math.max(0, Math.round(r.top - pad)), width: Math.min(innerWidth, Math.round(r.width + pad * 2)), height: Math.round(r.height + pad * 2) });
 }
+/* barra escondida con un juego o vídeo a pantalla completa delante: la ventana se oculta del
+   todo. Una ventana «siempre encima» que se reafirma cada pocos segundos sobre un juego a
+   pantalla completa lo hace parpadear. El borde se sigue vigilando desde la app y, si el juego
+   suelta el ratón, la barra vuelve a mostrarse. */
+let fsHidden = false;
+function syncFsHide() {
+  const want = !!(D.fgFullFront && host.onDockEdge && $("#dock").classList.contains("autohide"));
+  if (want === fsHidden) return;
+  fsHidden = want;
+  if (host.visible) host.visible(!want);
+}
 function shape() {
+  syncFsHide();
   const rects = [dockRect()];
   if (shouldAutoHide() && !$("#dock").classList.contains("autohide")) rects.push(edgeRect());
   const t = $("#tip");
@@ -624,8 +636,8 @@ const edgeReveal = () => {
   if (edgeAsking) return;
   edgeAsking = true;
   fetch("/api/local/dock_edge").then((r) => r.json())
-    .then((j) => { if (!j || !j.block) revealDock(); })
-    .catch(() => revealDock())
+    .then((j) => { if (!j || !j.block) { if (fsHidden && host.visible) { fsHidden = false; host.visible(true); } revealDock(); } })
+    .catch(() => { if (fsHidden && host.visible) { fsHidden = false; host.visible(true); } revealDock(); })
     .finally(() => setTimeout(() => { edgeAsking = false; }, 120));
 };
 $("#dock-edge").addEventListener("mouseenter", edgeReveal);
