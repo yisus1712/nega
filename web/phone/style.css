@@ -468,3 +468,4 @@ body.screenfull #tab-screen > p { display: none !important; }
 /* Enlace con forma de botón (descargar el certificado de casa) */
 a.btnlink { display: flex; align-items: center; justify-content: center; height: 48px; border-radius: 14px; text-decoration: none; font-weight: 700; background: #f4f5f6; color: #000; }
 a.btnlink:active { transform: scale(.97); background: #dfe1e4; }
+.sheet-card { max-height: 92vh; overflow-y: auto; }

@@ -25,6 +25,7 @@ const EN = {
   shutdown: "Shut down", cancel: "Cancel shutdown", thisPhone: "This phone", sens: "Speed", accel: "Acceleration",
   trustTitle: "Remove the “not secure” warning", trustGet: "Download certificate",
   trustLead: "Nega is encrypted over your Wi-Fi, but the phone does not know its certificate and warns you. Install it once and both the warning and the “N” icon go away. It only works for addresses in your home, not for websites.",
+  wolSetup: "⚡ Turn the PC on from the phone", wakePC: "Turn the PC on",
   natural: "Natural scrolling", unpair: "Forget this PC on this phone", tMouse: "Mouse", tScreen: "Screen", tMedia: "Music",
   tFiles: "Files", tMacros: "Buttons", tPC: "PC", name: "Name", icon: "Icon", group: "Group", does: "What it does",
   aKeys: "Press keys (e.g. ctrl+shift+t)", aText: "Type some text", aOpen: "Open a program or file on the PC", aUrl: "Open a website",
@@ -36,7 +37,7 @@ const EN = {
   download: "Download", del: "Delete", cpu: "CPU", ram: "Memory", disk: "Disk", battery: "Battery", uptime: "On for",
   confirmUnpair: "Unlink this phone? You will need a new code to connect again.", files: "files", folder: "folder", connecting: "Connecting to your PC", tApps: "Apps", appsHelp: "These are the apps pinned to your PC's taskbar. Tap one to open it.",
   padSpeed: "Trackpad speed", scrollSpeed: "Scroll speed", look: "Look", tNow: "Now", trackpad: "Trackpad",
-  powerHelp: "Press and hold. Restart and Shut down wait 10 seconds.", noPC: "Can't find your PC. Check that Nega is open on the PC and both are on the same Wi-Fi.",
+  powerHelp: "Press and hold. Restart and Shut down wait 10 seconds.", noPC: "Can't find your PC. It may be off, Nega may be closed, or you are not on the same Wi-Fi.",
   retry: "Try again", repair: "Pair again", howScan: "Scan your PC's code", pairFoot: "The code only shows on your PC and works once.", gotIt: "Got it", micOn: "Microphone on", micOff: "Microphone muted", timers: "Timer and reminders",
   timerPh: "What should I remind you of?", start: "Start", reminder: "Reminder",
   camTitle: "Phone camera", camLead: "Use this phone as the PC webcam",
@@ -218,7 +219,12 @@ let splashTimer = null;
 function showSplash() {
   $("#splash").classList.remove("hidden"); $("#splash-fail").classList.add("hidden"); $("#splash-text").classList.remove("hidden");
   clearTimeout(splashTimer);
-  splashTimer = setTimeout(() => { $("#splash-text").classList.add("hidden"); $("#splash-fail").classList.remove("hidden"); }, 7000);
+  splashTimer = setTimeout(() => {
+    $("#splash-text").classList.add("hidden"); $("#splash-fail").classList.remove("hidden");
+    /* ¿PC apagado? Si ya sabemos su MAC, se ofrece encenderlo */
+    const w = LS.get("wol", null);
+    $("#splash-wake").classList.toggle("hidden", !(w && w.mac));
+  }, 7000);
 }
 function hideSplash() { clearTimeout(splashTimer); $("#splash").classList.add("hidden"); }
 $("#splash-retry").onclick = () => { showSplash(); if (ws) try { ws.close(); } catch {} wsBackoff = 300; start(); };
@@ -1366,11 +1372,63 @@ async function start() {
   $("#app").classList.remove("hidden");
   renderMacros(); show(LS.get("tab", "media")); connect();
 }
-if ($("#wol-btn")) $("#wol-btn").onclick = async () => {
-  try {
-    const r = await api("/api/wol", { method: "POST", json: {} }).then((x) => x.json());
-    toast(r.ok ? "⚡ Magic Packet enviado" : (r.msg || "Error WoL"));
-  } catch (e) { toast(e.message || "Error WoL"); }
+/* ---------- encender el PC apagado desde el móvil ----------
+   Con el PC apagado no hay servidor y un navegador no puede mandar el «paquete mágico»
+   (UDP). Lo manda una app de Wake-on-LAN del propio móvil; Nega guarda la MAC del PC
+   mientras está encendido y, cuando no lo encuentra, ofrece «Encender el PC»:
+   en iPhone lanza el atajo «Encender PC» (también vale «Oye Siri, Encender PC»). */
+const WAKE_SHORTCUT = "Encender PC";
+const isIOSDev = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function wolSheet() {
+  const w = LS.get("wol", null) || {};
+  const en = lang === "en";
+  const mac = w.mac || "?", bc = w.broadcast || "255.255.255.255";
+  const ios = isIOSDev();
+  const steps = ios
+    ? (en ? [
+        "On the PC: Nega Settings → Phone → <b>Prepare</b> (Wake-on-LAN). Once.",
+        "Install <b>RemoteBoot WOL</b> (free) from the App Store.",
+        `In that app add your PC with MAC <b>${esc(mac)}</b> and broadcast <b>${esc(bc)}</b>, port 9.`,
+        `Open <b>Shortcuts</b> → <b>+</b> → add the RemoteBoot action that wakes that PC and name the shortcut <b>${WAKE_SHORTCUT}</b>.`,
+        `Done: when the PC is off, Nega shows <b>Turn the PC on</b>. You can also say “Hey Siri, ${WAKE_SHORTCUT}”.`,
+      ] : [
+        "En el PC: Ajustes de Nega → Móvil → <b>Preparar</b> (Wake-on-LAN). Solo una vez.",
+        "Instala <b>RemoteBoot WOL</b> (gratis) desde la App Store.",
+        `En esa app añade tu PC con la MAC <b>${esc(mac)}</b> y el broadcast <b>${esc(bc)}</b>, puerto 9.`,
+        `Abre <b>Atajos</b> → <b>+</b> → añade la acción de RemoteBoot que despierta ese PC y llama al atajo <b>${WAKE_SHORTCUT}</b>.`,
+        `Listo: con el PC apagado, Nega muestra <b>Encender el PC</b>. También vale «Oye Siri, ${WAKE_SHORTCUT}».`,
+      ])
+    : (en ? [
+        "On the PC: Nega Settings → Phone → <b>Prepare</b> (Wake-on-LAN). Once.",
+        "Install a Wake-on-LAN app from Google Play (for example <b>Wake On Lan</b>).",
+        `Add your PC with MAC <b>${esc(mac)}</b> and broadcast <b>${esc(bc)}</b>, port 9.`,
+        "Put that app's widget on your home screen: one tap turns the PC on.",
+      ] : [
+        "En el PC: Ajustes de Nega → Móvil → <b>Preparar</b> (Wake-on-LAN). Solo una vez.",
+        "Instala una app de Wake-on-LAN de Google Play (por ejemplo <b>Wake On Lan</b>).",
+        `Añade tu PC con la MAC <b>${esc(mac)}</b> y el broadcast <b>${esc(bc)}</b>, puerto 9.`,
+        "Pon el widget de esa app en la pantalla de inicio: un toque y el PC se enciende.",
+      ]);
+  const title = en ? "Turn the PC on from the phone" : "Encender el PC desde el móvil";
+  const lead = en
+    ? "When the PC is off, Nega cannot answer and a web app cannot send the wake-up signal. A small Wake-on-LAN app on the phone does it, over your home network. The PC must be plugged in by cable."
+    : "Con el PC apagado Nega no puede responder, y una app web no puede mandar la señal de encendido. La manda una app pequeña de Wake-on-LAN del móvil, por la red de casa. El PC tiene que estar conectado por cable.";
+  sheet(`<h3>${title}</h3><p>${lead}</p>` +
+    `<div class="steps">${steps.map((x, i) => `<div class="step"><b class="n">${i + 1}</b><span>${x}</span></div>`).join("")}</div>` +
+    `<button class="pill" id="wol-copy" style="margin:12px 0 0">${en ? "Copy MAC" : "Copiar MAC"} · ${esc(mac)}</button>` +
+    (ios ? `<button class="pill light" id="wol-try" style="margin:8px 0">${en ? "Try it now" : "Probar ahora"}</button>` : ""));
+  const cp = $("#wol-copy");
+  if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(mac); toast(en ? "MAC copied" : "MAC copiada"); } catch { toast(mac); } };
+  const tr = $("#wol-try");
+  if (tr) tr.onclick = () => { LS.set("wolReady", true); runWakeShortcut(); };
+}
+function runWakeShortcut() {
+  location.href = "shortcuts://run-shortcut?name=" + encodeURIComponent(WAKE_SHORTCUT);
+}
+if ($("#wol-btn")) $("#wol-btn").onclick = () => wolSheet();
+if ($("#splash-wake")) $("#splash-wake").onclick = () => {
+  if (isIOSDev() && LS.get("wolReady", false)) { runWakeShortcut(); setTimeout(() => $("#splash-retry").click(), 20000); }
+  else wolSheet();
 };
 (() => { const w = LS.get("wol", null); if (w && w.mac && $("#wol-meta")) $("#wol-meta").textContent = `${w.mac} · ${w.broadcast || ""}`; })();
 applyLang();

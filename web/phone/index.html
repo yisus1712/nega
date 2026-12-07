@@ -37,7 +37,8 @@ if ("caches" in window) {
   <img class="splash-logo" src="/static/logo.svg" alt="">
   <p id="splash-text" data-i18n="connecting">Conectando con tu PC</p>
   <div id="splash-fail" class="pills hidden">
-    <p class="warn" data-i18n="noPC">No encuentro tu PC. Comprueba que Nega está abierto en el PC y que los dos estáis en la misma Wi-Fi.</p>
+    <p class="warn" data-i18n="noPC">No encuentro tu PC. Puede estar apagado, o Nega cerrado, o no estáis en la misma Wi-Fi.</p>
+    <button class="pill light hidden" id="splash-wake"><svg viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg><span data-i18n="wakePC">Encender el PC</span></button>
     <button class="pill light" id="splash-retry"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span data-i18n="retry">Reintentar</span></button>
     <button class="pill" id="splash-repair"><span data-i18n="repair">Vincular de nuevo</span></button>
   </div>
@@ -230,7 +231,7 @@ if ("caches" in window) {
         <button data-power="cancel"><span data-i18n="cancel">Cancelar apagado</span><span class="fill"></span></button>
       </div>
       <div class="row small2" style="margin-top:8px">
-        <button id="wol-btn" class="light"><span>⚡ Wake-on-LAN</span></button>
+        <button id="wol-btn" class="light"><span data-i18n="wolSetup">⚡ Encender el PC desde el móvil</span></button>
         <span id="wol-meta" class="muted small" style="align-self:center;text-align:right;overflow:hidden;text-overflow:ellipsis"></span>
       </div>
       <p class="muted small center" data-i18n="powerHelp">Mantén pulsado. Reiniciar y Apagar esperan 10 segundos.</p>
