@@ -1162,3 +1162,14 @@ body.dragging #island.ghost:not(.open):not(.toast) .ear { opacity: 0 !important;
 .p-linked { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100%; }
 .p-linked .pane-head .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .p-linked .pane-head .chip, .p-linked .pane-head b { flex: none; white-space: nowrap; }
+
+/* menú del clic derecho en los archivos */
+.file-menu { position: absolute; z-index: 60; min-width: 176px; padding: 5px; border-radius: 12px;
+  background: rgba(28, 28, 32, .97); border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 10px 30px rgba(0, 0, 0, .55);
+  display: flex; flex-direction: column; backdrop-filter: blur(14px); }
+.file-menu button { all: unset; display: block; padding: 6px 10px; border-radius: 8px; font-size: 12.5px; color: #f2f3f5; cursor: default; white-space: nowrap; }
+.file-menu button:hover { background: rgba(255, 255, 255, .1); }
+.file-menu button.danger { color: #ff7b7b; }
+.file { position: relative; }
+.file.flash::after { content: attr(data-flash); position: absolute; inset: 0; border-radius: inherit; display: grid; place-items: center;
+  background: rgba(20, 22, 26, .86); color: #9ff0c8; font-size: 12px; font-weight: 600; text-align: center; padding: 4px; }

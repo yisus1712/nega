@@ -2134,6 +2134,30 @@ class Server:
             fp = (folder / _safe_name(d.get("name", ""))).resolve()
             if fp.parent == folder and fp.exists():
                 system.open_path(fp)
+        elif a == "fileaction":
+            # menú del clic derecho en los archivos de la isla (Estante y lo recibido del móvil)
+            folder = self._area(d.get("area", "shelf")).resolve()
+            fp = (folder / _safe_name(d.get("name", ""))).resolve()
+            if fp.parent != folder or not fp.is_file():
+                return web.json_response({"ok": False, "msg": "Ese archivo ya no está"})
+            import shutil, subprocess
+            how = d.get("how")
+            loop = asyncio.get_running_loop()
+            if how == "copyimage":
+                ok = await loop.run_in_executor(None, clip.set_image_file, fp)
+            elif how == "copyfile":
+                ok = await loop.run_in_executor(None, clip.set_files, [fp])
+            elif how == "copypath":
+                ok = await loop.run_in_executor(None, clip.set_text, str(fp))
+            elif how == "reveal":
+                subprocess.Popen(["explorer.exe", "/select,", str(fp)])
+                ok = True
+            elif how == "toshelf" and d.get("area") == "received":
+                shutil.copy2(fp, _unique(self.store.shelf / fp.name))
+                ok = True
+            else:
+                ok = False
+            return web.json_response({"ok": bool(ok)})
         elif a == "startapp":
             startmenu.launch(d.get("id"))
             usage = self.store.config.setdefault("start_usage", {})

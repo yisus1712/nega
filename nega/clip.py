@@ -144,6 +144,71 @@ def set_text(text):
             u32.CloseClipboard()
 
 
+def _put(fmt, data):
+    """Copia bytes a memoria global y los deja en el portapapeles (ya abierto) con ese formato."""
+    h = k32.GlobalAlloc(0x0002, len(data))
+    if not h:
+        return False
+    p = k32.GlobalLock(h)
+    if not p:
+        k32.GlobalFree(h)
+        return False
+    ctypes.memmove(p, data, len(data))
+    k32.GlobalUnlock(h)
+    if not u32.SetClipboardData(fmt, h):
+        k32.GlobalFree(h)
+        return False
+    return True
+
+
+def set_files(paths):
+    """Copia archivos como lo hace el Explorador (Ctrl+C): se pegan en carpetas, WhatsApp, Discord..."""
+    paths = [str(p) for p in paths if p]
+    if not paths:
+        return False
+    # DROPFILES: pFiles=20, pt=(0,0), fNC=0, fWide=1, y la lista de rutas UTF-16 terminada en doble nulo
+    data = struct.pack("<IiiII", 20, 0, 0, 0, 1) + ("\0".join(paths) + "\0\0").encode("utf-16-le")
+    effect = struct.pack("<I", 1)  # DROPEFFECT_COPY
+    with _CLIP_LOCK:
+        if not _open():
+            return False
+        try:
+            u32.EmptyClipboard()
+            ok = _put(CF_HDROP, data)
+            _put(u32.RegisterClipboardFormatW("Preferred DropEffect"), effect)
+            return ok
+        finally:
+            u32.CloseClipboard()
+
+
+def set_image_file(path):
+    """Copia una imagen (png, jpg, webp...) para pegarla como imagen: CF_DIB para casi todo y
+    «PNG» para las apps que lo prefieren (navegadores, Discord), que así conservan la transparencia."""
+    if not HAVE_PIL:
+        return False
+    try:
+        with Image.open(str(path)) as src:
+            src.load()
+            rgba = src.convert("RGBA")
+        png = io.BytesIO()
+        rgba.save(png, format="PNG")
+        bmp = io.BytesIO()
+        rgba.convert("RGB").save(bmp, format="BMP")
+        dib = bmp.getvalue()[14:]
+    except Exception:
+        return False
+    with _CLIP_LOCK:
+        if not _open():
+            return False
+        try:
+            u32.EmptyClipboard()
+            ok = _put(CF_DIB, dib)
+            _put(u32.RegisterClipboardFormatW("PNG"), png.getvalue())
+            return ok
+        finally:
+            u32.CloseClipboard()
+
+
 def set_image(png_bytes):
     """Pone una imagen PNG en el portapapeles de Windows como CF_DIB."""
     if not HAVE_PIL or not png_bytes or len(png_bytes) > 20 * 1024 * 1024:

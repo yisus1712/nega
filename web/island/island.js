@@ -2043,8 +2043,52 @@ function fileTile(f) {
   d.addEventListener("dragstart", (e) => { e.preventDefault(); host.dragOut(dir + "\\" + f.name); });
   d.addEventListener("dblclick", () => act({ a: "openfile", area: f.area, name: f.name }));
   d.querySelector(".x").onclick = async (e) => { e.stopPropagation(); await fetch(`/api/files/${f.area}/${encodeURIComponent(f.name)}`, { method: "DELETE" }); poll1(); };
+  d.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); fileMenu(e, f, d); });
   return d;
 }
+/* Clic derecho en un archivo: copiar la imagen o el archivo para pegarlo donde sea, abrir, verlo en
+   su carpeta, guardarlo en el Estante o borrarlo. El menú vive dentro de la isla (la ventana es justa). */
+function closeFileMenu() { const m = $("#file-menu"); if (m) m.remove(); }
+function fileMenu(e, f, tile) {
+  closeFileMenu();
+  const isImg = IMG.test(f.name);
+  const items = [
+    ["open", "Abrir"],
+    ...(isImg ? [["copyimage", "Copiar imagen"]] : []),
+    ["copyfile", "Copiar archivo"],
+    ["copypath", "Copiar ruta"],
+    ["reveal", "Mostrar en la carpeta"],
+    ...(f.area === "received" ? [["toshelf", "Guardar en el Estante"]] : []),
+    ["delete", f.area === "received" ? "Borrar" : "Quitar del Estante", "danger"],
+  ];
+  const m = document.createElement("div");
+  m.id = "file-menu"; m.className = "file-menu";
+  m.innerHTML = items.map(([k, label, cls]) => `<button data-k="${k}" class="${cls || ""}">${esc(label)}</button>`).join("");
+  island.appendChild(m);
+  const ir = island.getBoundingClientRect();
+  const mw = m.offsetWidth, mh = m.offsetHeight;
+  m.style.left = Math.max(6, Math.min(ir.width - mw - 6, e.clientX - ir.left)) + "px";
+  m.style.top = Math.max(6, Math.min(ir.height - mh - 6, e.clientY - ir.top)) + "px";
+  const DONE = { copyimage: "Imagen copiada", copyfile: "Archivo copiado", copypath: "Ruta copiada", toshelf: "En el Estante" };
+  m.querySelectorAll("button").forEach((b) => (b.onclick = async (ev) => {
+    ev.stopPropagation();
+    const k = b.dataset.k;
+    closeFileMenu();
+    if (k === "open") return act({ a: "openfile", area: f.area, name: f.name });
+    if (k === "delete") { await fetch(`/api/files/${f.area}/${encodeURIComponent(f.name)}`, { method: "DELETE" }); return poll1(); }
+    let ok = false;
+    try { ok = (await act({ a: "fileaction", area: f.area, name: f.name, how: k }).then((r) => r.json())).ok; } catch {}
+    if (DONE[k] || !ok) {
+      tile.dataset.flash = ok ? (DONE[k] || "Hecho") : "No se pudo";
+      tile.classList.add("flash");
+      setTimeout(() => tile.classList.remove("flash"), 1300);
+    }
+    if (k === "toshelf") poll1();
+  }));
+}
+document.addEventListener("mousedown", (e) => { if (!e.target.closest || !e.target.closest("#file-menu")) closeFileMenu(); }, true);
+window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeFileMenu(); });
+window.addEventListener("blur", closeFileMenu);
 const rxFiles = () => (S.receivedFiles || []).slice().sort((x, y) => (y.mtime || 0) - (x.mtime || 0)).slice(0, 20).map((f) => ({ ...f, area: "received" }));
 function renderShelf() {
   /* Lo que llega del móvil (carpeta Recibidos) sale aquí arriba, marcado «Del móvil» */
