@@ -275,9 +275,7 @@ function showInstall() {
   $("#install-body").innerHTML =
     `<p class="sub">${en ? "To use Nega on your phone you have to add it to the Home Screen first. Then open it from its icon: full screen, like an app." : "Para usar Nega en el móvil hay que ponerla antes en la pantalla de inicio. Después ábrela desde su icono: a pantalla completa, como una app."}</p>` +
     `<div class="steps">${steps.map((s, i) => `<div class="step"><b class="n">${i + 1}</b>${s}</div>`).join("")}</div>` +
-    codeHtml +
-    `<p class="sub" style="margin-top:14px"><a href="#" id="install-trust" style="color:inherit">${en ? "Seeing a “not secure” warning, or an “N” instead of the logo? Install the home certificate first." : "¿Te sale «sitio no seguro» o una «N» en vez del logo? Instala antes el certificado de casa."}</a></p>`;
-  $("#install-trust").onclick = (e) => { e.preventDefault(); trustSheet(); };
+    codeHtml;
   $("#install-native-txt").textContent = en ? "Install Nega" : "Instalar Nega";
   $("#install-foot").textContent = en
     ? "Nega only works from its Home Screen icon: in the browser it cannot open full screen or use the camera."
