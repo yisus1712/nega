@@ -195,6 +195,15 @@ class Server:
         self._disp_cache = {"t": 0.0, "val": []}
         self._stats_demand_until = 0.0
         self.notifs = notif.Watcher(self._on_notif)
+        try:
+            self.notifs.cleared_at = float(self.store.config.get("notifs_cleared_at", 0) or 0)
+        except (TypeError, ValueError):
+            pass
+
+        def _save_cleared(t):
+            self.store.config["notifs_cleared_at"] = t
+            self.store.save_config()
+        self.notifs.on_clear = _save_cleared
         self.unread = {}
         self._last_locks = system.key_locks()
         self.quit_requested = False

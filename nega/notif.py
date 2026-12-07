@@ -58,6 +58,9 @@ class Watcher:
         self.listener = None
         self._denied_at = 0.0
         self._custom_seq = 0
+        # «Borrar todo»: lo que Windows tenga de antes de este momento ya no se vuelve a enseñar
+        self.cleared_at = 0.0
+        self.on_clear = None
 
     async def poll(self):
         if not HAVE:
@@ -88,8 +91,8 @@ class Watcher:
             self.seen.add(nid)
             if len(self.seen) > 2000:
                 self.seen = set(list(self.seen)[-1000:])
-            if self.first or private:
-                continue  # no anunciar ni guardar si bloqueado/presentación
+            if private:
+                continue  # no guardar si bloqueado/presentación
             try:
                 info = n.app_info
                 app = (info.display_info.display_name or "").strip()
@@ -122,15 +125,20 @@ class Watcher:
                     ts = ct.timestamp()
             except Exception:
                 pass
+            if ts <= self.cleared_at:
+                continue
             item = {"id": nid, "app": app, "aumid": aumid, "icon": key if _icons.get(key) else None,
                     "title": texts[0] if texts else app, "body": " · ".join(texts[1:])[:300],
                     "time": ts}
             fresh.append(item)
+        was_first = self.first
         self.first = False
         if fresh:
+            fresh.sort(key=lambda it: it["time"])
             self.items = (fresh[::-1] + self.items)[:40]
-            for it in fresh:
-                await self.on_new(it)
+            if not was_first:   # lo que ya estaba al abrir Nega se lista, pero no salta en la isla
+                for it in fresh:
+                    await self.on_new(it)
 
     async def push_custom(self, app: str, title: str, body: str = "", *, test: bool = False):
         self._custom_seq += 1
@@ -149,8 +157,15 @@ class Watcher:
         return it
 
     def clear(self):
+        # Antes también se olvidaba qué avisos se habían visto y, en la siguiente lectura,
+        # todos los que seguían en Windows volvían a aparecer (y a saltar en la isla).
         self.items = []
-        self.seen.clear()
+        self.cleared_at = time.time()
+        if self.on_clear:
+            try:
+                self.on_clear(self.cleared_at)
+            except Exception:
+                pass
 
 
 def icon(key):
