@@ -674,6 +674,7 @@ class Server:
             dock_fg_big = await loop.run_in_executor(None, taskbar.has_maximized_window, dock_mon_pt)
         else:
             dock_fg_big = bool(self.state.get("fgBig", False))
+        fg_full_front = await loop.run_in_executor(None, taskbar.foreground_fullscreen)
         active = next((w for w in wins if w.get("active")), None)
         if active:
             name = Path(active["exe"]).stem.lower().replace(".root", "")
@@ -710,6 +711,7 @@ class Server:
                                   "glassColor": cfg.get("glass_color", "#ffffff"),
                                   "fgBig": bool(dock_fg_big),
                                   "fgFull": bool(self.state.get("fgFull", False)),
+                                  "fgFullFront": bool(fg_full_front),
                                   "timers": self.timers, "activities": self.state.get("activities", []),
                                   "obs": self.state.get("obs", {}),
                                   "sensors": self.state.get("sensors", {}),

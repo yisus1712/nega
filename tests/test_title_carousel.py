@@ -71,3 +71,13 @@ class LyricsViewContract(unittest.TestCase):
         self.assertIn('<span class="lbg">', self.js)
         self.assertIn(".m-lyrics.synced .l .lbg", self.css)
 
+
+
+class DockFullscreenEdgeContract(unittest.TestCase):
+    """Con un juego o vídeo a pantalla completa delante, el borde no despliega la barra."""
+
+    def test_edge_reveal_respects_fullscreen_front(self):
+        dock = (ROOT / "web" / "dock" / "index.html").read_text(encoding="utf-8")
+        server = (ROOT / "nega" / "server.py").read_text(encoding="utf-8")
+        self.assertIn("if (!D.fgFullFront) revealDock()", dock)
+        self.assertIn('"fgFullFront": bool(fg_full_front)', server)

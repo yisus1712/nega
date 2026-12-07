@@ -610,12 +610,16 @@ $("#dock").addEventListener("mousemove", (e) => {
   wakeMag();
 });
 $("#dock").addEventListener("mouseenter", revealDock);
-$("#dock-edge").addEventListener("mouseenter", revealDock);
-$("#dock-edge").addEventListener("pointerenter", revealDock);
-$("#dock-edge").addEventListener("mousemove", revealDock);
+/* Con una app a pantalla completa delante (un juego en ventana sin bordes, un vídeo) el borde
+   no despliega la barra, igual que la de Windows: en un juego, al mirar hacia abajo el ratón
+   llega al borde y la barra saltaba encima de la partida. */
+const edgeReveal = () => { if (!D.fgFullFront) revealDock(); };
+$("#dock-edge").addEventListener("mouseenter", edgeReveal);
+$("#dock-edge").addEventListener("pointerenter", edgeReveal);
+$("#dock-edge").addEventListener("mousemove", edgeReveal);
 $("#dock-edge").addEventListener("mouseleave", () => scheduleDockHide(360));
 if (host.onDockEdge) host.onDockEdge((inside) => {
-  if (inside) revealDock();
+  if (inside) edgeReveal();
   else if (!hasDockHoverOrPopup()) scheduleDockHide(200);
 });
 $("#dock").addEventListener("mouseleave", () => {

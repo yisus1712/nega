@@ -1419,6 +1419,21 @@ def _top_non_nega_big():
     return has_maximized_window()
 
 
+def foreground_fullscreen():
+    """True si la ventana en primer plano ocupa su monitor entero sin bordes (un juego en
+    ventana sin bordes, un vídeo a pantalla completa). Solo mira la de delante: una ventana a
+    pantalla completa que se quedó detrás no cuenta."""
+    try:
+        h = u32.GetForegroundWindow()
+        if not h:
+            return False
+        hmon = u32.MonitorFromWindow(h, 2)
+        st, _is_max, is_full, _exe_name = _inspect_window_candidate(h, hmon, _mon_rect(hmon), h)
+        return st == "ok" and bool(is_full)
+    except Exception:
+        return False
+
+
 def foreground_info(mon_pt=None):
     """Devuelve (has_max_on_monitor, is_fullscreen, exe_name) por monitor de forma independiente y determinista."""
     import time as _t
