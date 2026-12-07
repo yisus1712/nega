@@ -3135,6 +3135,22 @@ class Server:
             self._notify_cfg()
             return {"ok": False, "lanEnabled": False, "error": str(e)[:140]}
 
+    async def _lan_startup(self):
+        """Abre el acceso del móvil al arrancar. Tras un reinicio o una actualización el Nega anterior
+        puede tener el puerto ocupado unos segundos: se reintenta, y si aun así falla NO se apaga la
+        opción (antes se guardaba desactivada y el móvil dejaba de conectar para siempre)."""
+        last = None
+        for _ in range(15):
+            try:
+                await self._ensure_lan_listening()
+                await self._start_cam_site()
+                self._notify_cfg()
+                return
+            except Exception as e:
+                last = e
+                await asyncio.sleep(2.0)
+        print(f"no se pudo abrir el acceso del móvil al arrancar: {last}", file=sys.stderr)
+
     async def _ensure_lan_listening(self):
         if not self.store.config.get("lan_enabled", False):
             return
@@ -3268,12 +3284,7 @@ class Server:
         self._runner = runner
         self._site = site
         if self.store.config.get("lan_enabled", False):
-            try:
-                await self._ensure_lan_listening()
-                await self._start_cam_site()
-            except Exception:
-                self.store.config["lan_enabled"] = False
-                self.store.save_config()
+            self.loop.create_task(self._lan_startup())
         self.loop.create_task(self.ticker())
         self.loop.create_task(self._heartbeat_loop())
         self.loop.create_task(self.notif_loop())
