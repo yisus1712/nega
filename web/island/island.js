@@ -866,6 +866,7 @@ function apply() {
     if (tab === "remind") renderTimers();
     if (tab === "widgets") renderWidgets(false);
     if (tab === "shelf") renderShelf();
+    if (tab === "launcher") renderLauncher();
     if (tab === "settings") renderSettings();
     if (tab === "phone") renderPhoneLite();
   }
@@ -2697,21 +2698,38 @@ if ($("#call-cam-btn")) $("#call-cam-btn").onclick = async () => {
 if ($("#call-cam-close")) $("#call-cam-close").onclick = stopCallCam;
 
 /* ---------- lanzador 6 espacios ---------- */
+let launcherSig = "";
 function renderLauncher() {
   const el = $("#launcher-grid");
   if (!el) return;
   const slots = S.launcherSlots || [];
+  /* se repinta cuando cambian los accesos en Ajustes (antes solo al entrar en la pestaña, y salía «Vacío») */
+  const sig = JSON.stringify(slots);
+  if (sig === launcherSig && el.childElementCount) return;
+  launcherSig = sig;
   el.innerHTML = Array.from({ length: 6 }, (_, i) => {
     const s = slots[i] || {};
     const pth = (s.path || "").trim();
-    const nm = (s.label || "").trim() || (pth ? pth.split(/[\\/]/).pop().replace(/\.exe$/i, "") : `Espacio ${i + 1}`);
-    if (!pth) return `<button class="lslot empty-slot" data-lslot="${i}"><b>${esc(nm)}</b><span class="muted small">Vacío</span></button>`;
     const isUrl = /^https?:\/\//i.test(pth);
-    return `<button class="lslot" data-lslot="${i}">${isUrl ? '<span style="font-size:18px">🌐</span>' : `<img src="/api/appicon?p=${encodeURIComponent(pth)}" onerror="this.style.display='none'">`}<b>${esc(nm)}</b></button>`;
+    let auto = "";
+    if (pth) {
+      if (isUrl) { try { auto = new URL(pth).hostname.replace(/^www\./, "").split(".")[0]; auto = auto.charAt(0).toUpperCase() + auto.slice(1); } catch {} }
+      else auto = pth.split(/[\\/]/).pop().replace(/\.(exe|lnk|url)$/i, "");
+    }
+    const nm = (s.label || "").trim() || auto || `Espacio ${i + 1}`;
+    if (!pth) return `<button class="lslot empty-slot" data-lslot="${i}"><b>${esc(nm)}</b><span class="muted small">Vacío</span></button>`;
+    /* webs: su propio icono (lo descarga Nega de la web y lo guarda); si no hay, la inicial */
+    const src = isUrl ? `/api/favicon?slot=${i}&v=${encodeURIComponent(pth)}` : `/api/appicon?p=${encodeURIComponent(pth)}`;
+    return `<button class="lslot" data-lslot="${i}" title="${esc(pth)}"><span class="lico"><img src="${src}" alt=""><i>${esc(nm.charAt(0).toUpperCase())}</i></span><b>${esc(nm)}</b></button>`;
   }).join("");
+  $$(".lico img", el).forEach((im) => {
+    im.onload = () => im.parentElement.classList.add("ok");
+    im.onerror = () => { im.style.display = "none"; };
+  });
   $$("[data-lslot]", el).forEach((b) => (b.onclick = () => {
     const i = +b.dataset.lslot;
-    if (!(slots[i] && slots[i].path)) { if (host.openSettings) host.openSettings(); return; }
+    const cur = (S.launcherSlots || [])[i];
+    if (!(cur && cur.path)) { if (host.openSettings) host.openSettings(); return; }
     setOpen(false);
     act({ a: "launcher_run", slot: i });
   }));

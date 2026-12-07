@@ -876,12 +876,22 @@ const widgetPreview = (id) => {
   const slots = Array.from({ length: 6 }, (_, i) => ({ label: (rawSlots[i] && rawSlots[i].label) || "", path: (rawSlots[i] && rawSlots[i].path) || "" }));
   if (!$$("#launcher-list [data-lsidx]").some((el) => document.activeElement === el) && !unchanged("lslots", slots)) {
     $("#launcher-list").innerHTML = slots.map((sl, i) => `<div class="li"><span class="mono" style="width:22px">#${i + 1}</span><input data-lsidx="${i}" data-f="label" value="${esc(sl.label)}" placeholder="Nombre" style="width:120px"><input data-lsidx="${i}" data-f="path" value="${esc(sl.path)}" placeholder="C:\\ruta\\app.exe o https://..." style="flex:1"></div>`).join("");
-    $$("#launcher-list [data-lsidx]").forEach((inp) => (inp.onchange = async () => {
-      const idx = +inp.dataset.lsidx;
-      const next = Array.from({ length: 6 }, (_, i) => ({ label: (rawSlots[i] && rawSlots[i].label) || "", path: (rawSlots[i] && rawSlots[i].path) || "" }));
-      next[idx][inp.dataset.f] = inp.value.trim();
-      await act({ a: "set", key: "launcher_slots", value: next }); load();
-    }));
+    /* Se guarda lo que hay escrito en TODAS las casillas (antes se mezclaba con una copia vieja y
+       al escribir la dirección se podía perder el nombre) y se guarda solo al dejar de teclear. */
+    const saveSlots = async () => {
+      clearTimeout(saveSlots.t);
+      const next = Array.from({ length: 6 }, () => ({ label: "", path: "" }));
+      $$("#launcher-list [data-lsidx]").forEach((x) => { next[+x.dataset.lsidx][x.dataset.f] = x.value.trim(); });
+      next.forEach((sl) => {
+        // «youtube.com» o «www.youtube.com» → web
+        if (sl.path && !/^[a-z]+:/i.test(sl.path) && !/^[\\\/%.]/.test(sl.path) && !/\.(exe|lnk|bat|cmd|url|msc|cpl|ps1)$/i.test(sl.path) && /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(sl.path)) sl.path = "https://" + sl.path;
+      });
+      await act({ a: "set", key: "launcher_slots", value: next });
+    };
+    $$("#launcher-list [data-lsidx]").forEach((inp) => {
+      inp.oninput = () => { clearTimeout(saveSlots.t); saveSlots.t = setTimeout(saveSlots, 700); };
+      inp.onchange = async () => { await saveSlots(); load(); };
+    });
   }
 
   // Reglas por app

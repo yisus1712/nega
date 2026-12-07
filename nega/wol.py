@@ -6,6 +6,7 @@ import re
 import selectors
 import socket
 import subprocess
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -58,11 +59,31 @@ def fast_startup_enabled() -> bool:
 def primary_network_info(force: bool = False) -> dict:
     """Detecta IP local, broadcast, MAC real del adaptador activo y estado de Inicio rápido."""
     now = time.time()
-    if not force and _NET_CACHE["val"] and now - _NET_CACHE["t"] < 15.0:
+    if not force and _NET_CACHE["val"]:
+        # Preguntar a Windows tarda 1-4 s (PowerShell): con un dato guardado se responde ya
+        # y, si es viejo, se actualiza aparte. Antes el QR y la app del móvil esperaban esos segundos.
+        if now - _NET_CACHE["t"] >= 15.0 and not _NET_CACHE.get("busy"):
+            _NET_CACHE["busy"] = True
+
+            def _refresh():
+                try:
+                    _detect(time.time())
+                finally:
+                    _NET_CACHE["busy"] = False
+            threading.Thread(target=_refresh, daemon=True).start()
         out = dict(_NET_CACHE["val"])
         out["fastStartup"] = fast_startup_enabled()
         return out
+    return _detect(now)
 
+
+def warm():
+    """Rellena el dato de red en segundo plano al arrancar, para que nadie espere luego."""
+    if not _NET_CACHE["val"]:
+        threading.Thread(target=lambda: _detect(time.time()), daemon=True).start()
+
+
+def _detect(now: float) -> dict:
     info = {
         "interface": "",
         "ip": "",

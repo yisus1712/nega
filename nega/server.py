@@ -3035,6 +3035,29 @@ class Server:
             raise web.HTTPNotFound()
         return web.Response(body=data, content_type="image/png", headers={"Cache-Control": "max-age=86400"})
 
+    async def api_favicon(self, req):
+        """Icono de la web de un acceso del Lanzador. Solo de las URLs que hay en el Lanzador
+        (por número de espacio), nunca de una dirección que llegue en la petición."""
+        self.require_perm(req, "control")
+        try:
+            idx = int(req.query.get("slot", "-1"))
+        except ValueError:
+            raise web.HTTPNotFound()
+        slots = self.store.config.get("launcher_slots") or []
+        url = (slots[idx].get("path") or "").strip() if 0 <= idx < len(slots) else ""
+        if not url.lower().startswith(("http://", "https://")):
+            raise web.HTTPNotFound()
+        from . import favicon
+        from .store import APPDATA
+        data, kind = await favicon.get(url, APPDATA / "favicons")
+        if not data:
+            raise web.HTTPNotFound()
+        return web.Response(body=data, content_type=kind, headers={
+            "Cache-Control": "max-age=86400",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+        })
+
     async def api_notif_icon(self, req):
         self.guard(req)
         data = notif.icon(req.match_info["key"])
@@ -3134,6 +3157,7 @@ class Server:
         r.add_get("/api/tile", self.api_tile_ingest)
         r.add_post("/api/tile", self.api_tile_ingest)
         r.add_get("/api/appicon", self.api_appicon)
+        r.add_get("/api/favicon", self.api_favicon)
         r.add_get("/api/apps", self.api_apps)
         r.add_static("/island-static/", WEB / "island")
         r.add_static("/panel-static/", WEB / "panel")
@@ -3408,6 +3432,10 @@ class Server:
         self._site = site
         if self.store.config.get("lan_enabled", False):
             self.loop.create_task(self._lan_startup())
+        try:
+            wol.warm()   # dato de red listo antes de que se abra el QR o conecte el móvil
+        except Exception:
+            pass
         self.loop.create_task(self.ticker())
         self.loop.create_task(self._heartbeat_loop())
         self.loop.create_task(self.notif_loop())

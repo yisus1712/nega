@@ -799,7 +799,11 @@ section[data-pane="music"] .music, section[data-pane="music"] .m-bottom { displa
 .lslot:hover:not(.empty-slot) { background: rgba(255,255,255,.13); }
 .lslot:active:not(.empty-slot) { transform: scale(.96); }
 .lslot.empty-slot { opacity: .42; cursor: default; border: 1px dashed rgba(255,255,255,.14); background: transparent; }
-.lslot img { width: 24px; height: 24px; object-fit: contain; border-radius: 6px; }
+.lslot .lico { position: relative; width: 28px; height: 28px; display: grid; place-items: center; }
+.lslot .lico img { position: absolute; inset: 0; width: 28px; height: 28px; object-fit: contain; border-radius: 7px; opacity: 0; transition: opacity .15s; }
+.lslot .lico.ok img { opacity: 1; }
+.lslot .lico i { font-style: normal; font-weight: 700; font-size: 14px; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: rgba(255,255,255,.12); }
+.lslot .lico.ok i { visibility: hidden; }
 .lslot b { font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* HUD gamer compacto */
