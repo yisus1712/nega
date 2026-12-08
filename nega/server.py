@@ -2604,6 +2604,31 @@ class Server:
         elif a == "set_device_perm":
             ok_p = self.store.set_device_perm(d.get("id"), str(d.get("perm") or ""), bool(d.get("value")))
             return web.json_response({"ok": bool(ok_p)})
+        elif a == "open_settings":
+            target = {
+                "sound": "ms-settings:sound",
+                "network-wifi": "ms-settings:network-wifi",
+                "network-status": "ms-settings:network-status",
+                "network-ethernet": "ms-settings:network-ethernet",
+            }.get(str(d.get("what") or ""))
+            if target:
+                try:
+                    os.startfile(target)
+                except Exception:
+                    pass
+        elif a == "win_panel":
+            # Plan B: bajar un momento las ventanas de Nega para que el panel nativo salga delante.
+            await asyncio.get_running_loop().run_in_executor(None, taskbar.lower_nega_windows, 1800)
+            if str(d.get("what") or "") == "network":
+                try:
+                    os.startfile("ms-availablenetworks:")
+                except Exception:
+                    try:
+                        os.startfile("ms-settings:network-status")
+                    except Exception:
+                        pass
+            else:
+                winput.combo("win+a")
         elif a in ("volume", "mute", "mic", "timer", "untimer", "key", "macro"):
             await self.handle({"t": a, **{k: v for k, v in d.items() if k != "a"}},
                               dev={"id": "local", "name": "Este PC",

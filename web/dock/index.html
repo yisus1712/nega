@@ -228,6 +228,8 @@
   .netacts { display: flex; gap: 6px; }
   .netacts button { flex: 1; padding: 6px 8px; border-radius: 8px; font-size: 11px; background: rgba(255,255,255,.08); text-align: center; }
   .netacts button:hover { background: rgba(255,255,255,.15); }
+  .winpanel { width: 100%; padding: 7px 9px; border-radius: 8px; font-size: 11px; text-align: center; background: rgba(255,255,255,.1); }
+  .winpanel:hover { background: rgba(255,255,255,.18); }
   @font-face { font-family: Nunito; src: url("/static/fonts/nunito.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
   @font-face { font-family: Quicksand; src: url("/static/fonts/quicksand.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
   @font-face { font-family: Comfortaa; src: url("/static/fonts/comfortaa.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
@@ -1266,10 +1268,42 @@ $("#net").onmouseenter = () => { tip($("#net"), D.net === "Ethernet" ? "Conectad
 $("#net").onmouseleave = () => tip(null);
 $("#net").onclick = () => {
   stopPeek(); hidePreviews(); closePopups(); tip(null);
-  act({ a: "key", k: "win+a" });
+  openNetPop();
 };
 
+/* ---------- panel de red propio ---------- */
+async function openNetPop() {
+  const np = $("#netpop");
+  let d = {};
+  try { d = await fetch("/api/local/net").then((r) => r.json()); } catch {}
+  const rows = (d.adapters || []).slice(0, 3).map((a) => {
+    const nm = a.kind === "wifi" ? (d.wifiSsid ? `Wi-Fi · ${d.wifiSsid}` : "Wi-Fi") : (a.kind === "ethernet" ? "Ethernet" : a.name);
+    return `<div class="netcard ${a.up ? "up" : ""}"><i></i><div><b>${esc(nm)}</b><span>${a.up ? esc(a.ip || "Conectado") : "Sin conexión"}</span></div></div>`;
+  }).join("");
+  np.innerHTML = `<div class="p-k">Conexión</div>${rows || `<div class="netcard"><i></i><div><b>${esc(D.net || "Sin red")}</b><span>Sin adaptadores</span></div></div>`}
+    <div class="netacts"><button id="np-wifi">Wi-Fi</button><button id="np-net">Red e Internet</button></div>
+    <button class="winpanel" id="np-win">Abrir panel de Windows</button>`;
+  $("#np-wifi").onclick = () => act({ a: "open_settings", what: "network-wifi" });
+  $("#np-net").onclick = () => act({ a: "open_settings", what: "network-status" });
+  $("#np-win").onclick = () => { closePopups(); act({ a: "win_panel", what: "network" }); };
+  openPop("#netpop", $("#net"), 270);
+}
+
 /* ---------- mezclador de Volumen + dispositivos de salida ---------- */
+function openPop(sel, anchor, w) {
+  const el = $(sel);
+  closePopups(sel.slice(1));
+  el.classList.remove("out");
+  el.classList.add("on");
+  if (anchor) {
+    const r = anchor.getBoundingClientRect();
+    const width = Math.min(innerWidth - 16, w || el.offsetWidth || 280);
+    el.style.left = Math.max(8, Math.min(innerWidth - width - 8, Math.round(r.left + r.width / 2 - width / 2))) + "px";
+    el.style.bottom = Math.max(8, Math.min(innerHeight - 80, Math.round(innerHeight - r.top + 8))) + "px";
+  }
+  shape();
+}
+
 async function openVolPop() {
   const vp = $("#volpop");
   const mx = await fetch("/api/local/audio_mixer").then((x) => x.json()).catch(() => ({ devices: [], apps: [] }));
@@ -1295,12 +1329,14 @@ async function openVolPop() {
       </div>`
     ).join("");
   }
+  html += `<button class="winpanel" id="vp-win">Abrir panel de Windows</button>`;
   vp.innerHTML = html;
   $("#vp-mute").onclick = async () => { await act({ a: "mute" }); await poll1(); openVolPop(); };
   $("#vp-sl").oninput = (e) => {
     const v = +e.target.value; e.target.style.setProperty("--p", v + "%"); $("#vp-pct").textContent = v + "%";
     clearTimeout(e.target._t); e.target._t = setTimeout(() => act({ a: "volume", v }).then(poll1), 45);
   };
+  $("#vp-win").onclick = () => { closePopups(); act({ a: "win_panel", what: "volume" }); };
   vp.querySelectorAll("[data-dev]").forEach((b) => (b.onclick = async () => {
     await act({ a: "audio_device", id: b.dataset.dev }); await poll1(); openVolPop();
   }));
@@ -1316,13 +1352,13 @@ async function openVolPop() {
     mb.innerHTML = nextMute ? SPK_OFF : SPK_ON;
     await act({ a: "app_mute", pid, muted: nextMute });
   }));
-  shape();
+  openPop("#volpop", $("#vol"), 310);
 }
 $("#vol").onmouseenter = () => { tip($("#vol"), volText()); };
 $("#vol").onmouseleave = () => tip(null);
 $("#vol").onclick = () => {
   stopPeek(); hidePreviews(); closePopups(); tip(null);
-  act({ a: "key", k: "win+a" });
+  openVolPop();
 };
 $("#vol").onauxclick = (e) => { if (e.button === 1) act({ a: "mute" }).then(poll1); };
 $("#vol").addEventListener("wheel", (e) => { e.preventDefault(); const v = Math.max(0, Math.min(100, ((D.audio || {}).volume || 0) + (e.deltaY < 0 ? 4 : -4))); D.audio = { ...(D.audio || {}), volume: v }; act({ a: "volume", v }); tip($("#vol"), volText()); }, { passive: false });

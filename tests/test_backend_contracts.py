@@ -29,6 +29,18 @@ class BackendLogicTests(unittest.TestCase):
         self.assertFalse(res_flag["ok"])
         self.assertIsNone(res_flag["ms"])
 
+    def test_dock_uses_own_panels_with_native_fallback(self):
+        dock = (ROOT / "web" / "dock" / "index.html").read_text(encoding="utf-8")
+        server_src = (ROOT / "nega" / "server.py").read_text(encoding="utf-8")
+        taskbar_src = (ROOT / "nega" / "taskbar.py").read_text(encoding="utf-8")
+        self.assertIn('id="vp-win"', dock)
+        self.assertIn('id="np-win"', dock)
+        self.assertIn("openVolPop();", dock)
+        self.assertIn("openNetPop();", dock)
+        self.assertIn('a == "win_panel"', server_src)
+        self.assertIn("ms-availablenetworks:", server_src)
+        self.assertIn("def lower_nega_windows", taskbar_src)
+
     def test_lrc_multitimestamp_parser(self):
         lrc = "[00:10.50][00:40.00]Coro principal\n[00:15.2]Segunda linea"
         parsed = lyrics.parse(lrc)

@@ -1567,6 +1567,50 @@ def _is_nega(h):
     return v in ("Nega", "Nega — Ajustes") or v.startswith(("Nega ·", "Nega -"))
 
 
+def lower_nega_windows(ms=1800):
+    """Baja un momento las ventanas de Nega para que el panel nativo de Windows (Quick Settings,
+    flyout de red) salga delante. Vuelve a subirlas sola. Devuelve cuántas bajó."""
+    import threading
+    import time as _t
+    try:
+        u32.SetWindowPos.argtypes = (wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, ctypes.c_int, wt.UINT)
+        u32.SetWindowPos.restype = wt.BOOL
+    except Exception:
+        pass
+    wins = []
+
+    def cb(h, _):
+        try:
+            if u32.IsWindowVisible(h) and _is_nega(h):
+                wins.append(h)
+        except Exception:
+            pass
+        return True
+
+    u32.EnumWindows(WNDENUMPROC(cb), 0)
+    if not wins:
+        return 0
+    flags = 0x0001 | 0x0002 | 0x0010  # NOSIZE | NOMOVE | NOACTIVATE
+    for h in wins:
+        try:
+            u32.SetWindowPos(h, wt.HWND(-2), 0, 0, 0, 0, flags)  # HWND_NOTOPMOST
+        except Exception:
+            pass
+
+    def back():
+        _t.sleep(max(0.2, ms / 1000.0))
+        for h in wins:
+            try:
+                if u32.IsWindow(h):
+                    u32.SetWindowPos(h, wt.HWND(-1), 0, 0, 0, 0, flags)  # HWND_TOPMOST
+            except Exception:
+                pass
+
+    threading.Thread(target=back, daemon=True, name="nega-lower").start()
+    return len(wins)
+
+
 # ---------- la barra de Nega como "AppBar": Windows le reserva su hueco de verdad ----------
 ABM_NEW, ABM_REMOVE, ABM_QUERYPOS, ABM_SETPOS, ABE_BOTTOM = 0, 1, 2, 3, 3
 _appbar = {"hwnd": None}
