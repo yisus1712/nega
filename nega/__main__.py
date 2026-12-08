@@ -348,8 +348,7 @@ def main():
             if path:
                 try:
                     if path.startswith(("http://", "https://")):
-                        import webbrowser
-                        webbrowser.open(path)
+                        system.open_url(path)
                     else:
                         os.startfile(os.path.expandvars(path))
                 except Exception:

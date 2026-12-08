@@ -39,6 +39,34 @@
   aside button.grp.on::after { display: none; }
   aside button[data-s]:not(.in-group) { display: none; }
   aside button[data-s="update"], aside button[data-s="about"] { display: flex; }
+  aside .navitem { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 11px; color: rgba(235,238,242,.72); text-align: left; }
+  aside .navitem:hover { background: rgba(255,255,255,.05); color: var(--text); }
+  aside .navitem.on { background: rgba(255,255,255,.08); color: #fff; }
+  aside .navitem.on::after { content: ""; margin-left: auto; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+  aside .navitem .nvi { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex: none; background: rgba(255,255,255,.055); }
+  aside .navitem.on .nvi { background: #f2f3f5; }
+  aside .navitem.on .nvi svg { stroke: #0a0a0b; }
+  aside .navitem .nvt { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  aside .navitem .nvt b { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  aside .navitem .nvt small { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .filterbar { display: none !important; }
+  .subnav { border-bottom: 1px solid var(--line); padding-bottom: 9px; }
+  .subnav button { transition: background .15s, border-color .15s, color .15s; }
+  .subnav button:active { transform: scale(.98); }
+  details.adv { margin: 14px 0 4px; border: 1px solid var(--line); border-radius: 13px; background: rgba(20,21,24,.55); }
+  details.adv > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 12px 14px; color: var(--muted); font-size: 12px; font-weight: 600; }
+  details.adv > summary::-webkit-details-marker { display: none; }
+  details.adv > summary::after { content: "+"; margin-left: auto; font: 16px Consolas, monospace; color: var(--muted); }
+  details.adv[open] > summary::after { content: "−"; }
+  details.adv > summary b { color: var(--text); font-size: 12.5px; }
+  details.adv > summary span { font-weight: 400; }
+  details.adv .advbody { padding: 0 14px 10px; }
+  details.adv { padding: 0 4px 7px; }
+  details.adv > summary { padding-left: 10px; padding-right: 10px; }
+  details.adv > .kicker { padding: 12px 9px 0; }
+  details.adv > .row, details.adv > .li, details.adv > .list, details.adv > .codebox, details.adv > p { margin-left: 9px; margin-right: 9px; }
+  .cam-unready .cam-setting { display: none !important; }
+  .dupe { display: none !important; }
   .row.qhint, .li.qhint { outline: 2px solid rgba(61,220,151,.65); outline-offset: 3px; border-radius: 10px; transition: outline-color .2s; }
   aside .results { position: sticky; top: 0; z-index: 5; max-height: 42vh; overflow: auto; margin: 6px 0; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: #14161a; box-shadow: 0 12px 30px rgba(0,0,0,.4); }
   aside .results.hidden { display: none; }
@@ -185,8 +213,8 @@
   .agent-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
   .achip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-size: 12px; cursor: pointer; }
   .achip.on { border-color: var(--accent); color: var(--accent); }
-  .subnav { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0 2px; position: sticky; top: 0; z-index: 3; background: var(--bg); padding: 6px 0; }
-  .subnav button { padding: 5px 11px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  .subnav { display: flex; gap: 3px; flex-wrap: wrap; margin: 12px 0 2px; position: sticky; top: 0; z-index: 3; background: var(--bg); padding: 6px 0; }
+  .subnav button { padding: 5px 8px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--muted); font-size: 12px; }
   .subnav button:hover { color: var(--text); border-color: rgba(255,255,255,.22); }
   .subnav button.on { color: var(--text); border-color: rgba(255,255,255,.38); background: #22252b; }
   button:focus-visible, input:focus-visible, select:focus-visible, .wcard:focus-visible { outline: 2px solid #8ecdf7; outline-offset: 2px; }
@@ -209,29 +237,15 @@
   <aside id="nav">
     <input id="q" placeholder="Buscar en los ajustes…" autocomplete="off" spellcheck="false">
     <div class="results hidden" id="qres"></div>
-    <button class="grp" data-g="inicio" type="button">Inicio</button>
-    <button data-s="general"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>General</button>
-    <button class="grp" data-g="apariencia" type="button">Apariencia</button>
-    <button data-s="a11y"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><path d="M5 9h14M12 9v5l-3 7M12 14l3 7"/></svg>Accesibilidad</button>
-    <button data-s="look"><svg viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 0 0 0 20c1 0 1.5-.7 1.5-1.5 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.8.7-1.5 1.5-1.5H16a6 6 0 0 0 6-6c0-5-4.5-8.8-10-8.8z"/></svg>Apariencia</button>
-    <button class="grp" data-g="isla" type="button">Isla</button>
-    <button data-s="island"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="8" y="4" width="8" height="3" rx="1.5" class="fill"/></svg>Isla</button>
-    <button data-s="tabs"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Pestañas</button>
-    <button data-s="widgets"><svg viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 0-10-10"/><path d="M12 6v6l4 2"/></svg>Widgets</button>
-    <button class="grp" data-g="barra" type="button">Barra</button>
-    <button data-s="dock"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 15h18"/></svg>Barra de tareas</button>
-<button data-s="keys"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="13" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 15h10"/></svg>Atajos</button>
-    <button class="grp" data-g="movil" type="button">Móvil</button>
-    <button data-s="phone"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg>Móvil</button>
-    <button class="grp" data-g="sistema" type="button">Sistema</button>
-    <button data-s="calls"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg>Llamadas</button>
-    <button data-s="streaming"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3z"/></svg>Streaming</button>
-    <button data-s="games"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg>Juegos</button>
-    <button data-s="agents"><svg viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></svg>Agentes de IA</button>
-    <button data-s="tools"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>Herramientas</button>
+    <button class="navitem" data-g="general" type="button" aria-label="General"><span class="nvi"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></span><span class="nvt"><b>General</b><small>Arranque, hora y carpetas</small></span></button>
+    <button class="navitem" data-g="aspecto" type="button" aria-label="Aspecto"><span class="nvi"><svg viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 0 0 0 20c1 0 1.5-.7 1.5-1.5 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.8.7-1.5 1.5-1.5H16a6 6 0 0 0 6-6c0-5-4.5-8.8-10-8.8z"/></svg></span><span class="nvt"><b>Aspecto</b><small>Tema, cristal y letras</small></span></button>
+    <button class="navitem" data-g="isla" type="button" aria-label="Isla"><span class="nvi"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="8" y="4" width="8" height="3" rx="1.5" class="fill"/></svg></span><span class="nvt"><b>Isla</b><small>Forma, música y avisos</small></span></button>
+    <button class="navitem" data-g="barra" type="button" aria-label="Barra y escritorio"><span class="nvi"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 15h18"/></svg></span><span class="nvt"><b>Barra y escritorio</b><small>Dock, bandeja y atajos</small></span></button>
+    <button class="navitem" data-g="movil" type="button" aria-label="Móvil"><span class="nvi"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg></span><span class="nvt"><b>Móvil</b><small>Vincular y cámara</small></span></button>
+    <button class="navitem" data-g="sistema" type="button" aria-label="Sistema"><span class="nvi"><svg viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></svg></span><span class="nvt"><b>Sistema</b><small>OBS, juegos y agentes</small></span></button>
     <span style="flex:1"></span>
     <button type="button" class="updsb" id="updsb"><i></i><span id="updsb-tx">Actualización lista</span></button>
-    <div class="grp">Pie</div>
+    <div class="grp">Más</div>
     <button data-s="update"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>Actualizaciones</button>
     <button data-s="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>Acerca de</button>
   </aside>
@@ -265,7 +279,7 @@
     </section>
 
     <section data-s="look">
-      <div class="kicker">Configuración</div><h1>Apariencia</h1>
+      <div class="kicker">Configuración</div><h1>Aspecto</h1>
       <div class="preview">
         <div class="isl" id="pv"><div class="pv-idle" id="pv-idle">22:20</div><div class="tabs"><i class="on"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></i><i class=""><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></i><i class=""><svg viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></svg></i><i class=""><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2"/></svg></i><i class=""><svg viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/></svg></i><i class=""><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></i><i class=""><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M5 3 2 6M19 3l3 3"/></svg></i></div>
           <div class="mus"><div class="art" id="pv-art"></div><div class="t"><b id="pv-title">Neon Harbor</b><span id="pv-artist">Kavi Rao</span></div><div class="ctl"><button id="pv-prev" title="Anterior">⏮</button><button id="pv-play" title="Play/Pausa">⏸</button><button id="pv-next" title="Siguiente">⏭</button></div></div><div class="wave" id="pvwave"></div></div>
@@ -332,7 +346,7 @@
     </section>
 
     <section data-s="dock">
-      <div class="kicker">Configuración</div><h1>Barra de tareas</h1>
+      <div class="kicker">Configuración</div><h1>Barra y ventanas</h1>
       <div class="row"><div><b>Usar la barra de Nega</b><p>Esconde la barra de Windows y usa el dock de Nega.</p></div><button class="sw" data-k="dock"></button></div>
       <div class="row"><div><b>Ocultar la barra de Windows aunque no uses el dock</b><p>Mantiene oculta la barra clásica de Windows incluso con el dock de Nega apagado.</p></div><button class="sw" data-k="hide_taskbar_only"></button></div>
       <div class="row"><div><b>Posición en pantalla</b><p>Borde donde se coloca el dock de Nega.</p></div><div class="seg" data-k="dock_pos"><button data-v="abajo">Abajo</button><button data-v="izquierda">Izquierda</button><button data-v="derecha">Derecha</button></div></div>
@@ -368,7 +382,7 @@
     </section>
 
     <section data-s="tabs">
-      <div class="kicker">Configuración</div><h1>Pestañas</h1>
+      <div class="kicker">Configuración</div><h1>Contenido y avisos</h1>
       <div class="kicker">Notificaciones</div>
       <div class="row"><div><b>Avisos de Windows en la isla</b><p>Muestra toast emergentes en la isla (incluso con ventanas maximizadas).</p></div><button class="sw" data-k="notif_island"></button></div>
       <div class="row"><div><b>No molestar</b><p>Los avisos se guardan en la lista pero no saltan en la isla.</p></div><button class="sw" data-k="notif_dnd"></button></div>
@@ -400,12 +414,11 @@
       <p style="color:var(--muted);margin-bottom:8px">Elige hasta <b>4 widgets activos</b> para mostrar en la cuadrícula 2×2 de la isla.</p>
       <div class="wgrid" id="wgrid"></div>
       <div class="kicker">Formato, reloj y tiempo</div>
-      <div class="row"><div><b>Formato de hora</b><p>Afecta a la isla, barra y widgets.</p></div><div class="seg" data-k="clock"><button data-v="sistema">Sistema</button><button data-v="12">12 h (AM/PM)</button><button data-v="24">24 h</button></div></div>
       <div class="row"><div><b>Ciudad del tiempo</b><p id="wcity">Sin ciudad</p></div><div style="display:flex;gap:6px"><input id="wq" placeholder="Ciudad…" style="width:160px"><button class="btn light" id="wset">Guardar</button><button class="btn" id="wgeo">Usar mi ubicación</button></div></div>
       <div class="row"><div><b>Estilo del widget Tiempo</b><p>Minimalista oscuro o tarjeta colorida según el clima.</p></div><div class="seg" data-k="weather_style"><button data-v="minimo">Mínimo</button><button data-v="colorido">Colorido</button></div></div>
       <div class="row"><div><b>Unidad de temperatura</b><p>Celsius o Fahrenheit.</p></div><div class="seg" data-k="temp_unit"><button data-v="C">Celsius (°C)</button><button data-v="F">Fahrenheit (°F)</button></div></div>
-      <div class="row"><div><b>Segunda ciudad (Reloj mundial)</b><p></p></div><select id="c1"></select></div>
-      <div class="row"><div><b>Tercera ciudad</b><p></p></div><select id="c2"></select></div>
+      <div class="row"><div><b>Segunda ciudad (Reloj mundial)</b><p>Elige la zona horaria que quieres ver junto a la tuya.</p></div><select id="c1"></select></div>
+      <div class="row"><div><b>Tercera ciudad</b><p>Añade otra zona horaria si trabajas con más países.</p></div><select id="c2"></select></div>
       <div class="kicker">Configuración de widgets</div>
       <div class="row"><div><b>Duración de Enfoque</b><p>Minutos por defecto.</p></div><div class="rng"><input type="range" id="fmin" min="5" max="90" step="5"><span class="mono" id="fminv"></span></div></div>
       <div class="row"><div><b>Descanso sugerido</b><p>Minutos de pausa al finalizar enfoque.</p></div><div class="rng"><input type="range" id="bmin" min="1" max="30"><span class="mono" id="bminv"></span></div></div>
@@ -427,15 +440,19 @@
     </section>
 
     <section data-s="streaming">
-      <div class="kicker">Directos</div><h1>Streaming y OBS</h1>
-      <div class="row"><div><b>OBS WebSocket en vivo</b><p id="obsstate">Detecta automáticamente la config local de OBS Studio (puerto 4455). Muestra REC/LIVE y escenas en la isla y la barra.</p></div><button class="sw" data-k="obs_on"></button></div>
-      <div class="row"><div><b>Dirección WebSocket personalizada</b><p>Déjalo vacío para leer la configuración automática de OBS.</p></div><input id="obs_url" style="width:230px" placeholder="ws://127.0.0.1:4455"></div>
-      <div class="row"><div><b>Contraseña WebSocket</b><p>Solo si OBS pide contraseña distinta a la guardada.</p></div><input id="obs_pw" type="password" style="width:230px" placeholder="Automática"></div>
-      <div class="row"><div><b>Acciones rápidas OBS</b><p>Controla grabación y streaming directamente.</p></div><div style="display:flex;gap:8px"><button class="btn" id="obs-rec">Grabar / Detener</button><button class="btn" id="obs-str">Directo</button><button class="btn" id="obs-rep">Guardar clip Replay</button></div></div>
+      <div class="kicker">Directos</div><h1>Directos y OBS</h1>
+      <p style="color:var(--muted);margin:8px 0 2px;line-height:1.45">Solo hace falta si grabas o emites con OBS. Si no lo usas, puedes ignorar esta sección.</p>
+      <div class="row"><div><b>Estado de OBS en la isla</b><p id="obsstate">Muestra si estás grabando o en directo, y la escena actual, sin abrir OBS.</p></div><button class="sw" data-k="obs_on"></button></div>
+      <div class="kicker">Conexión avanzada</div>
+      <div class="row"><div><b>Dirección de OBS</b><p>Déjalo vacío para detectar OBS automáticamente.</p></div><input id="obs_url" style="width:230px" placeholder="ws://127.0.0.1:4455"></div>
+      <div class="row"><div><b>Contraseña de OBS</b><p>Solo si OBS usa una contraseña distinta a la guardada.</p></div><input id="obs_pw" type="password" style="width:230px" placeholder="Automática"></div>
+      <div class="kicker">Acciones rápidas</div>
+      <div class="row"><div><b>Grabar y emitir desde Nega</b><p>Los mismos botones que usarías en OBS, sin cambiar de ventana.</p></div><div style="display:flex;gap:8px"><button class="btn" id="obs-rec">Grabar / Detener</button><button class="btn" id="obs-str">Directo</button><button class="btn" id="obs-rep">Guardar clip Replay</button></div></div>
     </section>
 
     <section data-s="games">
       <div class="kicker">Configuración</div><h1>Juegos y rendimiento</h1>
+      <p style="color:var(--muted);margin:8px 0 2px;line-height:1.45">Para que la isla no moleste al jugar y puedas ver el rendimiento de un vistazo.</p>
       <div class="row"><div><b>Ocultar en pantalla completa</b><p>Esconde automáticamente la isla en juegos o vídeos a pantalla completa.</p></div><button class="sw" data-k="hide_in_fullscreen"></button></div>
       <div class="row"><div><b>Franja de rendimiento en vivo (HUD)</b><p>Muestra CPU, GPU, RAM y red continuamente en la isla cerrada.</p></div><button class="sw" data-k="hud_strip_on"></button></div>
       <div class="row"><div><b>Métricas en la franja HUD</b><p>Qué contadores aparecen en vivo.</p></div><div style="display:flex;gap:12px;flex-wrap:wrap"><label><input type="checkbox" id="h_cpu"> CPU</label><label><input type="checkbox" id="h_gpu"> GPU</label><label><input type="checkbox" id="h_ram"> RAM</label><label><input type="checkbox" id="h_net"> Red ↓</label><label><input type="checkbox" id="h_up"> Subida ↑</label><label><input type="checkbox" id="h_clk"> Reloj</label><label><input type="checkbox" id="h_bars"> Barras</label></div></div>
@@ -448,6 +465,7 @@
 
     <section data-s="agents">
       <div class="kicker">Configuración</div><h1>Agentes de IA</h1>
+      <p style="color:var(--muted);margin:8px 0 2px;line-height:1.45">Lo básico es Nega y sus avisos. Los conectores y agentes externos son opcionales y están en Avanzado.</p>
       <div class="row"><div><b>Nega (Asistente Windows)</b><p>Sale flotando junto a la isla para tareas rápidas de archivos sin gastar recursos (0 MB en reposo).</p></div><button class="btn light" id="open-agent-ui">Sacar Nega</button></div>
       <div class="row">
         <div><b>Cerebro IA de Nega (0 MB en tu PC)</b><p id="notch-ai-st">Usa Gemini Flash o Groq gratis, o déjalo solo en local.</p></div>
@@ -477,9 +495,11 @@
 
     <section data-s="tools">
       <div class="kicker">Sistema</div><h1>Herramientas</h1>
+      <p style="color:var(--muted);margin:8px 0 2px;line-height:1.45">Archivos, panel y ajustes del servidor local. Lo técnico queda plegado en Avanzado.</p>
       <div class="row"><div><b>Panel completo en el navegador</b><p>Archivos, notas, portapapeles y control remoto.</p></div><button class="btn light" id="openpanel2">Abrir panel</button></div>
       <div class="row"><div><b>Carpetas de exportación / render</b><p>Rutas separadas por punto y coma (ej: D:\Renders; D:\Exports). Avisa al empezar y terminar.</p></div><input id="export_dirs" style="width:260px" placeholder="D:\Renders; C:\Exports"></div>
       <div class="row"><div><b>Aviso de Luz nocturna en apps de color</b><p>Avisa en la isla si tienes Luz nocturna activa al abrir Photoshop, Lightroom, Premiere o Resolve.</p></div><button class="sw" data-k="nightlight_warn"></button></div>
+      <div class="kicker">Avanzado</div>
       <div class="row"><div><b>Puerto del servidor local</b><p>Puerto HTTP usado por la isla, móvil y endpoints locales (requiere reiniciar si cambia).</p></div><div style="display:flex;gap:6px"><input id="portin" type="number" min="1024" max="65535" style="width:95px"><button class="btn" id="portsave">Guardar</button></div></div>
       <div class="row"><div><b>Aceptar avisos por HTTP (/notify)</b><p>Permite mostrar toasts enviando peticiones locales.</p></div><button class="sw" data-k="api_notify_on"></button></div>
       <div class="codebox">
@@ -489,12 +509,10 @@
         </div>
         <pre id="tools-api"></pre>
       </div>
-      <div class="row"><div><b>Carpeta del Estante</b><p id="sdir2" class="mono"></p></div><button class="btn" data-open="shelf">Abrir carpeta</button></div>
-      <div class="row"><div><b>Carpeta de archivos recibidos</b><p id="dir2" class="mono"></p></div><button class="btn" data-open="received">Abrir carpeta</button></div>
     </section>
 
     <section data-s="phone">
-      <div class="kicker">Configuración</div><h1>Móvil (PC Deck)</h1>
+      <div class="kicker">Configuración</div><h1>Móvil</h1>
       <div class="row">
         <div><b>Activar acceso móvil por Wi-Fi (HTTPS)</b><p>Por seguridad, Nega solo escucha en este PC (127.0.0.1) hasta que actives el acceso LAN cifrado. Sin confiar en el certificado, Safari avisará cada vez; no se puede ocultar desde la web.</p></div>
         <button class="sw" data-k="lan_enabled"></button>
@@ -506,10 +524,10 @@
       <div class="phone" id="phone-pair-box"><img class="qr" id="qr" alt="QR"><div><b id="qr-title">Escanea el código con la cámara del móvil</b><p id="qr-desc" style="color:var(--muted);max-width:340px;margin:6px 0 10px">Misma Wi-Fi. Acepta el aviso de Safari una vez y añade Nega al inicio; después entra desde el icono.</p><div class="code" id="code"></div><div class="mono" id="url"></div><div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn" id="newcode">Código nuevo</button><button class="btn light" id="openpanel">Abrir Panel completo</button></div></div></div>
       <div class="kicker">Cámara del móvil (webcam para Zoom, Meet, Teams…)</div>
       <div class="row"><div><b id="camst">Comprobando la cámara virtual…</b><p id="camstp">Nega usa la cámara virtual de OBS, sin que tengas que abrir OBS.</p></div><button class="btn light" id="camprep">Preparar</button></div>
-      <div class="row"><div><b>Resolución que reciben las apps</b><p>Automática usa la que envía el móvil. Bajar a 720p o 480p aligera la CPU.</p></div><div class="seg" data-k="cam_out"><button data-v="auto">Automática</button><button data-v="1080">1080p</button><button data-v="720">720p</button><button data-v="480">480p</button></div></div>
-      <div class="row"><div><b>Fotogramas por segundo</b><p>Menos fps = menos datos y menos batería en el móvil.</p></div><div class="seg" data-k="cam_fps"><button data-v="15">15</button><button data-v="24">24</button><button data-v="30">30</button><button data-v="60">60</button></div></div>
-      <div class="row"><div><b>Imagen en espejo</b><p>Voltea el vídeo como un espejo, útil para dibujar o enseñar algo.</p></div><button class="sw" data-k="cam_mirror"></button></div>
-      <div class="row"><div><b>Empezar sola al abrir la cámara</b><p>El móvil empieza a emitir sin pulsar nada; se apaga al salir de la pestaña.</p></div><button class="sw" data-k="cam_autostart"></button></div>
+      <div class="row cam-setting"><div><b>Resolución que reciben las apps</b><p>Automática usa la que envía el móvil. Bajar a 720p o 480p aligera la CPU.</p></div><div class="seg" data-k="cam_out"><button data-v="auto">Automática</button><button data-v="1080">1080p</button><button data-v="720">720p</button><button data-v="480">480p</button></div></div>
+      <div class="row cam-setting"><div><b>Fotogramas por segundo</b><p>Menos fps = menos datos y menos batería en el móvil.</p></div><div class="seg" data-k="cam_fps"><button data-v="15">15</button><button data-v="24">24</button><button data-v="30">30</button><button data-v="60">60</button></div></div>
+      <div class="row cam-setting"><div><b>Imagen en espejo</b><p>Voltea el vídeo como un espejo, útil para dibujar o enseñar algo.</p></div><button class="sw" data-k="cam_mirror"></button></div>
+      <div class="row cam-setting"><div><b>Empezar sola al abrir la cámara</b><p>El móvil empieza a emitir sin pulsar nada; se apaga al salir de la pestaña.</p></div><button class="sw" data-k="cam_autostart"></button></div>
       <div class="kicker">Móviles vinculados</div>
       <div class="list" id="devs"></div>
       <div class="kicker">Wake-on-LAN y Alexa</div>
@@ -569,7 +587,7 @@
       <div class="row"><div><b>Restaurar configuración original</b><p>Devuelve todos los ajustes de isla, dock, atajos y widgets a sus valores por defecto.</p></div><button class="btn" id="resetcfg">Restaurar todo</button></div>
       <div class="row"><div><b>Salir de Nega</b><p>Cierra Nega y restaura la barra de Windows.</p></div><button class="btn red" id="quit">Salir</button></div>
     </section>
-    <div class="secfoot" id="secfoot"><span>Cambios de estos ajustes</span><button class="btn" id="resec" type="button">Restablecer esta sección</button></div>
+    <div class="secfoot" id="secfoot"><span id="secfoot-tx">Restablece solo esta sección; las demás no cambian.</span><button class="btn" id="resec" type="button">Restablecer esta sección</button></div>
   </main>
 </div>
 <script>
@@ -608,17 +626,32 @@ const unchanged = (k, val) => {
   return false;
 };
 
-/* Seis grupos reales; las secciones de dentro se muestran como subpestañas. */
+/* Seis destinos planos; dentro se navega con pastillas estables, sin esconder
+   las demás secciones en el lateral. */
 const GROUPS = {
-  inicio: ["general"],
-  apariencia: ["a11y", "look"],
-  isla: ["island", "tabs", "widgets"],
+  general: ["general"],
+  aspecto: ["look", "a11y"],
+  isla: ["island", "isla-comportamiento", "isla-musica", "isla-avisos", "isla-contenido"],
   barra: ["dock", "keys"],
   movil: ["phone"],
   sistema: ["calls", "streaming", "games", "agents", "tools"],
 };
+const GROUP_ALIASES = { inicio: "general", apariencia: "aspecto" };
+const SECTION_ALIASES = { tabs: "isla-avisos", widgets: "isla-contenido", utilidades: "tools" };
+const GROUP_LABELS = {
+  general: "General", aspecto: "Aspecto", isla: "Isla",
+  barra: "Barra y escritorio", movil: "Móvil", sistema: "Sistema",
+};
+const SUB_LABELS = {
+  general: "Básico", look: "Apariencia", a11y: "Accesibilidad",
+  island: "Forma", "isla-comportamiento": "Comportamiento",
+  "isla-musica": "Música", "isla-avisos": "Avisos", "isla-contenido": "Contenido",
+  dock: "Barra", keys: "Atajos", phone: "Vincular",
+  calls: "Llamadas", streaming: "Directos", games: "Juegos",
+  agents: "Agentes", tools: "Herramientas",
+};
 const GROUP_OF = Object.fromEntries(Object.entries(GROUPS).flatMap(([g, ss]) => ss.map((s) => [s, g])));
-let currentGroup = "inicio";
+let currentGroup = "general";
 let currentSection = "general";
 const sectionScroll = Object.create(null);
 function sectionTitle(sec) { return (sec?.querySelector("h1")?.textContent || sec?.dataset.s || "").trim(); }
@@ -639,14 +672,137 @@ function syncSwitchA11y() {
     b.setAttribute("aria-checked", b.classList.contains("on") ? "true" : "false");
   });
 }
+function renderGroupSubnav(group, chosen) {
+  $$(".subnav.group-tabs").forEach((n) => n.remove());
+  const groupSecs = GROUPS[group];
+  if (!groupSecs || groupSecs.length < 2) return;
+  const sec = document.querySelector(`section[data-s="${chosen}"]`);
+  const h1 = sec?.querySelector("h1");
+  if (!h1) return;
+  const nav = document.createElement("div");
+  nav.className = "subnav group-tabs";
+  nav.setAttribute("aria-label", `Subsecciones de ${GROUP_LABELS[group] || group}`);
+  groupSecs.forEach((s) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = SUB_LABELS[s] || s;
+    b.classList.toggle("on", s === chosen);
+    b.setAttribute("aria-current", s === chosen ? "page" : "false");
+    b.onclick = () => go(s);
+    nav.append(b);
+  });
+  h1.after(nav);
+}
+const ADV_KICKERS = {
+  look: ["Liquid Glass y luz de contorno"],
+  "isla-avisos": ["HUD y privacidad"],
+  "isla-contenido": ["Configuración de widgets"],
+  dock: ["Área de notificación (^)", "Apps fijadas"],
+  games: ["Reglas por aplicación"],
+  streaming: ["Conexión avanzada"],
+  agents: ["Conectores locales (Hooks automáticos)", "Agentes personalizados (Orca, scripts, CLI)", "Sesiones detectadas ahora"],
+  tools: ["Avanzado"],
+  phone: ["Wake-on-LAN y Alexa"],
+};
+function setupAdvanced() {
+  Object.entries(ADV_KICKERS).forEach(([sid, titles]) => {
+    const sec = document.querySelector(`section[data-s="${sid}"]`);
+    if (!sec) return;
+    const ks = [...sec.children].filter((el) => el.classList?.contains("kicker") && titles.includes(el.textContent.trim()));
+    if (!ks.length) return;
+    const det = document.createElement("details");
+    det.className = "adv";
+    const sum = document.createElement("summary");
+    sum.innerHTML = "<b>Avanzado</b><span>Opciones menos frecuentes</span>";
+    det.append(sum);
+    ks[0].before(det);
+    ks.forEach((k) => {
+      let node = k;
+      while (node) {
+        const next = node.nextElementSibling;
+        det.append(node);
+        if (!next || next.classList?.contains("kicker") || next.tagName === "H1" || next.classList?.contains("subnav")) break;
+        node = next;
+      }
+    });
+  });
+}
+function makeSettingsSection(id, title) {
+  const sec = document.createElement("section");
+  sec.dataset.s = id;
+  const kicker = document.createElement("div");
+  kicker.className = "kicker";
+  kicker.textContent = "Configuración";
+  const h = document.createElement("h1");
+  h.textContent = title;
+  sec.append(kicker, h);
+  return sec;
+}
+function takeSettingsGroup(sec, title) {
+  const kicker = [...sec.children].find((el) => el.classList?.contains("kicker") && el.textContent.trim() === title);
+  if (!kicker) return [];
+  const nodes = [];
+  let node = kicker;
+  while (node) {
+    nodes.push(node);
+    const next = node.nextElementSibling;
+    if (!next || next.classList?.contains("kicker") || next.tagName === "H1") break;
+    node = next;
+  }
+  return nodes;
+}
+function splitIslandSettings() {
+  const main = document.querySelector("main");
+  const island = document.querySelector('section[data-s="island"]');
+  const tabs = document.querySelector('section[data-s="tabs"]');
+  const widgets = document.querySelector('section[data-s="widgets"]');
+  if (!main || !island || !tabs || !widgets) return;
+  const behavior = makeSettingsSection("isla-comportamiento", "Comportamiento");
+  const music = makeSettingsSection("isla-musica", "Música");
+  const alerts = makeSettingsSection("isla-avisos", "Avisos");
+  const content = makeSettingsSection("isla-contenido", "Contenido");
+  main.append(behavior, music, alerts, content);
+  behavior.append(...takeSettingsGroup(island, "Tamaño y comportamiento"));
+  music.append(...takeSettingsGroup(island, "Música y reproductor"));
+  alerts.append(...takeSettingsGroup(island, "HUD y privacidad"), ...takeSettingsGroup(tabs, "Notificaciones"));
+  content.append(
+    ...takeSettingsGroup(tabs, "Lanzador rápido (6 accesos)"),
+    ...takeSettingsGroup(tabs, "Pestañas visibles en la isla"),
+  );
+  const widgetNodes = [...widgets.children].filter((el) => el.tagName !== "H1" && !(el.classList?.contains("kicker") && el.textContent.trim() === "Configuración"));
+  content.append(...widgetNodes);
+  const tools = document.querySelector('section[data-s="tools"]');
+  if (tools) {
+    const utilitiesKicker = document.createElement("div");
+    utilitiesKicker.className = "kicker";
+    utilitiesKicker.textContent = "Utilidades";
+    tools.append(
+      utilitiesKicker,
+      ...takeSettingsGroup(tabs, "Portapapeles"),
+      ...takeSettingsGroup(tabs, "Fragmentos rápidos (Snippets)"),
+      ...takeSettingsGroup(tabs, "Estante"),
+    );
+  }
+  tabs.remove();
+  widgets.remove();
+}
+function cleanupDuplicates() {
+  const wclock = [...document.querySelectorAll('section[data-s="widgets"] .row')]
+    .find((r) => r.querySelector('[data-k="clock"]'));
+  if (wclock) wclock.classList.add("dupe");
+  [...document.querySelectorAll('section[data-s="tools"] .row')].forEach((r) => {
+    if (r.querySelector("#dir2, #sdir2")) r.classList.add("dupe");
+  });
+}
 function go(key) {
+  key = GROUP_ALIASES[key] || SECTION_ALIASES[key] || key;
+  const mainEl = document.querySelector("main");
   const active = document.querySelector("section.on");
-  if (active) sectionScroll[currentSection] = window.scrollY;
+  if (active) sectionScroll[currentSection] = mainEl?.scrollTop || 0;
   const isGroup = Object.prototype.hasOwnProperty.call(GROUPS, key);
   const group = isGroup ? key : (GROUP_OF[key] || key);
   const groupSecs = GROUPS[group] || [key];
-  const secs = isGroup ? groupSecs : [key];
-  const chosen = secs.includes(key) ? key : secs[0];
+  const chosen = isGroup ? groupSecs[0] : (groupSecs.includes(key) ? key : key);
   currentGroup = group;
   currentSection = chosen;
   const qr = $("#qres");
@@ -660,8 +816,9 @@ function go(key) {
     b.classList.toggle("in-group", groupSecs.includes(b.dataset.s));
     b.setAttribute("aria-current", b.dataset.s === chosen ? "page" : "false");
   });
-  $$("section").forEach((x) => x.classList.toggle("on", secs.includes(x.dataset.s)));
+  $$("section").forEach((x) => x.classList.toggle("on", x.dataset.s === chosen));
   const one = document.querySelector(`section[data-s="${chosen}"]`);
+  renderGroupSubnav(group, chosen);
   // vista previa en vivo de la isla arriba de los apartados que la cambian (como en el vídeo)
   const pvBox = document.querySelector(".preview");
   if (pvBox && ["general", "a11y", "look", "island"].includes(chosen)) {
@@ -669,14 +826,22 @@ function go(key) {
     pvBox.style.display = "";
   } else if (pvBox) pvBox.style.display = "none";
   localStorage.setItem("aj.s", isGroup ? group : chosen);
-  document.body.classList.toggle("sec-update", group === "update");
+  document.body.classList.toggle("sec-update", chosen === "update");
   const foot = $("#secfoot");
-  if (foot) foot.classList.toggle("on", secs.length === 1 && !["update", "about"].includes(chosen));
+  if (foot) {
+    const isUtility = ["update", "about"].includes(chosen) || !GROUPS[group];
+    foot.classList.toggle("on", !isUtility);
+    const label = GROUP_LABELS[group] || sectionTitle(one);
+    const rb = foot.querySelector("button");
+    if (rb) rb.textContent = `Restablecer ${label}`;
+    const ft = foot.querySelector("#secfoot-tx");
+    if (ft) ft.textContent = `Solo ${label}. Las demás secciones no cambian.`;
+  }
   const qf = $("#qf");
   if (qf) { qf.value = ""; $("#qfc").textContent = ""; }
   $$(".qhide").forEach((x) => x.classList.remove("qhide"));
   document.body.classList.remove("hasq");
-  requestAnimationFrame(() => window.scrollTo({ top: sectionScroll[chosen] || 0, behavior: "auto" }));
+  requestAnimationFrame(() => mainEl?.scrollTo({ top: sectionScroll[chosen] || 0, behavior: "auto" }));
   if (chosen === "phone") loadFull();
   else if (chosen === "dock" || chosen === "agents") load();
 }
@@ -693,12 +858,12 @@ function globalSearch(raw) {
   let total = 0;
   for (const sec of $$("section[data-s]")) {
     const title = sectionTitle(sec);
-    const rows = $$(".row, .li", sec).filter((r) => !r.closest(".preview"));
+    const rows = $$(".row, .li", sec).filter((r) => !r.closest(".preview") && !r.classList.contains("dupe"));
     const hits = rows.filter((r) => r.textContent.toLowerCase().includes(q));
     if (!hits.length) continue;
     const h = document.createElement("div");
     h.className = "resgrp";
-    h.textContent = title;
+    h.textContent = `${GROUP_LABELS[GROUP_OF[sec.dataset.s]] || "Ajustes"} · ${SUB_LABELS[sec.dataset.s] || title}`;
     box.append(h);
     for (const row of hits) {
       if (total >= 40) break;
@@ -715,6 +880,7 @@ function globalSearch(raw) {
         $("#q").value = "";
         box.classList.add("hidden");
         setTimeout(() => {
+          row.closest("details.adv")?.setAttribute("open", "");
           row.scrollIntoView({ behavior: "smooth", block: "center" });
           row.classList.add("qhint");
           setTimeout(() => row.classList.remove("qhint"), 1800);
@@ -736,6 +902,13 @@ $("#q").addEventListener("input", (e) => globalSearch(e.target.value));
 $("#q").addEventListener("keydown", (e) => {
   if (e.key === "Escape") { e.target.value = ""; globalSearch(""); }
 });
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    $("#q").focus();
+    $("#q").select();
+  }
+});
 
 /* Filtro dentro del grupo actual, sin perder la sección. */
 function filterCurrent(raw) {
@@ -756,13 +929,16 @@ function filterCurrent(raw) {
 $("#qf").addEventListener("input", (e) => filterCurrent(e.target.value));
 $("#qfcx").onclick = () => { $("#qf").value = ""; filterCurrent(""); };
 $("#resec").onclick = async () => {
-  const sec = $$("section.on")[0];
-  if (!sec) return;
-  const keys = [...new Set($$("[data-k]", sec).map((x) => x.dataset.k).filter(Boolean))];
+  const groupSecs = GROUPS[currentGroup] || [];
+  const keys = [...new Set(groupSecs.flatMap((s) => {
+    const sec = document.querySelector(`section[data-s="${s}"]`);
+    return sec ? $$("[data-k]", sec).map((x) => x.dataset.k).filter(Boolean) : [];
+  }))];
   if (!keys.length) { alert("Esta sección no tiene ajustes que restablecer."); return; }
-  if (!confirm(`¿Restablecer «${sectionTitle(sec)}» a sus valores por defecto? Se guardará una copia de la configuración anterior.`)) return;
+  const label = GROUP_LABELS[currentGroup] || "esta sección";
+  if (!confirm(`¿Restablecer «${label}» a sus valores por defecto? Se guardará una copia de la configuración anterior.`)) return;
   await act({ a: "reset_section", keys });
-  if (sec.dataset.s === "phone") loadFull(); else load();
+  if (groupSecs.includes("phone")) loadFull(); else load();
 };
 $("#close").onclick = () => window.close();
 
@@ -961,7 +1137,8 @@ async function load() {
     }
   }
   $("#dir").textContent = S.received; $("#sdir").textContent = S.shelf;
-  $("#dir2").textContent = S.received; $("#sdir2").textContent = S.shelf;
+  if ($("#dir2")) $("#dir2").textContent = S.received;
+  if ($("#sdir2")) $("#sdir2").textContent = S.shelf;
   const micMuted = !!(S.audio && S.audio.micMuted);
   $("#micstate").textContent = micMuted ? "Micrófono silenciado" : "Micrófono activo";
   $("#tglmic").textContent = micMuted ? "Activar micrófono" : "Silenciar micrófono";
@@ -1527,6 +1704,8 @@ function paintCam() {
     p.textContent = (st.note || "Falta la cámara virtual del PC.") + " Pulsa Preparar y Nega lo arregla sola.";
     b.style.display = "";
   }
+  const phoneSec = document.querySelector('section[data-s="phone"]');
+  if (phoneSec) phoneSec.classList.toggle("cam-unready", !cam.active && !st.ready);
 }
 
 $("#camprep").onclick = async () => {
@@ -1628,27 +1807,11 @@ $("#wgeo").onclick = async () => { await act({ a: "geolocate" }); load(); };
   const list = ["#c1", "#c2"].map((x) => $(x)).filter((s) => s.value).map((s) => ({ name: s.options[s.selectedIndex].text, tz: s.value }));
   await act({ a: "set", key: "cities", value: list });
 }));
-/* Ajustes más fáciles de recorrer: chips arriba de cada apartado largo que llevan a cada bloque,
-   y dibujitos en las opciones de forma de la isla para ver qué es «muesca», «isla» o «línea». */
+/* Reparte las secciones antiguas de Isla en bloques con nombre propio. */
+splitIslandSettings();
+/* Las subpestañas son estables y las pinta go(); aquí solo se añaden los dibujos
+   de forma de la isla para que «muesca», «isla» o «línea» se entiendan de un vistazo. */
 (function improveSettings() {
-  $$("section[data-s]").forEach((sec) => {
-    const h1 = sec.querySelector("h1");
-    const ks = $$(".kicker", sec).filter((k) => k.textContent.trim() && k.textContent.trim() !== "Configuración" && !k.closest(".preview"));
-    if (!h1 || ks.length < 3) return;
-    const nav = document.createElement("div");
-    nav.className = "subnav";
-    ks.forEach((k) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = k.textContent.trim();
-      b.onclick = () => {
-        $$("button", nav).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-current", x === b ? "location" : "false"); });
-        k.scrollIntoView({ behavior: "smooth", block: "start" });
-      };
-      nav.append(b);
-    });
-    h1.after(nav);
-  });
   const scr = '<rect class="scr" x="0.5" y="0.5" width="27" height="13" rx="2"/>';
   const ICON = {
     flotante: scr + '<rect class="isl" x="9" y="3" width="10" height="4" rx="2"/>',
@@ -1664,6 +1827,8 @@ $("#wgeo").onclick = async () => { await act({ a: "geolocate" }); load(); };
     });
   });
 })();
+setupAdvanced();
+cleanupDuplicates();
 const _wantUpd = new URLSearchParams(location.search).get("upd");
 /* la isla pide «Novedades»: se abre Actualizaciones con las notas desplegadas */
 function wantNews() {
@@ -1673,7 +1838,9 @@ function wantNews() {
 }
 window.addEventListener("storage", (e) => { if (e.key === "aj.news") wantNews(); });
 window.addEventListener("focus", wantNews);
-go(_wantUpd ? "update" : (localStorage.getItem("aj.s") || "general"));
+const _savedSection = localStorage.getItem("aj.s");
+const _initialSection = _savedSection && !["update", "about"].includes(_savedSection) ? _savedSection : "general";
+go(_wantUpd ? "update" : _initialSection);
 wantNews();
 load();
 setInterval(() => { if (!applyingUpd && !document.hidden) load(); }, 5000);

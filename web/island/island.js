@@ -1995,7 +1995,16 @@ function openReply(row, n) {
   btn.onclick = send;
   inp.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") send(); if (e.key === "Escape") f.remove(); };
 }
-$("#n-clear").onclick = async () => { await fetch("/api/notifs", { method: "DELETE" }); poll1(); };
+$("#n-clear").onclick = async () => {
+  try {
+    const r = await fetch("/api/notifs", { method: "DELETE" });
+    if (!r.ok) { poll1(); return; }
+    S.notifs = [];
+    const el = $("#notifs"); if (el) el.dataset.sig = "";
+    renderNotifs();
+  } catch {}
+  poll1();
+};
 /* no molestar: los avisos siguen llegando a la lista, pero no saltan en la isla */
 function paintDnd() {
   const on = !!S.notifDnd, b = $("#n-dnd");

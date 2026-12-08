@@ -315,6 +315,10 @@ function show(tab) {
   current = tab;
   $$("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === (tab === "screen" ? "mouse" : tab)));
   $$("section.tab").forEach((s) => s.classList.toggle("active", s.id === "tab-" + tab));
+  $$("[data-sub]").forEach((b) => {
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", b.dataset.sub === tab ? "true" : "false");
+  });
   LS.set("tab", tab);
   sendView();
   if (tab !== "screen") { stopScreen(); exitFull(); }

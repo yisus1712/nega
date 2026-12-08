@@ -562,6 +562,39 @@ def open_path(path):
     os.startfile(str(path))
 
 
+def open_url(url, browser=""):
+    """Abre una URL de forma fiable en Windows (y en Brave si se pide).
+
+    os.startfile usa el navegador predeterminado y funciona aunque webbrowser
+    no encuentre un navegador registrado, que era lo que dejaba el lanzador
+    mudo en algunos equipos.
+    """
+    url = str(url or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return False
+    if str(browser or "").lower() == "brave":
+        cands = [
+            shutil.which("brave"),
+            os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+            os.path.join(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"), r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+        ]
+        exe = next((c for c in cands if c and os.path.isfile(c)), None)
+        if exe:
+            subprocess.Popen([exe, url])
+            return True
+    try:
+        os.startfile(url)
+        return True
+    except OSError:
+        pass
+    try:
+        import webbrowser
+        return bool(webbrowser.open(url))
+    except Exception:
+        return False
+
+
 class _LASTINPUTINFO(ctypes.Structure):
     _fields_ = [("cbSize", wt.UINT), ("dwTime", wt.DWORD)]
 

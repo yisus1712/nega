@@ -1,5 +1,5 @@
 // Nega: guarda la interfaz para que abra al instante. Los datos siempre van en vivo al PC.
-const CACHE = "nega-v6";
+const CACHE = "nega-v8";
 const SHELL = ["/", "/static/style.css", "/static/app.js", "/static/icon.svg", "/static/icon-180.png", "/static/icon-192.png", "/static/icon-512.png", "/app.webmanifest"];
 self.addEventListener("install", (e) => e.waitUntil(
   caches.open(CACHE).then((c) => Promise.allSettled(SHELL.map((u) => c.add(u)))).then(() => self.skipWaiting())

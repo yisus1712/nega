@@ -1,6 +1,7 @@
 """Avisos de Windows (WhatsApp, Discord, correo…) leídos con permiso del sistema, solo en memoria."""
 import ctypes
 import ctypes.wintypes as wt
+import hashlib
 import time
 
 try:
@@ -58,8 +59,11 @@ class Watcher:
         self.listener = None
         self._denied_at = 0.0
         self._custom_seq = 0
-        # «Borrar todo»: lo que Windows tenga de antes de este momento ya no se vuelve a enseñar
+        # «Borrar todo»: lo que Windows tenga de antes de este momento ya no se vuelve a enseñar.
+        # También se guardan huellas (sin texto) para los avisos de Windows que no exponen
+        # creation_time: al llegar uno nuevo, los antiguos no reaparecen con otro id.
         self.cleared_at = 0.0
+        self.cleared_keys = set()
         self.on_clear = None
 
     async def poll(self):
@@ -119,17 +123,21 @@ class Watcher:
                         _icons.clear()
                     _icons[key] = lg
             ts = time.time()
+            has_creation_time = False
             try:
                 ct = getattr(n, "creation_time", None)
                 if ct is not None:
                     ts = ct.timestamp()
+                    has_creation_time = True
             except Exception:
                 pass
-            if ts <= self.cleared_at:
+            title = texts[0] if texts else app
+            body = " · ".join(texts[1:])[:300]
+            signature = _signature(app, title, body)
+            if ts <= self.cleared_at or (self.cleared_at and not has_creation_time and signature in self.cleared_keys):
                 continue
             item = {"id": nid, "app": app, "aumid": aumid, "icon": key if _icons.get(key) else None,
-                    "title": texts[0] if texts else app, "body": " · ".join(texts[1:])[:300],
-                    "time": ts}
+                    "title": title, "body": body, "time": ts}
             fresh.append(item)
         was_first = self.first
         self.first = False
@@ -159,13 +167,20 @@ class Watcher:
     def clear(self):
         # Antes también se olvidaba qué avisos se habían visto y, en la siguiente lectura,
         # todos los que seguían en Windows volvían a aparecer (y a saltar en la isla).
+        for it in self.items:
+            self.cleared_keys.add(_signature(it.get("app", ""), it.get("title", ""), it.get("body", "")))
         self.items = []
         self.cleared_at = time.time()
         if self.on_clear:
             try:
-                self.on_clear(self.cleared_at)
+                self.on_clear(self.cleared_at, self.cleared_keys)
             except Exception:
                 pass
+
+
+def _signature(app, title, body):
+    raw = f"{app}\x1f{title}\x1f{body}".encode("utf-8", "replace")
+    return hashlib.sha1(raw).hexdigest()
 
 
 def icon(key):

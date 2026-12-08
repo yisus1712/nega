@@ -208,9 +208,14 @@ class Server:
             self.notifs.cleared_at = float(self.store.config.get("notifs_cleared_at", 0) or 0)
         except (TypeError, ValueError):
             pass
+        try:
+            self.notifs.cleared_keys = set(self.store.config.get("notifs_cleared_keys", []))
+        except (TypeError, ValueError):
+            self.notifs.cleared_keys = set()
 
-        def _save_cleared(t):
+        def _save_cleared(t, keys):
             self.store.config["notifs_cleared_at"] = t
+            self.store.config["notifs_cleared_keys"] = list(keys)[-200:]
             self.store.save_config()
         self.notifs.on_clear = _save_cleared
         self.unread = {}
@@ -2291,25 +2296,7 @@ class Server:
             else:
                 raise web.HTTPForbidden(text="Ruta de lanzamiento no permitida")
         elif a == "open_url":
-            u = str(d.get("url") or "").strip()
-            if u.startswith(("https://", "http://")):
-                br = str(d.get("browser") or "").lower()
-                launched = False
-                if br == "brave":
-                    import shutil, subprocess
-                    cands = [
-                        shutil.which("brave"),
-                        os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), r"BraveSoftware\Brave-Browser\Application\brave.exe"),
-                        os.path.join(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"), r"BraveSoftware\Brave-Browser\Application\brave.exe"),
-                        os.path.join(os.environ.get("LOCALAPPDATA", ""), r"BraveSoftware\Brave-Browser\Application\brave.exe"),
-                    ]
-                    exe = next((c for c in cands if c and os.path.isfile(c)), None)
-                    if exe:
-                        subprocess.Popen([exe, u])
-                        launched = True
-                if not launched:
-                    import webbrowser
-                    webbrowser.open(u)
+            system.open_url(str(d.get("url") or ""), str(d.get("browser") or ""))
         elif a == "launchapp":
             pins = {p.get("path") for p in self.dock_pins()}
             if d.get("path") in pins:
@@ -2567,10 +2554,17 @@ class Server:
             if 0 <= idx < len(slots):
                 pth = (slots[idx].get("path") or "").strip()
                 if pth:
+                    opened = False
                     if pth.startswith(("http://", "https://")):
-                        webbrowser.open(pth)
+                        opened = system.open_url(pth)
                     else:
-                        os.startfile(os.path.expandvars(pth))
+                        try:
+                            os.startfile(os.path.expandvars(pth))
+                            opened = True
+                        except OSError:
+                            opened = False
+                    if not opened:
+                        self.notify("No pude abrir el acceso del lanzador")
         elif a == "power_mode":
             await asyncio.get_running_loop().run_in_executor(None, system.set_power_mode, d.get("v", "balanced"))
             self.state.setdefault("controls", {})["powerMode"] = await asyncio.get_running_loop().run_in_executor(None, system.power_mode)
