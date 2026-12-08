@@ -370,6 +370,10 @@ class Store:
         # En una instalación nueva no puede quedar Windows en auto-ocultar al cerrar.
         self.config["taskbar_hidden_by_nega"] = False
         self.config["taskbar_autohide_before"] = False
+        # El "true" antiguo era el valor por defecto, no una elección visible del
+        # usuario: al migrar se vuelve a actualizaciones manuales. Si ya está en el
+        # esquema 2, su elección se conserva.
+        self.config["auto_update"] = False
         self.config["token_ttl_days"] = 0
         self.config["pairing_forever_migrated"] = True
         self.config["config_schema"] = CONFIG_SCHEMA
