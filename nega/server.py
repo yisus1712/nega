@@ -194,6 +194,7 @@ class Server:
         self._lan_retry_task = None
         self._boot_runner = None
         self._boot_site = None
+        self._bootstrap_ready = False
         self.bootstrap_port = int(cfg.get("bootstrap_port", self.port + 3) or (self.port + 3))
         if self.bootstrap_port in (self.lan_port, self.cam_port):
             self.bootstrap_port = max(self.lan_port, self.cam_port) + 1
@@ -250,8 +251,10 @@ class Server:
         return self.code
 
     def pair_url(self, ip=None):
-        """Enlace del QR: primero HTTP solo para instalar el certificado; luego HTTPS."""
+        """QR: HTTP solo si la guía de arranque está sirviendo; si no, HTTPS directo."""
         host = ip or (self.ips[0] if self.ips else "127.0.0.1")
+        if not getattr(self, "_bootstrap_ready", False) or getattr(self, "_boot_site", None) is None:
+            return self.pair_url_https(host)
         try:
             fp = localca.fingerprint()[:16]
         except Exception:
@@ -3339,6 +3342,7 @@ class Server:
                 pass
             setattr(self, attr, None)
         self._lan_retry_task = None
+        self._bootstrap_ready = False
         self.lan_error = ""
 
     async def set_lan(self, on: bool):
@@ -3487,6 +3491,7 @@ class Server:
         site = self._boot_site
         srv_obj = getattr(site, "_server", None) if site else None
         if site is not None and srv_obj is not None and getattr(srv_obj, "is_serving", lambda: True)():
+            self._bootstrap_ready = True
             return
         try:
             runner = self._boot_runner
@@ -3502,8 +3507,10 @@ class Server:
             new_site = web.TCPSite(runner, "0.0.0.0", self.bootstrap_port)
             await new_site.start()
             self._boot_site = new_site
+            self._bootstrap_ready = True
         except Exception as e:
             self._boot_site = None
+            self._bootstrap_ready = False
             print(f"no se pudo abrir la guía HTTP del certificado: {e}", file=sys.stderr)
 
     async def _start_cam_site(self):

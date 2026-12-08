@@ -116,10 +116,25 @@ class BackendLogicTests(unittest.TestCase):
         srv.lan_port = 8766
         srv.code = "123456"
         srv.code_exp = time.time() + 60
+        srv._bootstrap_ready = True
+        srv._boot_site = object()
         with patch.object(server.localca, "fingerprint", return_value="abcdef0123456789" + "0" * 48):
             url = srv.pair_url()
         self.assertTrue(url.startswith("http://192.168.1.5:8768/#pair=123456&fp="))
         self.assertIn("abcdef0123456789", url)
+
+    def test_pair_url_falls_back_to_https_without_bootstrap(self):
+        srv = object.__new__(server.Server)
+        srv.ips = ["192.168.1.5"]
+        srv.bootstrap_port = 8768
+        srv.lan_port = 8766
+        srv.code = "123456"
+        srv.code_exp = time.time() + 60
+        srv._bootstrap_ready = False
+        srv._boot_site = None
+        url = srv.pair_url()
+        self.assertTrue(url.startswith("https://192.168.1.5:8766/#pair=123456"))
+        self.assertNotIn("fp=", url)
 
     def test_activity_pop_done_exports(self):
         with activity._EXPORT_LOCK:
@@ -400,6 +415,16 @@ class ServerContractsTests(AioHTTPTestCase):
                     self.assertIn("Instala el certificado", text)
                 async with s.get(f"http://127.0.0.1:{port}/api/info") as r:
                     self.assertEqual(r.status, 404)
+        await self.srv.stop_lan_listeners()
+
+    async def test_bootstrap_port_busy_falls_back_to_https_qr(self):
+        self.srv.store.config["lan_enabled"] = True
+        self.srv.bootstrap_port = 18768
+        with patch.object(server.web, "TCPSite", side_effect=OSError(10048, "ocupado")):
+            await self.srv._start_bootstrap_site()
+        self.assertIsNone(self.srv._boot_site)
+        self.assertFalse(self.srv._bootstrap_ready)
+        self.assertTrue(self.srv.pair_url().startswith("https://"))
         await self.srv.stop_lan_listeners()
 
     async def test_bootstrap_page_replaces_port_and_fingerprint(self):
