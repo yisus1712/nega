@@ -66,7 +66,7 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Crear acceso directo en el Escritorio"; GroupDescription: "Accesos:"
 Name: "sendto"; Description: "Añadir ""Enviar a -> Nega (móvil)"" en el Explorador"; GroupDescription: "Integración:"
-Name: "autostart"; Description: "Iniciar Nega con Windows"; GroupDescription: "Inicio:"
+Name: "autostart"; Description: "Iniciar Nega con Windows"; GroupDescription: "Inicio:"; Flags: checkedonce
 
 [Files]
 Source: "{#SourceRoot}\Nega.exe"; DestDir: "{app}"; Flags: ignoreversion

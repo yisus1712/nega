@@ -54,12 +54,17 @@ DEFAULT_MACROS = [
 
 DEFAULTS = {
     "port": 8765,
-    # seguridad móvil: la LAN va apagada hasta que el usuario la active a mano
-    "lan_enabled": False,
+    # El acceso móvil nace activo: es la función principal y el cierre ya no la apaga.
+    # Si el usuario la apaga a mano, lan_user_off lo recuerda y no se vuelve a activar.
+    "lan_enabled": True,
+    "lan_user_off": False,
+    "lan_default_migrated": False,
     "lan_port": 8766,
     "remote_clip_enabled": False,
     "token_ttl_days": 0,  # 0 = el móvil vinculado no caduca
     "pairing_forever_migrated": True,
+    "autostart_enabled": True,
+    "autostart_migrated": False,
     "auto_update": False,         # instalar sola las releases (por defecto se pregunta)
     "update_channel": "stable",   # "stable" o "beta" (incluye prereleases)
     "auto_update_delay": 60,      # segundos de aviso antes de aplicar
@@ -299,6 +304,12 @@ class Store:
         if not raw.get("pairing_forever_migrated"):
             self.config["token_ttl_days"] = 0
             self.config["pairing_forever_migrated"] = True
+        # Una sola vez: el acceso móvil pasa a estar activo por defecto. Si el usuario
+        # lo había apagado a mano (lan_user_off), se respeta.
+        if not raw.get("lan_default_migrated"):
+            if not raw.get("lan_user_off"):
+                self.config["lan_enabled"] = True
+            self.config["lan_default_migrated"] = True
         self.devices = _read(DEVICES_FILE, {})
         self.received = Path(self.config["received_dir"])
         self.shelf = Path(self.config["shelf_dir"])

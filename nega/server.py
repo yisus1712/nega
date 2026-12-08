@@ -2262,6 +2262,9 @@ class Server:
             want = bool(d.get("on"))
             try:
                 self.set_autostart(want)
+                self.store.config["autostart_enabled"] = want
+                self.store.config["autostart_migrated"] = True
+                self.store.save_config()
             except Exception:
                 pass
             # se comprueba de verdad: si Windows no dejó crear el inicio automático, se avisa
@@ -3327,6 +3330,8 @@ class Server:
     async def set_lan(self, on: bool):
         on = bool(on)
         self.store.config["lan_enabled"] = on
+        self.store.config["lan_user_off"] = not on
+        self.store.config["lan_default_migrated"] = True
         self.store.save_config()
         if not on:
             await self.stop_lan_listeners()

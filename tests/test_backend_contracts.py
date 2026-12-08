@@ -198,11 +198,37 @@ class BackendLogicTests(unittest.TestCase):
                 self.assertFalse(st.config["taskbar_autohide_before"])
                 self.assertEqual(st.config["token_ttl_days"], 0)
                 self.assertTrue(st.config["pairing_forever_migrated"])
+                self.assertTrue(st.config["lan_enabled"])
+                self.assertTrue(st.config["lan_default_migrated"])
                 backup = tp / store.CONFIG_BACKUP
                 self.assertTrue(backup.exists())
                 self.assertEqual(json.loads(backup.read_text(encoding="utf-8"))["theme"], "medianoche")
                 # devices.json no se toca en la migración
                 self.assertEqual(devices_p.read_bytes(), devices_before)
+
+    def test_lan_defaults_on_but_respects_explicit_off(self):
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            cfg_p = tp / "config.json"
+            cfg = {"config_schema": 2, "lan_enabled": False,
+                   "received_dir": str(tp / "Recibidos"), "shelf_dir": str(tp / "Estante")}
+            cfg_p.write_text(json.dumps(cfg), encoding="utf-8")
+            with patch.object(store, "APPDATA", tp), \
+                 patch.object(store, "CONFIG_FILE", cfg_p), \
+                 patch.object(store, "DEVICES_FILE", tp / "devices.json"):
+                st = store.Store()
+                self.assertTrue(st.config["lan_enabled"])
+                self.assertTrue(st.config["lan_default_migrated"])
+                # El interruptor apagado por el usuario se recuerda y no se re-activa.
+                st.config["lan_enabled"] = False
+                st.config["lan_user_off"] = True
+                st.save_config()
+                self.assertFalse(store.Store().config["lan_enabled"])
+                st2 = store.Store()
+                st2.config["lan_enabled"] = False
+                st2.config["lan_user_off"] = False
+                st2.save_config()
+                self.assertFalse(store.Store().config["lan_enabled"])
 
     def test_pairing_forever_keeps_device_with_old_expiry(self):
         with tempfile.TemporaryDirectory() as td:
@@ -243,6 +269,8 @@ class BackendLogicTests(unittest.TestCase):
                  patch.object(store, "DEVICES_FILE", tp / "devices.json"):
                 st = store.Store()
                 self.assertEqual(st.config["config_schema"], store.CONFIG_SCHEMA)
+                self.assertTrue(st.config["lan_enabled"])
+                self.assertTrue(st.config["autostart_enabled"])
                 self.assertFalse(st.config["taskbar_hidden_by_nega"])
                 self.assertFalse(st.config["taskbar_autohide_before"])
                 self.assertFalse((tp / store.CONFIG_BACKUP).exists())
@@ -563,6 +591,7 @@ class ServerContractsTests(AioHTTPTestCase):
         self.srv._runner = SimpleNamespace(setup=AsyncMock())
         self.srv._site = dead_site
         self.srv.port = 18777
+        self.srv.store.config["lan_enabled"] = False
         with patch("nega.server.web.TCPSite", return_value=new_site) as m_tcp:
             await self.srv._ensure_http_listening()
         m_tcp.assert_called_once_with(self.srv._runner, "127.0.0.1", 18777)

@@ -155,6 +155,7 @@ class ServerSecurityHttpTests(AioHTTPTestCase):
         self.assertEqual(r2.status, 404)
 
     async def test_api_pair_requires_lan_opt_in_and_rate_limits(self):
+        self.srv.store.config["lan_enabled"] = False
         r_off = await self.client.post("/api/pair", json={"code": self.srv.current_code(), "name": "Test"})
         self.assertEqual(r_off.status, 403)
 
@@ -169,6 +170,7 @@ class ServerSecurityHttpTests(AioHTTPTestCase):
         self.assertEqual(r_limit.status, 429)
 
     async def test_obs_password_masked_in_state(self):
+        self.srv.store.config["lan_enabled"] = False
         self.srv.store.config["obs_pw"] = "SecretoMuyFuerte123"
         r = await self.client.get("/api/local/state?lite=1")
         self.assertEqual(r.status, 200)
@@ -223,6 +225,7 @@ class ServerSecurityHttpTests(AioHTTPTestCase):
         self.assertTrue(orig_is_local is not None)
 
     async def test_lan_app_excludes_local_routes_and_binds_tls(self):
+        self.srv.store.config["lan_enabled"] = False
         from aiohttp.test_utils import TestClient, TestServer
         lan_cli = TestClient(TestServer(self.srv.lan_app()))
         await lan_cli.start_server()

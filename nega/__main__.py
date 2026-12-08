@@ -448,6 +448,13 @@ def main():
                         srv.STARTUP_LNK.unlink(missing_ok=True)
                     except Exception:
                         pass
+                # Primera vez: si el usuario nunca eligió, el inicio con Windows queda activo.
+                # Si Windows lo desactiva después, no se recrea a la fuerza.
+                if not srv.store.config.get("autostart_migrated"):
+                    if srv.store.config.get("autostart_enabled", True) and not (srv.STARTUP_LNK.exists() or srv.logon_task_active()):
+                        srv.set_autostart(True)
+                    srv.store.config["autostart_migrated"] = True
+                    srv.store.save_config()
             except Exception:
                 pass
             try:
