@@ -8,93 +8,197 @@
 <meta name="robots" content="noindex">
 <title>Conectar el móvil a Nega</title>
 <style>
-  :root { --bg:#0B0D10; --card:#15181d; --line:rgba(255,255,255,.12); --text:#f2f5f8; --muted:#a7afb9; --accent:#3ddc97; --warn:#ff8f8f; }
+  :root { --bg:#0B0D10; --card:#15181d; --soft:#0f1115; --line:rgba(255,255,255,.12); --text:#f2f5f8; --muted:#a7afb9; --accent:#3ddc97; --warn:#ffb37a; --bad:#ff8f8f; }
   * { box-sizing:border-box; }
-  body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; padding:max(24px,env(safe-area-inset-top)) 20px max(28px,env(safe-area-inset-bottom)); }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; padding:max(22px,env(safe-area-inset-top)) 18px max(30px,env(safe-area-inset-bottom)); }
   main { max-width:560px; margin:0 auto; }
   .brand { font-weight:800; letter-spacing:.16em; font-size:13px; color:var(--accent); }
-  h1 { font-size:30px; line-height:1.15; margin:10px 0 8px; letter-spacing:-.02em; }
-  .lead { color:var(--muted); margin:0 0 22px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:18px; margin:14px 0; }
-  .step { color:var(--muted); font-size:12px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; margin-bottom:8px; }
-  h2 { font-size:18px; margin:0 0 8px; }
+  h1 { font-size:clamp(27px,7vw,34px); line-height:1.1; margin:10px 0 8px; letter-spacing:-.03em; }
+  .lead { color:var(--muted); margin:0 0 16px; }
+  .status { display:flex; align-items:center; gap:9px; min-height:36px; margin:0 0 12px; color:var(--muted); font-size:14px; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--muted); flex:0 0 auto; }
+  .status.ok { color:var(--accent); } .status.ok .dot { background:var(--accent); box-shadow:0 0 0 5px rgba(61,220,151,.12); }
+  .status.wait .dot { animation:pulse 1.2s infinite; background:var(--warn); }
+  @keyframes pulse { 50% { opacity:.35; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:20px; padding:18px; margin:13px 0; }
+  .card.ready { border-color:rgba(61,220,151,.5); }
+  .step { color:var(--muted); font-size:11px; font-weight:800; letter-spacing:.14em; text-transform:uppercase; margin-bottom:7px; }
+  h2 { font-size:19px; margin:0 0 7px; letter-spacing:-.01em; }
   p { margin:0 0 10px; }
   .muted { color:var(--muted); font-size:14px; }
-  .btns { display:flex; gap:10px; flex-wrap:wrap; margin-top:14px; }
-  a.btn, button.btn { display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:10px 16px; border-radius:999px; border:1px solid var(--line); background:#22262d; color:var(--text); text-decoration:none; font:inherit; font-weight:650; cursor:pointer; }
-  a.btn.primary { background:var(--accent); border-color:var(--accent); color:#07110c; }
-  a.btn.ghost { background:transparent; }
-  .fp { font:12px/1.5 ui-monospace,Consolas,monospace; color:var(--muted); word-break:break-all; background:#0f1115; border:1px solid var(--line); border-radius:10px; padding:10px; margin:10px 0 0; }
-  .fp b { color:var(--text); }
-  .bad { color:var(--warn); font-weight:650; }
-  ol { padding-left:20px; margin:8px 0 0; }
-  li { margin:7px 0; }
+  .tiny { font-size:12px; }
+  .btns { display:flex; gap:9px; flex-wrap:wrap; margin-top:14px; }
+  a.btn, button.btn { display:inline-flex; align-items:center; justify-content:center; min-height:48px; padding:11px 17px; border-radius:999px; border:1px solid var(--line); background:#22262d; color:var(--text); text-decoration:none; font:inherit; font-weight:700; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+  a.btn.primary, button.btn.primary { background:var(--accent); border-color:var(--accent); color:#07110c; }
+  a.btn.ghost { background:transparent; color:var(--muted); }
+  a.btn[aria-disabled="true"] { opacity:.45; pointer-events:none; }
+  .btns .btn { flex:1 1 170px; }
+  .hidden { display:none !important; }
+  .fp { margin-top:12px; border-top:1px solid var(--line); padding-top:10px; }
+  .fp summary { cursor:pointer; color:var(--muted); font-size:12px; }
+  .fp code { display:block; margin-top:7px; font:12px/1.5 ui-monospace,Consolas,monospace; word-break:break-all; color:var(--muted); background:var(--soft); border:1px solid var(--line); border-radius:10px; padding:9px; }
+  .bad { color:var(--bad); }
+  .warnbox { border-color:rgba(255,143,143,.4); }
+  ol { padding-left:21px; margin:9px 0 0; }
+  li { margin:9px 0; }
+  li b { color:var(--text); }
+  .after { display:none; margin-top:11px; color:var(--warn); font-size:13px; }
+  .after.on { display:block; }
   .foot { color:var(--muted); font-size:12px; margin-top:18px; }
-  .warn { border-color:rgba(255,143,143,.35); }
+  .plain { display:inline-block; margin-top:13px; color:var(--muted); font-size:12px; }
+  @media (max-width:380px) { .btns { flex-direction:column; } .btns .btn { width:100%; } }
 </style>
 </head>
 <body>
 <main>
   <div class="brand">NEGA</div>
-  <h1>Conecta tu móvil sin el aviso de Safari</h1>
-  <p class="lead">Si Safari ya no te avisa, no instales nada: pulsa «Entrar sin instalar nada» y usa Nega directamente. Si te aparece «esta conexión no es privada», esta página te guía para quitarlo. Sin instalar el perfil, el aviso volverá cada vez que entres por HTTPS.</p>
+  <h1>Conecta tu móvil</h1>
+  <p class="lead">Solo la primera vez. Te llevamos paso a paso; no hace falta saber de certificados.</p>
+  <div class="status wait" id="status"><span class="dot"></span><span id="status-text">Comprobando si ya está listo…</span></div>
 
-  <section class="card">
-    <div class="step">Paso 1 · Certificado</div>
-    <h2>Instala el certificado de casa</h2>
-    <p class="muted">Es el certificado que firma Nega en tu propio PC. Solo sirve para direcciones de tu red local; no da acceso a ninguna web de Internet.</p>
-    <div class="btns">
-      <a class="btn primary" href="/nega.mobileconfig">iPhone / iPad</a>
-      <a class="btn" href="/nega-ca.crt">Android</a>
+  <section class="card" id="install-card">
+    <div class="step">Paso 1 · Instala el certificado</div>
+    <h2>Es de tu PC, no de Internet</h2>
+    <p class="muted">Nega crea este certificado en tu ordenador. Solo vale para tu red de casa y no da acceso a ninguna web.</p>
+    <div class="btns" id="os-btns">
+      <a class="btn primary" data-os="ios" href="/nega.mobileconfig">Instalar en iPhone / iPad</a>
+      <a class="btn" data-os="android" href="/nega-ca.crt">Instalar en Android</a>
     </div>
-    <div class="fp" id="fp">Huella SHA-256: <b>__CA_FP__</b></div>
-    <p class="muted" id="fpcheck" style="margin-top:8px">Comprueba que esta huella coincide con la que muestra el QR del PC.</p>
+    <p class="muted tiny" id="os-hint" style="margin-top:10px"></p>
+    <div class="after" id="after-download">Perfil descargado. Ahora completa el paso 2 en Ajustes.</div>
+    <details class="fp">
+      <summary>Ver huella de seguridad</summary>
+      <code id="fp">Huella SHA-256: __CA_FP__</code>
+      <p class="muted tiny" id="fpcheck" style="margin-top:8px">Comprueba que coincide con la que muestra el QR del PC.</p>
+    </details>
   </section>
 
   <section class="card">
-    <div class="step">Paso 2 · Confianza</div>
-    <h2>Activa la confianza (solo iPhone)</h2>
-    <ol>
-      <li>Abre <b>Ajustes → General → VPN y gestión de dispositivos → Nega → Instalar</b>.</li>
+    <div class="step">Paso 2 · Confía en él</div>
+    <h2 id="trust-title">Actívalo en Ajustes</h2>
+    <ol id="ios-steps">
+      <li>Abre <b>Ajustes → General → VPN y gestión de dispositivos</b> y toca <b>Nega</b>.</li>
+      <li>Toca <b>Instalar</b> y acepta.</li>
       <li>Ve a <b>Ajustes → General → Información → Ajustes de confianza de certificados</b>.</li>
-      <li>Activa <b>Nega</b>.</li>
+      <li>Activa el interruptor de <b>Nega</b>.</li>
     </ol>
-    <p class="muted" style="margin-top:10px">En Android: Ajustes → Seguridad → Cifrado y credenciales → Instalar un certificado → Certificado de CA → elige <b>Nega.crt</b>.</p>
+    <ol id="android-steps" class="hidden">
+      <li>Abre <b>Ajustes → Seguridad → Cifrado y credenciales</b>.</li>
+      <li>Toca <b>Instalar un certificado → Certificado de CA</b>.</li>
+      <li>Elige <b>Nega.crt</b> y confirma.</li>
+    </ol>
+    <p class="muted tiny" style="margin-top:10px">Si no ves «Nega», vuelve al paso 1 y descarga el certificado otra vez.</p>
   </section>
 
   <section class="card" id="open-card">
-    <div class="step">Paso 3 · Abrir</div>
-    <h2>Ya puedes entrar</h2>
-    <p class="muted">Si acabas de instalar el certificado, vuelve aquí y pulsa el botón. El código del QR ya va incluido.</p>
+    <div class="step">Paso 3 · Entra</div>
+    <h2 id="open-title">Cuando esté listo, abre Nega</h2>
+    <p class="muted" id="open-copy">Vuelve aquí después de activar la confianza. El código del QR ya va incluido.</p>
     <div class="btns">
       <a class="btn primary" id="open" href="#">Abrir Nega</a>
-      <a class="btn ghost" id="plain" href="#">Entrar sin instalar nada</a>
+      <button class="btn" id="check" type="button">Comprobar otra vez</button>
     </div>
-    <p class="muted" id="note" style="margin-top:10px">No hace falta instalar el perfil si el aviso no aparece. Si decides entrar sin él, Safari puede volver a avisar y la cámara o la app instalada pueden fallar.</p>
+    <a class="plain" id="plain" href="#">Entrar sin instalar nada</a>
   </section>
 
-  <p class="foot">Puedes quitar el perfil cuando quieras desde Ajustes. Si cambias de PC, tendrás que instalar el certificado del PC nuevo.</p>
+  <p class="foot">Puedes quitar el perfil cuando quieras desde Ajustes. Si cambias de PC, tendrás que instalar el certificado del nuevo.</p>
 </main>
 <script>
+  const $ = (s) => document.querySelector(s);
   const params = new URLSearchParams(location.hash.slice(1));
   const code = params.get("pair") || "";
   const expected = (params.get("fp") || "").toUpperCase();
-  const https = `https://${location.hostname}:__LAN_PORT__/${code ? "#pair=" + encodeURIComponent(code) : ""}`;
-  document.getElementById("open").href = https;
-  document.getElementById("plain").href = https;
+  const base = `https://${location.hostname}:__LAN_PORT__/`;
+  const openUrl = base + (code ? "#pair=" + encodeURIComponent(code) : "");
+  const ua = navigator.userAgent || "";
+  const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/i.test(ua);
+  let probeSeq = 0;
+
+  $("#open").href = openUrl;
+  $("#plain").href = openUrl;
+
+  if (isIOS || isAndroid) {
+    document.querySelectorAll("[data-os]").forEach((a) => {
+      a.classList.toggle("hidden", a.dataset.os !== (isIOS ? "ios" : "android"));
+    });
+    $("#os-hint").textContent = isIOS
+      ? "Al tocar el botón, Safari te pedirá permiso para descargar el perfil. Es normal."
+      : "Al tocar el botón, Android te pedirá confirmar la descarga. Es normal.";
+    $("#trust-title").textContent = isIOS ? "Actívalo en Ajustes" : "Instálalo en Ajustes";
+    $("#ios-steps").classList.toggle("hidden", !isIOS);
+    $("#android-steps").classList.toggle("hidden", !isAndroid);
+  } else {
+    $("#os-hint").textContent = "Elige el botón que corresponda a tu móvil. Si no lo sabes, usa iPhone / iPad.";
+  }
+
+  function setStatus(kind, text) {
+    const el = $("#status");
+    el.className = "status " + kind;
+    $("#status-text").textContent = text;
+  }
+
+  function setReady(ok) {
+    $("#open-card").classList.toggle("ready", ok);
+    if (ok) {
+      setStatus("ok", "Certificado listo. Ya puedes entrar.");
+      $("#open-title").textContent = "Todo listo";
+      $("#open-copy").textContent = "El móvil confía en tu PC. Abre Nega y usa el código que aparece en el ordenador.";
+    } else {
+      setStatus("wait", "Aún falta activar la confianza. Sigue el paso 2.");
+      $("#open-title").textContent = "Cuando esté listo, abre Nega";
+      $("#open-copy").textContent = "Vuelve aquí después de activar la confianza. El código del QR ya va incluido.";
+    }
+  }
+
+  /* La imagen solo carga si Safari acepta el certificado. Así sabemos, sin preguntar
+     nada raro, si el paso 2 ya está hecho. */
+  function probe() {
+    const n = ++probeSeq;
+    setStatus("wait", "Comprobando…");
+    let done = false;
+    const finish = (ok) => {
+      if (done || n !== probeSeq) return;
+      done = true;
+      setReady(ok);
+    };
+    const img = new Image();
+    img.onload = () => finish(true);
+    img.onerror = () => finish(false);
+    img.src = base + "static/icon-192.png?check=" + Date.now();
+    setTimeout(() => finish(false), 2600);
+  }
+
+  document.querySelectorAll("[data-os]").forEach((a) => {
+    a.addEventListener("click", () => {
+      $("#after-download").classList.add("on");
+      setTimeout(probe, 1800);
+    });
+  });
+  $("#check").addEventListener("click", probe);
+  window.addEventListener("focus", () => setTimeout(probe, 500));
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(probe, 500); });
+
   fetch("/ca-fingerprint", { cache: "no-store" })
     .then((r) => r.json())
     .then((d) => {
-      const check = document.getElementById("fpcheck");
-      if (expected && !String(d.sha256 || "").toUpperCase().startsWith(expected)) {
+      const check = $("#fpcheck");
+      const actual = String(d.sha256 || "").toUpperCase();
+      if (expected && !actual.startsWith(expected)) {
         check.className = "bad";
         check.textContent = "La huella no coincide con el QR. No instales el certificado y vuelve a escanear el código del PC.";
-        document.getElementById("open-card").classList.add("warn");
+        $("#install-card").classList.add("warnbox");
+        document.querySelectorAll("[data-os]").forEach((a) => {
+          a.removeAttribute("href");
+          a.setAttribute("aria-disabled", "true");
+        });
       } else if (expected) {
         check.textContent = "Huella verificada con el QR del PC: " + expected.slice(0, 8) + "…";
       }
     })
     .catch(() => {});
+
+  probe();
 </script>
 </body>
 </html>

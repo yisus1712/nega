@@ -1767,6 +1767,9 @@ class Server:
             "expires": self.code_exp if cfg.get("lan_enabled", False) else 0,
             "url": url if cfg.get("lan_enabled", False) else "",
             "urls": ([self.pair_url(ip) for ip in self.ips] if cfg.get("lan_enabled", False) else []),
+            "bootstrapReady": bool(self._bootstrap_ready),
+            "guideUrl": (f"http://{self.ips[0]}:{self.bootstrap_port}/"
+                         if cfg.get("lan_enabled", False) and self._bootstrap_ready and self.ips else ""),
             "port": self.port,
             "qr": qr_svg,
             "devices": [{"id": d["id"], "name": d["name"], "added": d["added"], "last": d["last"],
