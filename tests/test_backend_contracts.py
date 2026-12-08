@@ -98,7 +98,8 @@ class BackendLogicTests(unittest.TestCase):
                 st.add_device("iPhone Test")
                 self.assertEqual(sum(1 for d in st.devices.values() if d["name"] == "iPhone Test"), 1)
                 tok = st.add_device("iPhone Test")
-                # Expiración real de token (si alguien la configura)
+                # Expiración real de token (si alguien la configura expresamente)
+                st.config["token_ttl_days"] = 1
                 for v in st.devices.values():
                     v["expires"] = 1.0
                 self.assertIsNone(st.check(tok))
@@ -183,11 +184,44 @@ class BackendLogicTests(unittest.TestCase):
                 # El estado de la barra no puede dejar Windows en auto-ocultar
                 self.assertFalse(st.config["taskbar_hidden_by_nega"])
                 self.assertFalse(st.config["taskbar_autohide_before"])
+                self.assertEqual(st.config["token_ttl_days"], 0)
+                self.assertTrue(st.config["pairing_forever_migrated"])
                 backup = tp / store.CONFIG_BACKUP
                 self.assertTrue(backup.exists())
                 self.assertEqual(json.loads(backup.read_text(encoding="utf-8"))["theme"], "medianoche")
                 # devices.json no se toca en la migración
                 self.assertEqual(devices_p.read_bytes(), devices_before)
+
+    def test_pairing_forever_keeps_device_with_old_expiry(self):
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            cfg_p = tp / "config.json"
+            devices_p = tp / "devices.json"
+            key = store.Store._hash_token("tok")
+            cfg = {
+                "config_schema": 2, "token_ttl_days": 7,
+                "received_dir": str(tp / "Recibidos"), "shelf_dir": str(tp / "Estante"),
+            }
+            cfg_p.write_text(json.dumps(cfg), encoding="utf-8")
+            devices_p.write_text(json.dumps({key: {
+                "id": "d1", "name": "Móvil", "added": 1, "last": 1,
+                "expires": time.time() - 60,
+            }}), encoding="utf-8")
+            before = devices_p.read_bytes()
+            with patch.object(store, "APPDATA", tp), \
+                 patch.object(store, "CONFIG_FILE", cfg_p), \
+                 patch.object(store, "DEVICES_FILE", devices_p):
+                st = store.Store()
+                # La migración no reescribe devices.json: solo se limpia al validar el token.
+                self.assertEqual(devices_p.read_bytes(), before)
+                self.assertEqual(st.config["token_ttl_days"], 0)
+                self.assertTrue(st.config["pairing_forever_migrated"])
+                self.assertEqual(len(st.devices), 1)
+                dev = st.check("tok")
+                self.assertIsNotNone(dev)
+                self.assertNotIn("expires", dev)
+                saved = json.loads(devices_p.read_text(encoding="utf-8"))
+                self.assertNotIn("expires", next(iter(saved.values())))
 
     def test_fresh_config_never_starts_with_taskbar_hidden(self):
         with tempfile.TemporaryDirectory() as td:
@@ -294,6 +328,17 @@ class ServerContractsTests(AioHTTPTestCase):
             for p in reversed(self._patches):
                 p.stop()
             self._tmp.cleanup()
+
+    async def test_api_info_cookie_persists_without_expiry(self):
+        from nega import server as srvmod
+        self.srv.store.config["lan_enabled"] = True
+        self.srv.store.config["token_ttl_days"] = 0
+        tok = self.srv.store.add_device("CookiePhone")
+        with patch.object(srvmod, "_is_local", return_value=False):
+            r = await self.client.get("/api/info", headers={"X-Token": tok})
+        self.assertEqual(r.status, 200)
+        cookie = r.headers.get("Set-Cookie", "")
+        self.assertIn("Max-Age=315360000", cookie)
 
     async def test_quit_keeps_lan_preference(self):
         from unittest.mock import AsyncMock

@@ -59,6 +59,7 @@ DEFAULTS = {
     "lan_port": 8766,
     "remote_clip_enabled": False,
     "token_ttl_days": 0,  # 0 = el móvil vinculado no caduca
+    "pairing_forever_migrated": True,
     "auto_update": False,         # instalar sola las releases (por defecto se pregunta)
     "update_channel": "stable",   # "stable" o "beta" (incluye prereleases)
     "auto_update_delay": 60,      # segundos de aviso antes de aplicar
@@ -293,6 +294,11 @@ class Store:
             self._sanitize_taskbar_state()
             for m in self.config.get("macros") or []:
                 m.setdefault("id", secrets.token_hex(4))
+        # El emparejamiento pasa a ser permanente por defecto. Se corrige una vez
+        # incluso si la config ya estaba en el esquema 2 con 7 días.
+        if not raw.get("pairing_forever_migrated"):
+            self.config["token_ttl_days"] = 0
+            self.config["pairing_forever_migrated"] = True
         self.devices = _read(DEVICES_FILE, {})
         self.received = Path(self.config["received_dir"])
         self.shelf = Path(self.config["shelf_dir"])
@@ -325,6 +331,8 @@ class Store:
         # En una instalación nueva no puede quedar Windows en auto-ocultar al cerrar.
         self.config["taskbar_hidden_by_nega"] = False
         self.config["taskbar_autohide_before"] = False
+        self.config["token_ttl_days"] = 0
+        self.config["pairing_forever_migrated"] = True
         self.config["config_schema"] = CONFIG_SCHEMA
         for m in self.config.get("macros") or []:
             m.setdefault("id", secrets.token_hex(4))
@@ -424,12 +432,18 @@ class Store:
                     break
             if not d:
                 return None
+            ttl_days = int(self.config.get("token_ttl_days", 0) or 0)
             exp = d.get("expires")
-            if exp and now > float(exp):
+            if exp and ttl_days > 0 and now > float(exp):
                 self.devices.pop(matched_key, None)
                 _write(DEVICES_FILE, dict(self.devices))
                 return None
             dirty = False
+            if not ttl_days and "expires" in d:
+                # El móvil ya está vinculado: al pasar a «para siempre» se quita la fecha
+                # sin obligar a volver a escanear el QR.
+                d.pop("expires", None)
+                dirty = True
             if "perms" not in d or not isinstance(d["perms"], dict):
                 d["perms"] = self._default_perms()
                 dirty = True

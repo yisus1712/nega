@@ -1166,7 +1166,8 @@ class Server:
         })
         tok = req.headers.get("X-Token")
         if tok and not req.cookies.get("nega") and dev["id"] != "local":
-            ttl_s = max(60, int(float(dev.get("expires") or (time.time() + 7 * 86400)) - time.time()))
+            exp = dev.get("expires")
+            ttl_s = max(60, int(float(exp) - time.time())) if exp else 3650 * 86400
             resp.set_cookie("nega", tok, max_age=ttl_s, httponly=True, samesite="Strict", secure=bool(req.secure))
         return resp
 

@@ -73,6 +73,7 @@ function applyLang() {
 
 /* ---------- utilidades ---------- */
 let token = LS.get("token", null);
+let sessionByCookie = false;
 let bootCam = /[#&]cam=1/.test(location.hash);   /* hay que leerlo antes de limpiar la URL */
 (() => {
   const m = location.hash.match(/[#&]t=([\w-]{20,})/);
@@ -144,7 +145,7 @@ function guessName() {
 }
 let lastPairCode = "";
 function unpaired() {
-  token = null; LS.del("token");
+  token = null; sessionByCookie = false; LS.del("token");
   if (ws) { try { ws.close(); } catch {} }
   $("#app").classList.add("hidden"); $("#splash").classList.add("hidden");
   if (needInstall) showInstall(); else showPair();
@@ -1570,7 +1571,7 @@ async function start() {
       LS.set("wol", info.wol);
       if ($("#wol-meta")) $("#wol-meta").textContent = `${info.wol.mac} · ${info.wol.broadcast || "255.255.255.255"}`;
     }
-  } catch (e) { if (!token) return; }
+  } catch (e) { if (!token && !sessionByCookie) return; }
   $("#app").classList.remove("hidden");
   renderMacros(); show(LS.get("tab", "media")); connect();
 }
@@ -1649,5 +1650,15 @@ if (hashCode) {
 } else if (needInstall) {
   showInstall();                       /* primera visita en el móvil: solo se instala */
 } else if (token) start().then(() => { if (bootCam) { bootCam = false; openCam(); } });
-else showPair();
+else {
+  /* Si iOS borró localStorage, la cookie HttpOnly sigue siendo la sesión: no se pide
+     el código otra vez. Solo se muestra vincular si el PC también rechaza la cookie. */
+  fetch("/api/info", { credentials: "same-origin" })
+    .then((r) => {
+      if (!r.ok) throw new Error("sin sesión");
+      sessionByCookie = true;
+      return start().then(() => { if (bootCam) { bootCam = false; openCam(); } });
+    })
+    .catch(() => showPair());
+}
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
