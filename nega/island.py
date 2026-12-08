@@ -231,7 +231,10 @@ class Island:
         lbl = tk.Label(win, image=img, bg="white")
         lbl.image = img
         lbl.pack(padx=20, pady=(20, 6))
-        tk.Label(win, text="Escanéalo con la cámara (misma Wi-Fi).\nLa primera vez te guía para instalar el certificado.",
+        guide = ("La primera vez te guía para instalar el certificado."
+                 if url.startswith("http://") else
+                 "Entra directo por HTTPS. Si Safari avisa, instala el certificado una vez.")
+        tk.Label(win, text=f"Escanéalo con la cámara (misma Wi-Fi).\n{guide}",
                  bg="white", font=("Segoe UI", 11), justify="center").pack()
         tk.Label(win, text=f"o abre  {url.split('#')[0]}  y escribe el código",
                  bg="white", fg="#555", font=("Segoe UI", 10)).pack()
