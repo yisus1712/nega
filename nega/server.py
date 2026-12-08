@@ -155,6 +155,7 @@ class Server:
     def __init__(self):
         self.store = Store()
         cfg = self.store.config
+        taskbar.set_trace(bool(cfg.get("taskbar_trace", False)))
         self.port = int(cfg["port"])
         _LOCAL_PORTS.add(self.port)
         self.lan_port = int(cfg.get("lan_port", self.port + 1))
@@ -1771,6 +1772,7 @@ class Server:
             "dockAllScreens": cfg.get("dock_all_screens", True), "appsPerScreen": bool(cfg.get("apps_per_screen", False)),
             "winNumKeys": bool(cfg.get("win_num_keys", False)),
             "hideTaskbarOnly": bool(cfg.get("hide_taskbar_only", False)),
+            "taskbarTrace": bool(cfg.get("taskbar_trace", False)),
             "hideTaskbarSide": bool(cfg.get("hide_taskbar_side", False)),
             "dockPreviews": cfg.get("dock_previews", True),
             "dockMedia": cfg.get("dock_media", True), "dockBadges": cfg.get("dock_badges", True),
@@ -1981,8 +1983,10 @@ class Server:
                        "hud_strip_on", "hud_gpu", "hud_up", "hud_clock", "hud_bars", "hud_bg",
                        "nightlight_warn", "shelf_media_info", "shelf_screenshots", "api_notify_on",
                        "anim_idle", "dock_below", "hud_brightness", "hud_bluetooth", "dock_wave_all",
-                       "dock_media_title", "notif_dnd", "notify_locks"):
+                       "dock_media_title", "notif_dnd", "notify_locks", "taskbar_trace"):
                 self.store.config[k] = bool(v)
+                if k == "taskbar_trace":
+                    taskbar.set_trace(bool(v))
                 if k == "win_num_keys" and self.on_hotkeys_reload:
                     try:
                         self.on_hotkeys_reload()

@@ -98,6 +98,61 @@ def _log(msg):
     except Exception:
         pass
 
+_TRACE_LOG = Path(__file__).resolve().parent.parent / "datos" / "taskbar-trace.log"
+_TRACE = {"on": False}
+
+
+def set_trace(on):
+    _TRACE["on"] = bool(on)
+
+
+def _trace_on():
+    return _TRACE["on"]
+
+
+def _trace(msg):
+    if not _TRACE["on"]:
+        return
+    try:
+        import datetime as _dt
+        _TRACE_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(_TRACE_LOG, "a", encoding="utf-8") as f:
+            f.write(f"{_dt.datetime.now().strftime('%H:%M:%S.%f')[:-3]} {msg}\n")
+    except Exception:
+        pass
+
+
+def _trace_ctx(h=0):
+    """Contexto para saber quién provocó la aparición: primer plano, cursor, auto-ocultar y monitor."""
+    parts = [f"pid={os.getpid()}"]
+    try:
+        fg = u32.GetForegroundWindow()
+        parts.append(f"fg={int(fg or 0)}")
+        if fg:
+            p = wt.DWORD()
+            u32.GetWindowThreadProcessId(fg, ctypes.byref(p))
+            nm = Path(_exe(p.value) or "").name
+            parts.append(f"fgexe={nm or '?'}")
+    except Exception:
+        pass
+    try:
+        pt = wt.POINT()
+        if u32.GetCursorPos(ctypes.byref(pt)):
+            parts.append(f"cur={pt.x},{pt.y}")
+    except Exception:
+        pass
+    try:
+        parts.append(f"auto={int(bool(get_autohide()))}")
+    except Exception:
+        pass
+    if h:
+        try:
+            parts.append(f"mon={int(u32.MonitorFromWindow(h, 2) or 0)}")
+        except Exception:
+            pass
+    return " ".join(parts)
+
+
 _exe_cache = {}
 _win_order = {}
 _win_seq = 0
@@ -737,11 +792,16 @@ def get_autohide():
 
 
 def set_autohide(on):
+    try:
+        was = int(bool(get_autohide()))
+    except Exception:
+        was = -1
     h = explorer_tray_wnd()
     if h:
         abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=h)
         abd.lParam = (ABS_AUTOHIDE | ABS_ALWAYSONTOP) if on else ABS_ALWAYSONTOP
         sh32.SHAppBarMessage(ABM_SETSTATE, ctypes.byref(abd))
+        _trace(f"set_autohide was={was} now={int(bool(on))} appbar hwnd={int(h)} {_trace_ctx(h)}")
         return
     try:
         import winreg
@@ -752,6 +812,7 @@ def set_autohide(on):
             winreg.SetValueEx(k, "Settings", 0, typ, bytes(buf))
     except Exception:
         pass
+    _trace(f"set_autohide was={was} now={int(bool(on))} registro {_trace_ctx()}")
 
 
 DOCK_PX = 52
@@ -767,11 +828,15 @@ def dock_px():
     return DOCK_PX
 
 
-def _hide_hwnd(h):
+def _hide_hwnd(h, why="?"):
+    before = bool(u32.IsWindowVisible(h))
     u32.ShowWindow(h, SW_HIDE)
     u32.SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW)
     if u32.IsWindowVisible(h):
         u32.ShowWindowAsync(h, SW_HIDE)
+    after = bool(u32.IsWindowVisible(h))
+    if before or after:
+        _trace(f"hide why={why} hwnd={int(h)} before={int(before)} after={int(after)} {_trace_ctx(h)}")
 
 
 def hide_windows_taskbar():
@@ -780,7 +845,7 @@ def hide_windows_taskbar():
     set_autohide(True)
     trays = _trays()
     for h in trays:
-        _hide_hwnd(h)
+        _hide_hwnd(h, "hide_all")
     if _guard["reserve"]:
         reserve_bottom(dock_px(), notify=True)
     try:
@@ -793,6 +858,7 @@ def hide_windows_taskbar():
     wa = wt.RECT()
     u32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(wa), 0)
     _log(f"hide_windows_taskbar trays={trays} vis={[bool(u32.IsWindowVisible(h)) for h in trays]} dock_px={dock_px()} wa={(wa.left, wa.top, wa.right, wa.bottom)}")
+    _trace(f"hide_all trays={trays} {_trace_ctx()}")
 
 
 def show_windows_taskbar(autohide=True):
@@ -812,6 +878,7 @@ def show_windows_taskbar(autohide=True):
     except Exception:
         pass
     _log(f"show_windows_taskbar autohide={autohide}")
+    _trace(f"nega_show why=restore autohide={int(bool(autohide))} {_trace_ctx()}")
 
 
 SPI_GETWORKAREA, SPI_SETWORKAREA, SPIF_SENDCHANGE = 0x30, 0x2F, 0x2
@@ -858,8 +925,9 @@ def peek_windows_taskbar(show):
         if show:
             u32.ShowWindow(h, SW_SHOW)
             u32.SetWindowPos(h, wt.HWND(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+            _trace(f"nega_show why=peek_on hwnd={int(h)} {_trace_ctx(h)}")
         else:
-            _hide_hwnd(h)
+            _hide_hwnd(h, "peek_off")
 
 
 def open_win_tray():
@@ -1239,6 +1307,7 @@ def start_guard():
         n = 0
         last_rehide_log = 0.0
         was_ov = False
+        prev_vis = {}
         while True:
             try:
                 now_t = _t.time()
@@ -1249,11 +1318,15 @@ def start_guard():
                         if peeking and not vis:
                             if _guard.get("peek_show", True):
                                 u32.ShowWindow(h, SW_SHOW)
+                                _trace(f"nega_show why=guard_peek hwnd={int(h)} {_trace_ctx(h)}")
                         elif not peeking and vis:
-                            _hide_hwnd(h)
+                            _hide_hwnd(h, "guard")
                             if _t.time() - last_rehide_log > 2.0:
                                 last_rehide_log = _t.time()
                                 _log(f"guard_rehid hwnd={h} still_vis={bool(u32.IsWindowVisible(h))}")
+                        if vis != prev_vis.get(int(h)):
+                            prev_vis[int(h)] = vis
+                            _trace(f"vis hwnd={int(h)} now={int(vis)} peek={int(peeking)} {_trace_ctx(h)}")
                 elif _appbar["hwnd"] and not _guard["on"]:
                     appbar_remove()
                 n += 1
@@ -1286,12 +1359,22 @@ def _hook_loop():
             trays.update(int(h) for h in _trays())
             refreshed = now
 
+    last_trace = {}
+
     def cb(hook, event, hwnd, id_obj, id_child, thread, ms):
         if id_obj != 0 or not hwnd or not _guard_active(_t.time()) or _t.time() < _guard["peek_until"]:
             return
         refresh_trays()
-        if int(hwnd) in trays and u32.IsWindowVisible(hwnd):
-            _hide_hwnd(hwnd)
+        if int(hwnd) not in trays:
+            return
+        vis = bool(u32.IsWindowVisible(hwnd))
+        if event == EVENT_OBJECT_SHOW:
+            _trace(f"hook_show hwnd={int(hwnd)} vis={int(vis)} {_trace_ctx(hwnd)}")
+        elif vis and _t.time() - last_trace.get(int(hwnd), 0) > 0.5:
+            last_trace[int(hwnd)] = _t.time()
+            _trace(f"hook_move hwnd={int(hwnd)} {_trace_ctx(hwnd)}")
+        if vis:
+            _hide_hwnd(hwnd, "hook")
             _log(f"hook_rehid hwnd={int(hwnd)} event={hex(event)}")
 
     proc = WinEventProc(cb)
@@ -1305,7 +1388,8 @@ def _hook_loop():
         exp_pid = p.value
     u32.SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, proc, exp_pid, 0, WINEVENT_OUTOFCONTEXT)
     u32.SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, proc, exp_pid, 0, WINEVENT_OUTOFCONTEXT)
-    _log(f"hook_started exp_pid={exp_pid} trays={list(trays)}")
+    _log(f"hook_started exp_pid={exp_pid} nega_pid={os.getpid()} trays={list(trays)}")
+    _trace(f"hook_started exp_pid={exp_pid} trays={list(trays)} {_trace_ctx()}")
     msg = wt.MSG()
     while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
         u32.TranslateMessage(ctypes.byref(msg))

@@ -174,6 +174,7 @@ DEFAULTS = {
     "apps_per_screen": False,
     "win_num_keys": False,
     "hide_taskbar_only": False,
+    "taskbar_trace": False,
     "hide_taskbar_side": False,
     "widgets_active": ["today", "stats", "weather", "batteries"],
     "todos": [],

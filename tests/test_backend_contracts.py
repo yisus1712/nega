@@ -12,7 +12,7 @@ if str(ROOT) not in sys.path:
 
 from aiohttp.test_utils import AioHTTPTestCase
 
-from nega import activity, local_agent, lyrics, server, store, widgets_data
+from nega import activity, local_agent, lyrics, server, store, taskbar, widgets_data
 
 
 class BackendLogicTests(unittest.TestCase):
@@ -28,6 +28,14 @@ class BackendLogicTests(unittest.TestCase):
         res_flag = widgets_data.ping_host("-t")
         self.assertFalse(res_flag["ok"])
         self.assertIsNone(res_flag["ms"])
+
+    def test_taskbar_trace_is_off_by_default(self):
+        taskbar.set_trace(False)
+        self.assertFalse(taskbar._trace_on())
+        before = taskbar._TRACE_LOG.stat().st_size if taskbar._TRACE_LOG.exists() else None
+        taskbar._trace("no debe aparecer")
+        after = taskbar._TRACE_LOG.stat().st_size if taskbar._TRACE_LOG.exists() else None
+        self.assertEqual(before, after)
 
     def test_dock_uses_own_panels_with_native_fallback(self):
         dock = (ROOT / "web" / "dock" / "index.html").read_text(encoding="utf-8")

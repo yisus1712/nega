@@ -299,6 +299,7 @@
       <div class="row"><div><b>Opacidad de la barra</b><p>Controla qué tan transparente o sólida es la barra (100% sólido).</p></div><div class="rng"><input type="range" id="dop" min="20" max="100"><span class="mono" id="dopv"></span></div></div>
       <div class="row"><div><b>Ocultar barra de Nega</b><p>Visible en cada pantalla mientras no haya una ventana maximizada en ella.</p></div><div class="seg" data-k="dock_autohide_mode"><button data-v="max">Al maximizar</button><button data-v="always">Siempre oculta</button><button data-v="off">Siempre visible</button></div></div>
       <div class="row"><div><b>Poner la barra de tareas debajo de las ventanas</b><p>Mantiene el dock detrás de las ventanas normales.</p></div><button class="sw" data-k="dock_below"></button></div>
+      <div class="row"><div><b>Registro de la barra (diagnóstico)</b><p>Apunta en datos/taskbar-trace.log cada vez que la barra de Windows intenta asomarse, con la app en primer plano. Apágalo al terminar.</p></div><button class="sw" data-k="taskbar_trace"></button></div>
       <div class="row"><div><b>Ocultar barra clásica cuando está en un lateral</b><p>Oculta la barra de Windows también si pones el dock a izquierda o derecha.</p></div><button class="sw" data-k="hide_taskbar_side"></button></div>
       <div class="row"><div><b>Tecla Windows + número abre apps</b><p>Pulsa Win+1..9 para abrir o enfocar los iconos de tu barra.</p></div><button class="sw" data-k="win_num_keys"></button></div>
       <div class="row"><div><b>Botón de inicio</b><p>Qué menú abre el logo de la barra.</p></div><div class="seg" data-k="start_menu"><button data-v="nega">Menú de Nega</button><button data-v="windows">Menú de Windows</button></div></div>
@@ -626,7 +627,7 @@ async function load() {
     dock_previews: S.dockPreviews !== false, dock_media: S.dockMedia !== false, dock_media_style: S.dockMediaStyle || "vinilo", dock_media_title: S.dockMediaTitle !== false, dock_badges: S.dockBadges !== false,
     dock_tray_all: !!S.dockTrayAll, notif_exact_time: !!S.notifExactTime, notif_dnd: !!S.notifDnd, notify_locks: !!S.notifyLocks,
     idle_align: S.idleAlign || "centro", anim_idle: S.animIdle !== false, music_tint: S.musicTint !== false,
-    island_monitor: S.islandMonitor || "primary", dock_below: !!S.dockBelow, hud_brightness: S.hudBrightness !== false,
+    island_monitor: S.islandMonitor || "primary", dock_below: !!S.dockBelow, taskbar_trace: !!S.taskbarTrace, hud_brightness: S.hudBrightness !== false,
     win_num_keys: !!S.winNumKeys, hide_taskbar_side: !!S.hideTaskbarSide, shelf_screenshots: !!S.shelfScreenshots,
     weather_style: S.weatherStyle || "minimo", hud_bg_style: S.hudBgStyle || "oscuro", hud_font_size: S.hudFontSize || "normal",
     visualizer: S.visualizer || "barras", progress_style: S.progressStyle || "onda",
