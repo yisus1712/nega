@@ -109,6 +109,18 @@ class BackendLogicTests(unittest.TestCase):
                 st2.revoke(dev2["id"])
                 self.assertIsNone(st2.check(tok2))
 
+    def test_pair_url_starts_with_http_bootstrap_and_fingerprint(self):
+        srv = object.__new__(server.Server)
+        srv.ips = ["192.168.1.5"]
+        srv.bootstrap_port = 8768
+        srv.lan_port = 8766
+        srv.code = "123456"
+        srv.code_exp = time.time() + 60
+        with patch.object(server.localca, "fingerprint", return_value="abcdef0123456789" + "0" * 48):
+            url = srv.pair_url()
+        self.assertTrue(url.startswith("http://192.168.1.5:8768/#pair=123456&fp="))
+        self.assertIn("abcdef0123456789", url)
+
     def test_activity_pop_done_exports(self):
         with activity._EXPORT_LOCK:
             activity._PENDING_EXPORTS.clear()
@@ -328,6 +340,31 @@ class ServerContractsTests(AioHTTPTestCase):
             for p in reversed(self._patches):
                 p.stop()
             self._tmp.cleanup()
+
+    async def test_bootstrap_listener_only_serves_the_guide(self):
+        import aiohttp
+        self.srv.store.config["lan_enabled"] = True
+        self.srv.bootstrap_port = 0
+        with patch.object(server.localca, "fingerprint", return_value="a" * 64):
+            await self.srv._start_bootstrap_site()
+            self.assertIsNotNone(self.srv._boot_site)
+            port = self.srv._boot_site._server.sockets[0].getsockname()[1]
+            async with aiohttp.ClientSession() as s:
+                async with s.get(f"http://127.0.0.1:{port}/") as r:
+                    self.assertEqual(r.status, 200)
+                    text = await r.text()
+                    self.assertIn("Instala el certificado", text)
+                async with s.get(f"http://127.0.0.1:{port}/api/info") as r:
+                    self.assertEqual(r.status, 404)
+        await self.srv.stop_lan_listeners()
+
+    async def test_bootstrap_page_replaces_port_and_fingerprint(self):
+        with patch.object(server.localca, "fingerprint", return_value="f" * 64):
+            r = await self.srv.page_bootstrap(None)
+        text = r.text
+        self.assertIn(f"https://${{location.hostname}}:{self.srv.lan_port}/", text)
+        self.assertIn("f" * 64, text)
+        self.assertIn("/nega.mobileconfig", text)
 
     async def test_api_info_cookie_persists_without_expiry(self):
         from nega import server as srvmod

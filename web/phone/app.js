@@ -51,6 +51,8 @@ const ES = {
   holdIt: "Mantén pulsado para confirmar", download: "Descargar", del: "Borrar", cpu: "CPU", ram: "Memoria", disk: "Disco",
   battery: "Batería", uptime: "Encendido", confirmUnpair: "¿Desvincular este móvil? Necesitarás un código nuevo para volver a conectar.",
   files: "archivos", folder: "carpeta", gotIt: "Entendido", micOff: "Micrófono silenciado", reminder: "Recordatorio",
+  trustTitle: "Quitar el aviso de seguridad", trustGet: "Descargar certificado",
+  trustLead: "Nega va cifrado por tu Wi-Fi, pero el móvil no conoce su certificado y avisa. Instálalo una vez y desaparecen el aviso y el icono de «N». Solo sirve para direcciones de tu casa, no para webs de Internet.",
 };
 let lang = LS.get("lang", (navigator.language || "es").startsWith("es") ? "es" : "en");
 const esDefaults = {};
@@ -1540,14 +1542,6 @@ const TRUST_STEPS = {
       "Open Nega again."],
   },
 };
-function renderTrust() {
-  const box = $("#trust-steps"), a = $("#trust-get");
-  if (!box || !a) return;
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const steps = TRUST_STEPS[ios ? "ios" : "android"][lang === "en" ? "en" : "es"];
-  a.href = ios ? "/nega.mobileconfig" : "/nega-ca.crt";
-  box.replaceChildren(...steps.map((x) => { const li = document.createElement("li"); li.textContent = x; return li; }));
-}
 function trustSheet() {
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const en = lang === "en";
@@ -1556,8 +1550,7 @@ function trustSheet() {
     `<div class="steps">${steps.map((x, i) => `<div class="step"><b class="n">${i + 1}</b>${esc(x)}</div>`).join("")}</div>` +
     `<a class="btnlink" href="${ios ? "/nega.mobileconfig" : "/nega-ca.crt"}" target="_blank" rel="noopener" style="margin:12px 0">${esc(t("trustGet"))}</a>`);
 }
-renderTrust();
-$("#lang") && $("#lang").addEventListener("click", () => setTimeout(renderTrust, 0));
+if ($("#trust-help")) $("#trust-help").onclick = trustSheet;
 
 /* ---------- arranque ---------- */
 async function start() {

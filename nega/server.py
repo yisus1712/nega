@@ -192,6 +192,11 @@ class Server:
         self._lan_runner = None
         self._lan_site = None
         self._lan_retry_task = None
+        self._boot_runner = None
+        self._boot_site = None
+        self.bootstrap_port = int(cfg.get("bootstrap_port", self.port + 3) or (self.port + 3))
+        if self.bootstrap_port in (self.lan_port, self.cam_port):
+            self.bootstrap_port = max(self.lan_port, self.cam_port) + 1
         self.lan_error = ""
         self._seen_shots = set()
         self._last_bt = None
@@ -245,6 +250,15 @@ class Server:
         return self.code
 
     def pair_url(self, ip=None):
+        """Enlace del QR: primero HTTP solo para instalar el certificado; luego HTTPS."""
+        host = ip or (self.ips[0] if self.ips else "127.0.0.1")
+        try:
+            fp = localca.fingerprint()[:16]
+        except Exception:
+            fp = ""
+        return f"http://{host}:{self.bootstrap_port}/#pair={self.current_code()}&fp={fp}"
+
+    def pair_url_https(self, ip=None):
         host = ip or (self.ips[0] if self.ips else "127.0.0.1")
         return f"https://{host}:{self.lan_port}/#pair={self.current_code()}"
 
@@ -329,6 +343,19 @@ class Server:
             "Content-Type": "application/x-x509-ca-cert",
             "Content-Disposition": 'attachment; filename="Nega.crt"',
             "Cache-Control": "no-store"})
+
+    async def page_ca_fingerprint(self, req):
+        fp = await asyncio.get_running_loop().run_in_executor(None, localca.fingerprint)
+        return web.json_response({"sha256": fp, "short": fp[:16].upper()},
+                                 headers={"Cache-Control": "no-store"})
+
+    async def page_bootstrap(self, req):
+        """Página HTTP mínima: solo perfil, huella e instrucciones. No hay rutas de la app."""
+        html = (WEB / "phone" / "bootstrap.html").read_text(encoding="utf-8")
+        fp = await asyncio.get_running_loop().run_in_executor(None, localca.fingerprint)
+        html = html.replace("__LAN_PORT__", str(self.lan_port)).replace("__CA_FP__", fp)
+        return web.Response(text=html, content_type="text/html", headers={
+            "Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
 
     async def page_manifest(self, req):
         """Manifest de la app. Con ?t= (la llave del propio móvil) la app instalada abre ya vinculada."""
@@ -3201,6 +3228,23 @@ class Server:
         r.add_post("/api/local/action", self.local_action)
         return app
 
+    def bootstrap_app(self):
+        """App HTTP sin sesión: únicamente el perfil de la CA y su guía."""
+        @web.middleware
+        async def _boot_headers(req, handler):
+            resp = await handler(req)
+            resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+            resp.headers.setdefault("X-Frame-Options", "DENY")
+            resp.headers.setdefault("Referrer-Policy", "no-referrer")
+            return resp
+        app = web.Application(middlewares=[_boot_headers])
+        r = app.router
+        r.add_get("/", self.page_bootstrap)
+        r.add_get("/nega.mobileconfig", self.page_ca_profile)
+        r.add_get("/nega-ca.crt", self.page_ca_cert)
+        r.add_get("/ca-fingerprint", self.page_ca_fingerprint)
+        return app
+
     def lan_app(self):
         """App acotada al móvil (HTTPS/WSS): sin rutas locales ni estáticos de escritorio."""
         @web.middleware
@@ -3261,7 +3305,7 @@ class Server:
             except Exception:
                 pass
         self.clients.clear()
-        for attr in ("_lan_site", "_cam_site"):
+        for attr in ("_lan_site", "_cam_site", "_boot_site"):
             site = getattr(self, attr, None)
             try:
                 if site is not None:
@@ -3269,7 +3313,7 @@ class Server:
             except Exception:
                 pass
             setattr(self, attr, None)
-        for attr in ("_lan_runner", "_cam_runner"):
+        for attr in ("_lan_runner", "_cam_runner", "_boot_runner"):
             runner = getattr(self, attr, None)
             try:
                 if runner is not None:
@@ -3292,6 +3336,7 @@ class Server:
         try:
             await self._ensure_lan_listening()
             await self._start_cam_site()
+            await self._start_bootstrap_site()
             self.lan_error = ""
             self.notify("Acceso móvil LAN HTTPS activado")
             self._notify_cfg()
@@ -3318,6 +3363,7 @@ class Server:
             try:
                 await self._ensure_lan_listening()
                 await self._start_cam_site()
+                await self._start_bootstrap_site()
                 self.lan_error = ""
                 self._notify_cfg()
                 self._lan_retry_task = None
@@ -3393,6 +3439,7 @@ class Server:
             if site is not None and srv_obj is not None and socks and getattr(srv_obj, "is_serving", lambda: True)():
                 if self.store.config.get("lan_enabled", False):
                     await self._ensure_lan_listening()
+                    await self._start_bootstrap_site()
                 return
             runner = getattr(self, "_runner", None)
             if runner is None:
@@ -3409,8 +3456,36 @@ class Server:
             self._site = new_site
             if self.store.config.get("lan_enabled", False):
                 await self._ensure_lan_listening()
+                await self._start_bootstrap_site()
         except Exception:
             pass
+
+    async def _start_bootstrap_site(self):
+        """Listener HTTP mínimo para instalar el perfil antes de entrar por HTTPS.
+        Si falla (puerto ocupado, firewall), no debe tumbar el acceso HTTPS."""
+        if not self.store.config.get("lan_enabled", False):
+            return
+        site = self._boot_site
+        srv_obj = getattr(site, "_server", None) if site else None
+        if site is not None and srv_obj is not None and getattr(srv_obj, "is_serving", lambda: True)():
+            return
+        try:
+            runner = self._boot_runner
+            if runner is None:
+                runner = web.AppRunner(self.bootstrap_app(), access_log=None)
+                await runner.setup()
+                self._boot_runner = runner
+            try:
+                if site is not None:
+                    await site.stop()
+            except Exception:
+                pass
+            new_site = web.TCPSite(runner, "0.0.0.0", self.bootstrap_port)
+            await new_site.start()
+            self._boot_site = new_site
+        except Exception as e:
+            self._boot_site = None
+            print(f"no se pudo abrir la guía HTTP del certificado: {e}", file=sys.stderr)
 
     async def _start_cam_site(self):
         """Listener HTTPS extra (puerto+1) con la app del móvil: origen seguro para la cámara."""

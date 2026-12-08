@@ -99,11 +99,18 @@ def ensure():
     return _create()
 
 
+_FP_CACHE = ""
+
+
 def fingerprint() -> str:
     """Huella SHA-256 del certificado de la autoridad (para saber si un certificado es suyo)."""
+    global _FP_CACHE
+    if _FP_CACHE:
+        return _FP_CACHE
     from cryptography.hazmat.primitives import hashes
     cert, _ = ensure()
-    return cert.fingerprint(hashes.SHA256()).hex()
+    _FP_CACHE = cert.fingerprint(hashes.SHA256()).hex()
+    return _FP_CACHE
 
 
 def _allowed_ip(ip) -> bool:
