@@ -115,7 +115,7 @@ def restore_now(force: bool = False):
     if force or cfg.get("taskbar_hidden_by_nega") or cfg.get("dock") or cfg.get("hide_taskbar_only"):
         from . import taskbar
         ah = cfg.get("taskbar_autohide_before")
-        taskbar.show_windows_taskbar(True if ah is None else bool(ah))
+        taskbar.show_windows_taskbar(False if ah is None else bool(ah))
         if cfg:
             cfg["taskbar_hidden_by_nega"] = False
             try:

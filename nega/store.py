@@ -65,13 +65,13 @@ DEFAULTS = {
     "update_repo": "yisus1712/nega",   # "usuario/repo"; vacío = se lee del remoto git
     "island": True,
     "island_pos": "centro",
-    "lyrics": True,
+    "lyrics": False,
     "theme": "negro",
     "mode": "muesca",
     "shape_idle": "flotante",
     "shape_windowed": "flotante",
     "shape_max": "slim",
-    "slim_width": 99,
+    "slim_width": 142,
     "shape_open": "muesca",
     "weather_city": None,
     "cities": [{"name": "Nueva York", "tz": "America/New_York"}, {"name": "Tokio", "tz": "Asia/Tokyo"}],
@@ -104,24 +104,23 @@ DEFAULTS = {
     "high_contrast": False,
     "reduce_motion": False,
     "hide_until_hover": False,
-    "open_delay": 110,
+    "open_delay": 140,
     "anim_speed": "normal",
     "idle_show": "time",
-    "island_scale": 90,
-    "island_open_scale": 95,
+    "island_scale": 100,
+    "island_open_scale": 100,
     "corner_scale": 100,
-    "hud_volume": True,
     "hide_in_capture": False,
     "notif_duration": 6,
     "agent_notify": True,
     "notify_locks": True,
     "dock": True,
-    "dock_style": "muesca",
+    "dock_style": "isla",
     "dock_magnify": True,
-    "dock_magnify_scale": 114,
+    "dock_magnify_scale": 150,
     "dock_wave_all": True,
-    "dock_wave_height": 6,
-    "dock_wave_radius": 148,
+    "dock_wave_height": 16,
+    "dock_wave_radius": 110,
     "dock_size": 100,
     "dock_opacity": None,
     "dock_autohide": True,
@@ -132,18 +131,18 @@ DEFAULTS = {
     "dock_media_style": "portada",
     "font": "nunito",
     "dock_badges": True,
-    "accent": "#eef3f8",
+    "accent": "#3ddc97",
     "liquid_glass": True,
     "glass_mouse_glow": True,
     "glass_intensity": 22,
-    "glass_opacity": 92,
+    "glass_opacity": 88,
     "glass_color": "#ffffff",
     "idle_align": "centro",
     "music_tint": True,
     "focus_min": 25,
     "break_min": 5,
     "visualizer": "barras",
-    "progress_style": "pixeles",
+    "progress_style": "onda",
     "closed_title": True,
     "side_margin": 14,
     "top_gap": 6,
@@ -157,7 +156,7 @@ DEFAULTS = {
     "hud_cpu": False,
     "hud_ram": False,
     "hud_net": False,
-    "dock_tray_all": True,
+    "dock_tray_all": False,
     "tray_hidden": [],
     "notif_exact_time": False,
     "clip_layout": "tarjetas",
@@ -177,7 +176,7 @@ DEFAULTS = {
     "hide_taskbar_only": False,
     "taskbar_trace": False,
     "hide_taskbar_side": False,
-    "widgets_active": ["today", "stats", "weather", "batteries"],
+    "widgets_active": ["today", "focus", "weather", "stats"],
     "todos": [],
     "photos_dir": "",
     "countdown_title": "",
@@ -199,7 +198,6 @@ DEFAULTS = {
     "hud_up": False,
     "hud_clock": False,
     "hud_bars": False,
-    "hud_bg": True,
     "app_rules": [],
     "custom_agents": [],
     "export_dirs": "",
@@ -207,7 +205,7 @@ DEFAULTS = {
     "shelf_media_info": True,
     "shelf_screenshots": False,
     "api_notify_on": True,
-    "anim_idle": False,
+    "anim_idle": True,
     "dock_below": False,
     "hud_brightness": True,
     "hud_font_size": "normal",
@@ -227,8 +225,19 @@ DEFAULTS = {
     "notch_ai_model": "",
     "notch_ai_url": "",
     "timers": [],
-    "taskbar_hidden_by_nega": True,
-    "taskbar_autohide_before": None,
+    "taskbar_hidden_by_nega": False,
+    "taskbar_autohide_before": False,
+    "config_schema": 2,
+    "local_llm_url": "http://127.0.0.1:1234/v1",
+    "local_llm_model": "",
+    "local_llm_autostart": False,
+    "local_agent_supervised": True,
+    "local_agent_think": False,
+    "local_agent_vision": False,
+    "local_agent_headless": False,
+    "dock_pins": [],
+    "start_pins": [],
+    "start_usage": {},
 }
 
 _lock = threading.Lock()
@@ -248,60 +257,89 @@ def _write(path, data):
     os.replace(tmp, path)
 
 
+CONFIG_SCHEMA = 2
+CONFIG_BACKUP = "config.backup-1.3.3.json"
+# Claves que son del usuario (rutas, seguridad, accesos, datos): la migración no las toca.
+PERSONAL_KEYS = {
+    "port", "lan_enabled", "lan_port", "remote_clip_enabled", "token_ttl_days",
+    "auto_update", "auto_update_delay", "update_channel", "update_repo",
+    "received_dir", "shelf_dir", "photos_dir", "export_dirs",
+    "cities", "weather_city", "hotkeys", "macros",
+    "obs_url", "obs_pw", "wol_mac", "wol_broadcast", "alexa_webhook_url",
+    "notch_ai_key", "notch_ai_url", "notch_ai_model", "local_llm_url", "local_llm_model",
+    "launcher_slots", "dock_pins", "start_pins", "start_usage", "tray_hidden", "tray_pinned", "tray_unpinned",
+    "app_rules", "custom_agents", "clip_snippets", "timers", "todos", "countdown_title", "countdown_date",
+    "watch_urls", "ping_host", "media_apps", "island_monitor",
+}
+DEAD_KEYS = {"hud_volume", "hud_bg", "sensor_ignore"}
+OLD_FLAGS = {"dock_autohide_migrated_max", "update_manual_migrated",
+             "devices_no_expiry_migrated", "dock_max_migrated_full"}
+
+
 class Store:
     def __init__(self):
-        self.config = {**DEFAULTS, **_read(CONFIG_FILE, {})}
-        if not self.config.get("dock_autohide_migrated_max"):
-            if self.config.get("dock_autohide_mode") == "always":
-                self.config["dock_autohide_mode"] = "max"
-                self.config["dock_autohide"] = True
-            self.config["dock_autohide_migrated_max"] = True
-        if not self.config.get("dock_max_migrated_full"):
-            # "max" ocultaba el Dock al maximizar; el nuevo defecto es reservar su hueco
-            # ("full"). Quien prefiera el comportamiento anterior elige "max" en Ajustes.
-            if self.config.get("dock_autohide_mode") == "max":
-                self.config["dock_autohide_mode"] = "full"
-            self.config["dock_max_migrated_full"] = True
-        if not self.config.get("update_manual_migrated"):
-            # El "true" antiguo era un valor por defecto que nunca se mostró al usuario:
-            # desde 1.3 las releases se instalan cuando el usuario lo pide.
-            self.config["auto_update"] = False
-            self.config["update_manual_migrated"] = True
-        for m in self.config["macros"]:
-            m.setdefault("id", secrets.token_hex(4))
+        raw = _read(CONFIG_FILE, None)
+        if not isinstance(raw, dict):
+            raw = {}
+        self.config = {**DEFAULTS, **raw}
+        try:
+            schema = int(raw.get("config_schema") or 1)
+        except Exception:
+            schema = 1
+        if raw and schema < CONFIG_SCHEMA:
+            self._migrate_config(raw)
+        else:
+            self.config["config_schema"] = CONFIG_SCHEMA
+            self._sanitize_taskbar_state()
+            for m in self.config.get("macros") or []:
+                m.setdefault("id", secrets.token_hex(4))
         self.devices = _read(DEVICES_FILE, {})
-        if not self.config.get("devices_no_expiry_migrated"):
-            # Antes los móviles caducaban a los 7 días sin que nadie lo hubiera elegido:
-            # ahora no caducan (se pueden quitar a mano en Ajustes → Móvil).
-            if int(self.config.get("token_ttl_days", 0) or 0) == 7:
-                self.config["token_ttl_days"] = 0
-            if not int(self.config.get("token_ttl_days", 0) or 0):
-                for d in self.devices.values():
-                    d.pop("expires", None)
-                _write(DEVICES_FILE, dict(self.devices))
-            self.config["devices_no_expiry_migrated"] = True
         self.received = Path(self.config["received_dir"])
         self.shelf = Path(self.config["shelf_dir"])
         self.received.mkdir(parents=True, exist_ok=True)
         self.shelf.mkdir(parents=True, exist_ok=True)
         self.save_config()
 
+    def _sanitize_taskbar_state(self):
+        """taskbar_hidden_by_nega es estado de ejecución, no una preferencia: nunca debe
+        arrancar en True ni con el auto-ocultar anterior sin saberlo."""
+        if not isinstance(self.config.get("taskbar_hidden_by_nega"), bool):
+            self.config["taskbar_hidden_by_nega"] = False
+        if not isinstance(self.config.get("taskbar_autohide_before"), bool):
+            self.config["taskbar_autohide_before"] = False
+
+    def _migrate_config(self, raw):
+        """Migración de una sola vez: copia, conserva lo personal, reinicia comportamiento
+        y borra claves muertas. No lee ni escribe devices.json."""
+        try:
+            backup = APPDATA / CONFIG_BACKUP
+            if not backup.exists():
+                _write(backup, raw)
+        except Exception:
+            pass
+        for k in DEFAULTS:
+            if k not in PERSONAL_KEYS:
+                self.config[k] = json.loads(json.dumps(DEFAULTS[k], ensure_ascii=False))
+        for k in DEAD_KEYS | OLD_FLAGS:
+            self.config.pop(k, None)
+        # En una instalación nueva no puede quedar Windows en auto-ocultar al cerrar.
+        self.config["taskbar_hidden_by_nega"] = False
+        self.config["taskbar_autohide_before"] = False
+        self.config["config_schema"] = CONFIG_SCHEMA
+        for m in self.config.get("macros") or []:
+            m.setdefault("id", secrets.token_hex(4))
+
     def save_config(self):
         with _lock:
             _write(CONFIG_FILE, json.loads(json.dumps(self.config, ensure_ascii=False)))
 
     def reset_defaults(self):
-        prev_hidden = bool(self.config.get("taskbar_hidden_by_nega", False))
-        prev_autohide = self.config.get("taskbar_autohide_before")
         fresh = json.loads(json.dumps(DEFAULTS, ensure_ascii=False))
         fresh["received_dir"] = str(APPDATA / "Recibidos")
         fresh["shelf_dir"] = str(APPDATA / "Estante")
-        fresh["dock_autohide_migrated_max"] = True
-        fresh["dock_max_migrated_full"] = True
-        fresh["update_manual_migrated"] = True
-        fresh["devices_no_expiry_migrated"] = True
-        fresh["taskbar_hidden_by_nega"] = prev_hidden
-        fresh["taskbar_autohide_before"] = prev_autohide
+        fresh["config_schema"] = CONFIG_SCHEMA
+        fresh["taskbar_hidden_by_nega"] = False
+        fresh["taskbar_autohide_before"] = False
         for m in fresh["macros"]:
             m["id"] = secrets.token_hex(4)
         self.config = fresh

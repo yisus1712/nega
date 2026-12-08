@@ -635,7 +635,7 @@ class Server:
 
     def set_dock(self, on):
         cfg = self.store.config
-        if on and not cfg.get("taskbar_hidden_by_nega"):
+        if on and (not cfg.get("taskbar_hidden_by_nega") or cfg.get("taskbar_autohide_before") is None):
             cfg["taskbar_autohide_before"] = taskbar.get_autohide()
             cfg["taskbar_hidden_by_nega"] = True
         cfg["dock"] = bool(on)
@@ -660,7 +660,7 @@ class Server:
         taskbar.appbar_configure(False, self._dock_hide_mode(), cfg.get("dock_pos", "abajo"))
         if cfg.get("taskbar_hidden_by_nega") or cfg.get("dock") or cfg.get("hide_taskbar_only"):
             ah = cfg.get("taskbar_autohide_before")
-            taskbar.show_windows_taskbar(True if ah is None else bool(ah))
+            taskbar.show_windows_taskbar(False if ah is None else bool(ah))
             cfg["taskbar_hidden_by_nega"] = False
             self.store.save_config()
             self._notify_cfg()
@@ -2001,7 +2001,8 @@ class Server:
                 self.store.config[k] = on
                 if not self.store.config.get("dock"):
                     if on:
-                        if not self.store.config.get("taskbar_hidden_by_nega"):
+                        if (not self.store.config.get("taskbar_hidden_by_nega")
+                                or self.store.config.get("taskbar_autohide_before") is None):
                             self.store.config["taskbar_autohide_before"] = taskbar.get_autohide()
                         self.store.config["taskbar_hidden_by_nega"] = True
                         taskbar.guard_set(True, reserve_px=0)
@@ -2009,7 +2010,7 @@ class Server:
                     else:
                         ah = self.store.config.get("taskbar_autohide_before")
                         taskbar.guard_set(False, reserve_px=0)
-                        taskbar.show_windows_taskbar(True if ah is None else bool(ah))
+                        taskbar.show_windows_taskbar(False if ah is None else bool(ah))
                         self.store.config["taskbar_hidden_by_nega"] = False
             elif k == "clip_persist":
                 on = bool(v)

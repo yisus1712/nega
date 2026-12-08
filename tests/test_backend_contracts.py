@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,7 +15,7 @@ if str(ROOT) not in sys.path:
 
 from aiohttp.test_utils import AioHTTPTestCase
 
-from nega import activity, local_agent, lyrics, server, store, taskbar, widgets_data
+from nega import activity, local_agent, lyrics, server, store, taskbar, tray_native, watchdog, widgets_data
 
 
 class BackendLogicTests(unittest.TestCase):
@@ -119,19 +120,120 @@ class BackendLogicTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             tp = Path(td)
             cfg_p = tp / "config.json"
-            cfg_p.write_text('{"dock_autohide": true, "dock_autohide_mode": "always"}', encoding="utf-8")
+            cfg_p.write_text(json.dumps({
+                "dock_autohide": True, "dock_autohide_mode": "always",
+                "received_dir": str(tp / "Recibidos"), "shelf_dir": str(tp / "Estante"),
+            }), encoding="utf-8")
             with patch.object(store, "APPDATA", tp), \
                  patch.object(store, "CONFIG_FILE", cfg_p), \
                  patch.object(store, "DEVICES_FILE", tp / "devices.json"):
                 st1 = store.Store()
-                # "always" antiguo -> "max" (migración 1) -> "full" (nuevo defecto)
+                # Una config vieja se migra al esquema 2 y al nuevo defecto ("full").
                 self.assertEqual(st1.config["dock_autohide_mode"], "full")
-                self.assertTrue(st1.config["dock_autohide_migrated_max"])
-                self.assertTrue(st1.config["dock_max_migrated_full"])
+                self.assertEqual(st1.config["config_schema"], store.CONFIG_SCHEMA)
+                self.assertNotIn("dock_autohide_migrated_max", st1.config)
                 st1.config["dock_autohide_mode"] = "always"
                 st1.save_config()
                 st2 = store.Store()
                 self.assertEqual(st2.config["dock_autohide_mode"], "always")
+
+    def test_config_migration_v2_preserves_personal_and_backs_up(self):
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            cfg_p = tp / "config.json"
+            devices_p = tp / "devices.json"
+            old = {
+                "config_schema": 1,
+                "port": 9999,
+                "received_dir": str(tp / "Recibidos"),
+                "shelf_dir": str(tp / "Estante"),
+                "custom_agents": ["Mine"],
+                "obs_pw": "secreto",
+                "theme": "medianoche",
+                "lyrics": True,
+                "dock_tray_all": True,
+                "local_llm_autostart": True,
+                "hud_volume": True,
+                "hud_bg": True,
+                "sensor_ignore": "x",
+                "dock_autohide_migrated_max": True,
+                "taskbar_hidden_by_nega": True,
+                "taskbar_autohide_before": None,
+            }
+            cfg_p.write_text(json.dumps(old), encoding="utf-8")
+            devices_p.write_text('{"sha256:x": {"id": "d1", "name": "Móvil"}}', encoding="utf-8")
+            devices_before = devices_p.read_bytes()
+            with patch.object(store, "APPDATA", tp), \
+                 patch.object(store, "CONFIG_FILE", cfg_p), \
+                 patch.object(store, "DEVICES_FILE", devices_p):
+                st = store.Store()
+                # Personales intactas
+                self.assertEqual(st.config["port"], 9999)
+                self.assertEqual(st.config["custom_agents"], ["Mine"])
+                self.assertEqual(st.config["obs_pw"], "secreto")
+                # Comportamiento reiniciado a los nuevos DEFAULTS
+                self.assertEqual(st.config["theme"], store.DEFAULTS["theme"])
+                self.assertFalse(st.config["lyrics"])
+                self.assertFalse(st.config["dock_tray_all"])
+                self.assertFalse(st.config["local_llm_autostart"])
+                # Muertas y banderas viejas fuera
+                for k in ("hud_volume", "hud_bg", "sensor_ignore", "dock_autohide_migrated_max"):
+                    self.assertNotIn(k, st.config)
+                self.assertEqual(st.config["config_schema"], store.CONFIG_SCHEMA)
+                # El estado de la barra no puede dejar Windows en auto-ocultar
+                self.assertFalse(st.config["taskbar_hidden_by_nega"])
+                self.assertFalse(st.config["taskbar_autohide_before"])
+                backup = tp / store.CONFIG_BACKUP
+                self.assertTrue(backup.exists())
+                self.assertEqual(json.loads(backup.read_text(encoding="utf-8"))["theme"], "medianoche")
+                # devices.json no se toca en la migración
+                self.assertEqual(devices_p.read_bytes(), devices_before)
+
+    def test_fresh_config_never_starts_with_taskbar_hidden(self):
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            with patch.object(store, "APPDATA", tp), \
+                 patch.object(store, "CONFIG_FILE", tp / "config.json"), \
+                 patch.object(store, "DEVICES_FILE", tp / "devices.json"):
+                st = store.Store()
+                self.assertEqual(st.config["config_schema"], store.CONFIG_SCHEMA)
+                self.assertFalse(st.config["taskbar_hidden_by_nega"])
+                self.assertFalse(st.config["taskbar_autohide_before"])
+                self.assertFalse((tp / store.CONFIG_BACKUP).exists())
+
+    def test_watchdog_restore_without_known_autohide_keeps_taskbar_visible(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_p = Path(td) / "config.json"
+            cfg_p.write_text(json.dumps({"dock": True, "taskbar_hidden_by_nega": True,
+                                         "taskbar_autohide_before": None}), encoding="utf-8")
+            with patch.object(watchdog, "CFG", cfg_p), \
+                 patch.object(taskbar, "show_windows_taskbar") as show:
+                watchdog.restore_now()
+                show.assert_called_once_with(False)
+
+    def test_list_light_keeps_pinned_when_uia_read_fails(self):
+        base = [{"id": "tb_ear", "bn": "eartrumpet.exe", "name": "EarTrumpet",
+                 "src": "tb", "exe": "", "tip": "EarTrumpet", "systemTarget": ""}]
+        with patch.object(tray_native, "_read_promoted", return_value=[]), \
+             patch.object(tray_native, "read_notify_icon_settings", return_value=[]), \
+             patch.object(tray_native, "_TAP", {"t": 0.0, "rev": -1, "items": []}):
+            tray_native._SNAPSHOT_CACHE.clear()
+            tray_native._SNAPSHOT_CACHE[(False, False)] = (time.monotonic(), list(base))
+            try:
+                out = tray_native._list_light(False, [], None)
+            finally:
+                tray_native._SNAPSHOT_CACHE.clear()
+        self.assertTrue(any((x.get("bn") or "") == "eartrumpet.exe" for x in out))
+
+    def test_tap_match_by_guid_and_tooltip(self):
+        items = [
+            {"key": "g:abc", "guid": "abc", "bn": "", "tip": "", "hidden": False, "png": b"1"},
+            {"key": "w:1:2", "guid": "", "bn": "other.exe",
+             "tip": "EarTrumpet: 100% - Auriculares", "hidden": False, "png": b"2"},
+        ]
+        with patch.object(tray_native, "_TAP", {"t": time.monotonic(), "rev": 1, "items": items}):
+            self.assertEqual(tray_native.tap_match("", "", "", "abc")["key"], "g:abc")
+            self.assertEqual(tray_native.tap_match("eartrumpet.exe", "EarTrumpet", "EarTrumpet", "")["key"], "w:1:2")
 
 
 class AgentLockAndApproveTests(unittest.IsolatedAsyncioTestCase):

@@ -500,7 +500,7 @@ def main():
                         mode = "full"
                         cfg["dock_autohide_mode"] = mode
                     cfg["dock_autohide"] = mode in ("max", "always")
-                    if not cfg.get("taskbar_hidden_by_nega"):
+                    if not cfg.get("taskbar_hidden_by_nega") or cfg.get("taskbar_autohide_before") is None:
                         cfg["taskbar_autohide_before"] = taskbar.get_autohide()
                         cfg["taskbar_hidden_by_nega"] = True
                     srv.store.save_config()
@@ -509,7 +509,7 @@ def main():
                     taskbar.appbar_configure(True, mode, cfg.get("dock_pos", "abajo"))
                 elif srv.store.config.get("hide_taskbar_only"):
                     cfg = srv.store.config
-                    if not cfg.get("taskbar_hidden_by_nega"):
+                    if not cfg.get("taskbar_hidden_by_nega") or cfg.get("taskbar_autohide_before") is None:
                         cfg["taskbar_autohide_before"] = taskbar.get_autohide()
                         cfg["taskbar_hidden_by_nega"] = True
                         srv.store.save_config()

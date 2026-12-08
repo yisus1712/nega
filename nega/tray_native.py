@@ -966,6 +966,7 @@ def set_tap_snapshot(data: dict) -> int:
         exe = str(it.get("exe") or "")
         items.append({
             "key": str(it.get("key") or "")[:80],
+            "guid": str(it.get("guid") or "")[:64].lower(),
             "hwnd": int(it.get("hwnd") or 0),
             "uid": int(it.get("uid") or 0) & 0xFFFFFFFF,
             "cb": int(it.get("cb") or 0) & 0xFFFF,
@@ -992,18 +993,27 @@ def _tip_key(s: str) -> str:
     return (str(s or "").replace(chr(13), "").split(chr(10))[0]).strip().lower()
 
 
-def tap_match(bn: str, name: str = "", tip: str = "") -> dict | None:
-    """Icono registrado que corresponde a un elemento: mismo ejecutable y, si hay varios, mismo texto."""
+def tap_match(bn: str, name: str = "", tip: str = "", guid: str = "") -> dict | None:
+    """Icono registrado que corresponde a un elemento: GUID exacto, mismo ejecutable o mismo texto."""
     if not tap_active():
         return None
     with _TAP_LOCK:
         items = list(_TAP["items"])
     bn = str(bn or "").lower()
+    guid = str(guid or "").lower()
+    if guid:
+        for i in items:
+            if i.get("guid") and i["guid"] == guid:
+                return i
     labels = [k for k in (_tip_key(tip), _tip_key(name)) if len(k) >= 3]
 
     def tip_hits(i):
         t = _tip_key(i["tip"])
-        return bool(t) and any(t == k or k.startswith(t) or t.startswith(k) for k in labels)
+        if not t:
+            return False
+        tb = t.split(":", 1)[0].strip()
+        return any(t == k or k.startswith(t) or t.startswith(k) or
+                   (tb and (tb == k or k.startswith(tb) or tb.startswith(k))) for k in labels)
 
     cands = [i for i in items if bn and bn.endswith(".exe") and i["bn"] == bn]
     if len(cands) > 1:
@@ -1011,7 +1021,7 @@ def tap_match(bn: str, name: str = "", tip: str = "") -> dict | None:
         cands = better or [i for i in cands if i["png"] and not i["hidden"]] or cands
     if not cands and labels:
         cands = [i for i in items if tip_hits(i)]
-    cands.sort(key=lambda i: (i["hidden"], not i["png"]))
+    cands.sort(key=lambda i: (bool(i.get("hidden")), not i.get("png")))
     return cands[0] if cands else None
 
 
@@ -1034,7 +1044,7 @@ def _apply_tap(items: list[dict], remember: bool = True) -> list[dict]:
         if it.get("systemTarget") == "bluetooth":
             out.append(it)
             continue
-        m = tap_match(it.get("bn") or "", it.get("name") or "", it.get("tip") or "")
+        m = tap_match(it.get("bn") or "", it.get("name") or "", it.get("tip") or "", it.get("guid") or "")
         iid = str(it.get("id") or "")
         if m and m["png"]:
             with _CACHE_LOCK:
@@ -1494,7 +1504,13 @@ def _list_light(show_all, hidden, extras) -> list[dict]:
     except Exception:
         promoted = []
     have = {(p.get("bn") or "").lower() for p in promoted}
-    items = promoted + [it for it in base if it.get("src") != "tb" and (it.get("bn") or "").lower() not in have]
+    if promoted:
+        items = promoted + [it for it in base if it.get("src") != "tb" and (it.get("bn") or "").lower() not in have]
+    else:
+        # La lectura UIA de los iconos fijados puede fallar con la barra de Windows oculta.
+        # En ese caso se conserva la última lista buena: perder «tb» aquí hacía desaparecer
+        # el icono fijado (EarTrumpet) hasta la siguiente lectura completa.
+        items = list(base)
     items = _apply_tap(items)
     hidden_set = {str(x).lower() for x in (hidden or ())}
     if show_all:
