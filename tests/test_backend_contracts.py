@@ -206,6 +206,22 @@ class BackendLogicTests(unittest.TestCase):
                 # devices.json no se toca en la migración
                 self.assertEqual(devices_p.read_bytes(), devices_before)
 
+    def test_corrupt_config_is_preserved_before_defaults(self):
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            cfg_p = tp / "config.json"
+            cfg_p.write_text("{esto no es json", encoding="utf-8")
+            with patch.object(store, "APPDATA", tp), \
+                 patch.object(store, "CONFIG_FILE", cfg_p), \
+                 patch.object(store, "DEVICES_FILE", tp / "devices.json"):
+                st = store.Store()
+                self.assertTrue(st.config_recovered)
+                copies = list(tp.glob("config.corrupt-*.json"))
+                self.assertEqual(len(copies), 1)
+                self.assertEqual(copies[0].read_text(encoding="utf-8"), "{esto no es json")
+                self.assertTrue((tp / "config.json.bak").exists())
+                self.assertEqual(st.config["config_schema"], store.CONFIG_SCHEMA)
+
     def test_lan_defaults_on_but_respects_explicit_off(self):
         with tempfile.TemporaryDirectory() as td:
             tp = Path(td)

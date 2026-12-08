@@ -4,6 +4,8 @@ import hmac
 import json
 import os
 import secrets
+import shutil
+import sys
 import threading
 import time
 from pathlib import Path
@@ -249,6 +251,21 @@ DEFAULTS = {
 _lock = threading.Lock()
 
 
+def _preserve_corrupt(path):
+    """Guarda una copia legible antes de que el arranque escriba los valores por defecto."""
+    try:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        dest = path.with_name(f"{path.stem}.corrupt-{stamp}{path.suffix}")
+        n = 1
+        while dest.exists():
+            dest = path.with_name(f"{path.stem}.corrupt-{stamp}-{n}{path.suffix}")
+            n += 1
+        shutil.copy2(path, dest)
+        return str(dest)
+    except Exception:
+        return ""
+
+
 def _read(path, default):
     try:
         return json.loads(path.read_text(encoding="utf-8-sig"))
@@ -284,6 +301,14 @@ OLD_FLAGS = {"dock_autohide_migrated_max", "update_manual_migrated",
 
 class Store:
     def __init__(self):
+        self.config_recovered = False
+        if CONFIG_FILE.is_file():
+            try:
+                json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
+            except Exception:
+                self.config_recovered = True
+                self.config_corrupt_path = _preserve_corrupt(CONFIG_FILE)
+                print(f"config.json no se pudo leer; copia guardada en {self.config_corrupt_path}", file=sys.stderr)
         raw = _read(CONFIG_FILE, None)
         if not isinstance(raw, dict):
             raw = {}
@@ -350,6 +375,11 @@ class Store:
 
     def save_config(self):
         with _lock:
+            try:
+                if CONFIG_FILE.is_file():
+                    shutil.copy2(CONFIG_FILE, CONFIG_FILE.with_name(CONFIG_FILE.name + ".bak"))
+            except Exception:
+                pass
             _write(CONFIG_FILE, json.loads(json.dumps(self.config, ensure_ascii=False)))
 
     def reset_defaults(self):
