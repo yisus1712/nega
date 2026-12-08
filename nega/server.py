@@ -191,6 +191,8 @@ class Server:
         self._pair_fails_by_ip = {}
         self._lan_runner = None
         self._lan_site = None
+        self._lan_retry_task = None
+        self.lan_error = ""
         self._seen_shots = set()
         self._last_bt = None
         self._disp_cache = {"t": 0.0, "val": []}
@@ -2357,8 +2359,9 @@ class Server:
             self.startup_metrics = {}
             return web.json_response({"ok": True})
         elif a == "quit":
+            # Cerrar la app no cambia la preferencia: solo se apagan los listeners.
             self.quit_requested = True
-            await self.set_lan(False)
+            await self.stop_lan_listeners()
             if self.on_quit:
                 self.loop.call_later(0.2, self.on_quit)
         elif a == "check_update":
@@ -3249,47 +3252,58 @@ class Server:
         r.add_get("/api/cam/ws", self.api_cam_ws)
         return app
 
+    async def stop_lan_listeners(self):
+        """Cierra clientes y listeners del móvil sin tocar la preferencia del usuario."""
+        for ws in list(self.clients):
+            try:
+                await ws.close()
+            except Exception:
+                pass
+        self.clients.clear()
+        for attr in ("_lan_site", "_cam_site"):
+            site = getattr(self, attr, None)
+            try:
+                if site is not None:
+                    await site.stop()
+            except Exception:
+                pass
+            setattr(self, attr, None)
+        for attr in ("_lan_runner", "_cam_runner"):
+            runner = getattr(self, attr, None)
+            try:
+                if runner is not None:
+                    await runner.cleanup()
+            except Exception:
+                pass
+            setattr(self, attr, None)
+        self._lan_retry_task = None
+        self.lan_error = ""
+
     async def set_lan(self, on: bool):
         on = bool(on)
         self.store.config["lan_enabled"] = on
         self.store.save_config()
         if not on:
-            for ws in list(self.clients):
-                try:
-                    await ws.close()
-                except Exception:
-                    pass
-            self.clients.clear()
-            for attr in ("_lan_site", "_cam_site"):
-                site = getattr(self, attr, None)
-                try:
-                    if site is not None:
-                        await site.stop()
-                except Exception:
-                    pass
-                setattr(self, attr, None)
-            for attr in ("_lan_runner", "_cam_runner"):
-                runner = getattr(self, attr, None)
-                try:
-                    if runner is not None:
-                        await runner.cleanup()
-                except Exception:
-                    pass
-                setattr(self, attr, None)
+            await self.stop_lan_listeners()
             self.notify("Acceso móvil LAN desactivado")
             self._notify_cfg()
             return {"ok": True, "lanEnabled": False}
         try:
             await self._ensure_lan_listening()
             await self._start_cam_site()
+            self.lan_error = ""
             self.notify("Acceso móvil LAN HTTPS activado")
             self._notify_cfg()
             return {"ok": True, "lanEnabled": True, "lanPort": self.lan_port}
         except Exception as e:
-            self.store.config["lan_enabled"] = False
-            self.store.save_config()
+            # Un puerto ocupado o un fallo de TLS no debe apagar la opción para siempre.
+            # Se conserva encendida y se reintenta en segundo plano.
+            self.lan_error = str(e)[:200]
+            print(f"no se pudo abrir el acceso móvil: {e}", file=sys.stderr)
             self._notify_cfg()
-            return {"ok": False, "lanEnabled": False, "error": str(e)[:140]}
+            if self.loop and (self._lan_retry_task is None or self._lan_retry_task.done()):
+                self._lan_retry_task = self.loop.create_task(self._lan_startup())
+            return {"ok": False, "lanEnabled": True, "error": self.lan_error, "retry": True}
 
     async def _lan_startup(self):
         """Abre el acceso del móvil al arrancar. Tras un reinicio o una actualización el Nega anterior
@@ -3297,15 +3311,22 @@ class Server:
         opción (antes se guardaba desactivada y el móvil dejaba de conectar para siempre)."""
         last = None
         for _ in range(15):
+            if not self.store.config.get("lan_enabled", False):
+                self._lan_retry_task = None
+                return
             try:
                 await self._ensure_lan_listening()
                 await self._start_cam_site()
+                self.lan_error = ""
                 self._notify_cfg()
+                self._lan_retry_task = None
                 return
             except Exception as e:
                 last = e
+                self.lan_error = str(e)[:200]
                 await asyncio.sleep(2.0)
         print(f"no se pudo abrir el acceso del móvil al arrancar: {last}", file=sys.stderr)
+        self._lan_retry_task = None
 
     async def _ensure_lan_listening(self):
         if not self.store.config.get("lan_enabled", False):

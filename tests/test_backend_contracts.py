@@ -295,6 +295,16 @@ class ServerContractsTests(AioHTTPTestCase):
                 p.stop()
             self._tmp.cleanup()
 
+    async def test_quit_keeps_lan_preference(self):
+        from unittest.mock import AsyncMock
+        self.srv.store.config["lan_enabled"] = True
+        self.srv.stop_lan_listeners = AsyncMock()
+        r = await self.client.post("/api/local/action", json={"a": "quit"})
+        self.assertEqual(r.status, 200)
+        self.assertTrue(self.srv.store.config["lan_enabled"])
+        self.srv.stop_lan_listeners.assert_awaited_once()
+        self.assertTrue(self.srv.quit_requested)
+
     async def test_timer_persistence_and_untimer(self):
         r1 = await self.client.post("/api/local/action", json={"a": "timer", "min": 5, "text": "Café"})
         self.assertEqual(r1.status, 200)
