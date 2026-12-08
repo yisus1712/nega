@@ -251,15 +251,8 @@ class Server:
         return self.code
 
     def pair_url(self, ip=None):
-        """QR: HTTP solo si la guía de arranque está sirviendo; si no, HTTPS directo."""
-        host = ip or (self.ips[0] if self.ips else "127.0.0.1")
-        if not getattr(self, "_bootstrap_ready", False) or getattr(self, "_boot_site", None) is None:
-            return self.pair_url_https(host)
-        try:
-            fp = localca.fingerprint()[:16]
-        except Exception:
-            fp = ""
-        return f"http://{host}:{self.bootstrap_port}/#pair={self.current_code()}&fp={fp}"
+        """QR directo a la app HTTPS: Safari avisa una vez y el usuario acepta."""
+        return self.pair_url_https(ip)
 
     def pair_url_https(self, ip=None):
         host = ip or (self.ips[0] if self.ips else "127.0.0.1")
@@ -1767,9 +1760,6 @@ class Server:
             "expires": self.code_exp if cfg.get("lan_enabled", False) else 0,
             "url": url if cfg.get("lan_enabled", False) else "",
             "urls": ([self.pair_url(ip) for ip in self.ips] if cfg.get("lan_enabled", False) else []),
-            "bootstrapReady": bool(self._bootstrap_ready),
-            "guideUrl": (f"http://{self.ips[0]}:{self.bootstrap_port}/"
-                         if cfg.get("lan_enabled", False) and self._bootstrap_ready and self.ips else ""),
             "port": self.port,
             "qr": qr_svg,
             "devices": [{"id": d["id"], "name": d["name"], "added": d["added"], "last": d["last"],
@@ -3362,7 +3352,6 @@ class Server:
         try:
             await self._ensure_lan_listening()
             await self._start_cam_site()
-            await self._start_bootstrap_site()
             self.lan_error = ""
             self.notify("Acceso móvil LAN HTTPS activado")
             self._notify_cfg()
@@ -3389,7 +3378,6 @@ class Server:
             try:
                 await self._ensure_lan_listening()
                 await self._start_cam_site()
-                await self._start_bootstrap_site()
                 self.lan_error = ""
                 self._notify_cfg()
                 self._lan_retry_task = None
@@ -3465,7 +3453,6 @@ class Server:
             if site is not None and srv_obj is not None and socks and getattr(srv_obj, "is_serving", lambda: True)():
                 if self.store.config.get("lan_enabled", False):
                     await self._ensure_lan_listening()
-                    await self._start_bootstrap_site()
                 return
             runner = getattr(self, "_runner", None)
             if runner is None:
@@ -3482,7 +3469,6 @@ class Server:
             self._site = new_site
             if self.store.config.get("lan_enabled", False):
                 await self._ensure_lan_listening()
-                await self._start_bootstrap_site()
         except Exception:
             pass
 

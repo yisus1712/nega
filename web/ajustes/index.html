@@ -503,7 +503,7 @@
         <div><b>Compartir historial del portapapeles con el móvil</b><p>Desactivado por defecto. Además requiere activar el permiso individual de cada móvil.</p></div>
         <button class="sw" data-k="remote_clip_enabled"></button>
       </div>
-      <div class="phone" id="phone-pair-box"><img class="qr" id="qr" alt="QR"><div><b id="qr-title">Escanea el código con la cámara del móvil</b><p id="qr-desc" style="color:var(--muted);max-width:340px;margin:6px 0 10px">Misma Wi-Fi. La primera vez instala el certificado desde el QR; después entra sin avisos.</p><div class="code" id="code"></div><div class="mono" id="url"></div><div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn" id="newcode">Código nuevo</button><button class="btn light" id="guide" style="display:none">Guía paso a paso</button><button class="btn light" id="openpanel">Abrir Panel completo</button></div></div></div>
+      <div class="phone" id="phone-pair-box"><img class="qr" id="qr" alt="QR"><div><b id="qr-title">Escanea el código con la cámara del móvil</b><p id="qr-desc" style="color:var(--muted);max-width:340px;margin:6px 0 10px">Misma Wi-Fi. Acepta el aviso de Safari una vez y añade Nega al inicio; después entra desde el icono.</p><div class="code" id="code"></div><div class="mono" id="url"></div><div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn" id="newcode">Código nuevo</button><button class="btn light" id="openpanel">Abrir Panel completo</button></div></div></div>
       <div class="kicker">Cámara del móvil (webcam para Zoom, Meet, Teams…)</div>
       <div class="row"><div><b id="camst">Comprobando la cámara virtual…</b><p id="camstp">Nega usa la cámara virtual de OBS, sin que tengas que abrir OBS.</p></div><button class="btn light" id="camprep">Preparar</button></div>
       <div class="row"><div><b>Resolución que reciben las apps</b><p>Automática usa la que envía el móvil. Bajar a 720p o 480p aligera la CPU.</p></div><div class="seg" data-k="cam_out"><button data-v="auto">Automática</button><button data-v="1080">1080p</button><button data-v="720">720p</button><button data-v="480">480p</button></div></div>
@@ -1324,14 +1324,7 @@ async function loadFull() {
   $("#code").textContent = lanOn && f.code ? f.code.replace(/(\d{3})(\d{3})/, "$1 $2") : "DESACTIVADO";
   $("#url").textContent = lanOn && f.url ? f.url.split("#")[0] : "Activa 'Acceso móvil por Wi-Fi (HTTPS)' arriba para generar un enlace.";
   if ($("#qr-desc") && lanOn) {
-    $("#qr-desc").textContent = String(f.url || "").startsWith("http://")
-      ? "La guía te lleva en 3 pasos y comprueba sola si el certificado ya funciona. Después no vuelve a avisar."
-      : "Entra directo por HTTPS. Si Safari avisa, abre la guía del PC y instala el certificado una vez; sin eso el aviso volverá.";
-  }
-  if ($("#guide")) {
-    const guide = $("#guide");
-    guide.style.display = lanOn && f.guideUrl ? "" : "none";
-    guide.onclick = () => { if (f.guideUrl) window.open(f.guideUrl, "_blank", "noopener"); };
+    $("#qr-desc").textContent = "Misma Wi-Fi. Acepta el aviso de Safari una vez y añade Nega al inicio; después entra desde el icono.";
   }
   if ($("#newcode")) $("#newcode").disabled = !lanOn;
   $("#devs").innerHTML = (f.devices || []).map((d) => {

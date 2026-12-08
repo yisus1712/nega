@@ -351,17 +351,20 @@ class Store:
             self.config["taskbar_autohide_before"] = False
 
     def _migrate_config(self, raw):
-        """Migración de una sola vez: copia, conserva lo personal, reinicia comportamiento
-        y borra claves muertas. No lee ni escribe devices.json."""
+        """Migración de una sola vez: copia, conserva las preferencias del usuario,
+        corrige el valor antiguo de auto-ocultar y borra claves muertas.
+        No lee ni escribe devices.json."""
         try:
             backup = APPDATA / CONFIG_BACKUP
             if not backup.exists():
                 _write(backup, raw)
         except Exception:
             pass
-        for k in DEFAULTS:
-            if k not in PERSONAL_KEYS:
-                self.config[k] = json.loads(json.dumps(DEFAULTS[k], ensure_ascii=False))
+        # Conservar todo lo que el usuario ya tenía; solo se añaden claves nuevas
+        # con su valor por defecto. Antes se reiniciaban todas las preferencias
+        # visuales, lo que borraba tema, acento, dock, isla y letras.
+        if self.config.get("dock_autohide_mode") == "always":
+            self.config["dock_autohide_mode"] = "full"
         for k in DEAD_KEYS | OLD_FLAGS:
             self.config.pop(k, None)
         # En una instalación nueva no puede quedar Windows en auto-ocultar al cerrar.

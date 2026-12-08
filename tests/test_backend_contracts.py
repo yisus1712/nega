@@ -109,7 +109,7 @@ class BackendLogicTests(unittest.TestCase):
                 st2.revoke(dev2["id"])
                 self.assertIsNone(st2.check(tok2))
 
-    def test_pair_url_starts_with_http_bootstrap_and_fingerprint(self):
+    def test_pair_url_is_https_even_if_bootstrap_is_ready(self):
         srv = object.__new__(server.Server)
         srv.ips = ["192.168.1.5"]
         srv.bootstrap_port = 8768
@@ -118,10 +118,9 @@ class BackendLogicTests(unittest.TestCase):
         srv.code_exp = time.time() + 60
         srv._bootstrap_ready = True
         srv._boot_site = object()
-        with patch.object(server.localca, "fingerprint", return_value="abcdef0123456789" + "0" * 48):
-            url = srv.pair_url()
-        self.assertTrue(url.startswith("http://192.168.1.5:8768/#pair=123456&fp="))
-        self.assertIn("abcdef0123456789", url)
+        url = srv.pair_url()
+        self.assertTrue(url.startswith("https://192.168.1.5:8766/#pair=123456"))
+        self.assertNotIn("fp=", url)
 
     def test_pair_url_falls_back_to_https_without_bootstrap(self):
         srv = object.__new__(server.Server)
@@ -199,11 +198,11 @@ class BackendLogicTests(unittest.TestCase):
                 self.assertEqual(st.config["port"], 9999)
                 self.assertEqual(st.config["custom_agents"], ["Mine"])
                 self.assertEqual(st.config["obs_pw"], "secreto")
-                # Comportamiento reiniciado a los nuevos DEFAULTS
-                self.assertEqual(st.config["theme"], store.DEFAULTS["theme"])
-                self.assertFalse(st.config["lyrics"])
-                self.assertFalse(st.config["dock_tray_all"])
-                self.assertFalse(st.config["local_llm_autostart"])
+                # Las preferencias del usuario se conservan al migrar.
+                self.assertEqual(st.config["theme"], "medianoche")
+                self.assertTrue(st.config["lyrics"])
+                self.assertTrue(st.config["dock_tray_all"])
+                self.assertTrue(st.config["local_llm_autostart"])
                 # Muertas y banderas viejas fuera
                 for k in ("hud_volume", "hud_bg", "sensor_ignore", "dock_autohide_migrated_max"):
                     self.assertNotIn(k, st.config)
