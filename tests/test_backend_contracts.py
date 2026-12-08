@@ -431,6 +431,17 @@ class ServerContractsTests(AioHTTPTestCase):
         self.srv.stop_lan_listeners.assert_awaited_once()
         self.assertTrue(self.srv.quit_requested)
 
+    async def test_reset_section_only_touches_selected_keys(self):
+        self.srv.store.config["theme"] = "medianoche"
+        self.srv.store.config["lyrics"] = True
+        r = await self.client.post("/api/local/action", json={"a": "reset_section", "keys": ["theme"]})
+        self.assertEqual(r.status, 200)
+        data = await r.json()
+        self.assertTrue(data.get("ok"))
+        self.assertIn("theme", data.get("keys", []))
+        self.assertEqual(self.srv.store.config["theme"], store.DEFAULTS["theme"])
+        self.assertTrue(self.srv.store.config["lyrics"])
+
     async def test_timer_persistence_and_untimer(self):
         r1 = await self.client.post("/api/local/action", json={"a": "timer", "min": 5, "text": "Café"})
         self.assertEqual(r1.status, 200)

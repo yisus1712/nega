@@ -382,6 +382,23 @@ class Store:
                 pass
             _write(CONFIG_FILE, json.loads(json.dumps(self.config, ensure_ascii=False)))
 
+    def reset_keys(self, keys):
+        """Restablece solo las claves indicadas. Devuelve las que cambiaron de verdad."""
+        changed = []
+        for raw_key in keys or []:
+            key = "autostart_enabled" if raw_key == "autostart" else str(raw_key)
+            if key not in DEFAULTS:
+                continue
+            value = json.loads(json.dumps(DEFAULTS[key], ensure_ascii=False))
+            if self.config.get(key) != value:
+                self.config[key] = value
+                changed.append(key)
+        if "lan_enabled" in changed:
+            self.config["lan_user_off"] = False
+        if changed:
+            self.save_config()
+        return changed
+
     def reset_defaults(self):
         fresh = json.loads(json.dumps(DEFAULTS, ensure_ascii=False))
         fresh["received_dir"] = str(APPDATA / "Recibidos")

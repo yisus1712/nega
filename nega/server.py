@@ -2367,6 +2367,19 @@ class Server:
                 self.dock_pins(),
             )
             return web.json_response({"ok": bool(ok)})
+        elif a == "reset_section":
+            keys = [str(k) for k in (d.get("keys") or [])][:200]
+            changed = self.store.reset_keys(keys)
+            cfg = self.store.config
+            if "lan_enabled" in changed:
+                await self.set_lan(bool(cfg.get("lan_enabled", True)))
+            if "autostart_enabled" in changed:
+                try:
+                    self.set_autostart(bool(cfg.get("autostart_enabled", True)))
+                except Exception:
+                    pass
+            self._notify_cfg()
+            return web.json_response({"ok": True, "keys": changed})
         elif a == "reset_config":
             self.store.reset_defaults()
             cfg = self.store.config
