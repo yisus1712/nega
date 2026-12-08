@@ -188,6 +188,8 @@
   .subnav { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0 2px; position: sticky; top: 0; z-index: 3; background: var(--bg); padding: 6px 0; }
   .subnav button { padding: 5px 11px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--muted); font-size: 12px; }
   .subnav button:hover { color: var(--text); border-color: rgba(255,255,255,.22); }
+  .subnav button.on { color: var(--text); border-color: rgba(255,255,255,.38); background: #22252b; }
+  button:focus-visible, input:focus-visible, select:focus-visible, .wcard:focus-visible { outline: 2px solid #8ecdf7; outline-offset: 2px; }
   .seg button .shp { width: 28px; height: 14px; vertical-align: -3px; margin-right: 6px; }
   .seg button .shp .scr { fill: none; stroke: currentColor; stroke-opacity: .35; stroke-width: 1; }
   .seg button .shp .isl { fill: currentColor; }
@@ -627,6 +629,15 @@ function rowDesc(row) {
   const p = [...row.querySelectorAll("p")].find((x) => !x.closest(".preview"));
   return (p?.textContent || "").trim().replace(/\s+/g, " ").slice(0, 150);
 }
+function syncSwitchA11y() {
+  $$(".sw").forEach((b) => {
+    b.setAttribute("role", "switch");
+    const row = b.closest(".row, .li");
+    const label = row?.querySelector("b")?.textContent?.trim();
+    if (label && !b.getAttribute("aria-label")) b.setAttribute("aria-label", label);
+    b.setAttribute("aria-checked", b.classList.contains("on") ? "true" : "false");
+  });
+}
 function go(key) {
   const isGroup = Object.prototype.hasOwnProperty.call(GROUPS, key);
   const group = isGroup ? key : (GROUP_OF[key] || key);
@@ -637,10 +648,14 @@ function go(key) {
   currentSection = chosen;
   const qr = $("#qres");
   if (qr) qr.classList.add("hidden");
-  $$("#nav button[data-g]").forEach((b) => b.classList.toggle("on", b.dataset.g === group));
+  $$("#nav button[data-g]").forEach((b) => {
+    b.classList.toggle("on", b.dataset.g === group);
+    b.setAttribute("aria-current", b.dataset.g === group ? "page" : "false");
+  });
   $$("#nav button[data-s]").forEach((b) => {
     b.classList.toggle("on", b.dataset.s === chosen);
     b.classList.toggle("in-group", groupSecs.includes(b.dataset.s));
+    b.setAttribute("aria-current", b.dataset.s === chosen ? "page" : "false");
   });
   $$("section").forEach((x) => x.classList.toggle("on", secs.includes(x.dataset.s)));
   const one = document.querySelector(`section[data-s="${chosen}"]`);
@@ -1202,6 +1217,7 @@ Nega.exe --shelf archivo.zip`;
     const v = await fetch("/api/info").then((r) => r.json()).catch(() => ({}));
     $("#ver").textContent = v.version || ""; $("#aver").textContent = "Nega " + (v.version || "");
   }
+  syncSwitchA11y();
   if (dockSecOn || !_sig.pins) {
     const d = await fetch("/api/local/dock").then((r) => r.json()).catch(() => ({ pins: [] }));
     const pins = d.pins || [];
@@ -1618,7 +1634,10 @@ $("#wgeo").onclick = async () => { await act({ a: "geolocate" }); load(); };
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = k.textContent.trim();
-      b.onclick = () => k.scrollIntoView({ behavior: "smooth", block: "start" });
+      b.onclick = () => {
+        $$("button", nav).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-current", x === b ? "location" : "false"); });
+        k.scrollIntoView({ behavior: "smooth", block: "start" });
+      };
       nav.append(b);
     });
     h1.after(nav);
