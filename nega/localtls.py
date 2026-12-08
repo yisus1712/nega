@@ -12,7 +12,9 @@ import socket
 import ssl
 from pathlib import Path
 
-DIR = Path(__file__).resolve().parent.parent / "datos" / "tls"
+from .paths import DATA_DIR
+
+DIR = DATA_DIR / "tls"
 CERT = DIR / "nega.pem"
 KEY = DIR / "nega.key"
 STAMP = DIR / "ips.json"

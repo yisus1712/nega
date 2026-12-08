@@ -18,8 +18,9 @@ import socket
 import uuid
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-DIR = ROOT / "datos" / "ca"
+from .paths import DATA_DIR
+
+DIR = DATA_DIR / "ca"
 CA_CERT = DIR / "nega-ca.pem"
 CA_KEY = DIR / "nega-ca.key"
 

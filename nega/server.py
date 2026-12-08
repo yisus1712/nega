@@ -624,9 +624,14 @@ class Server:
     def _dock_hide_mode(self, cfg=None):
         c = self.store.config if cfg is None else cfg
         mode = c.get("dock_autohide_mode")
-        if mode in ("off", "max", "always"):
+        if mode in ("off", "max", "always", "full"):
             return mode
-        return "max" if c.get("dock_autohide", True) else "off"
+        return "full" if c.get("dock_autohide", True) else "off"
+
+    def _appbar_apply(self):
+        """Aplica la reserva por monitor con el modo y la posición actuales."""
+        cfg = self.store.config
+        taskbar.appbar_configure(bool(cfg.get("dock")), self._dock_hide_mode(), cfg.get("dock_pos", "abajo"))
 
     def set_dock(self, on):
         cfg = self.store.config
@@ -636,14 +641,12 @@ class Server:
         cfg["dock"] = bool(on)
         mode = self._dock_hide_mode(cfg)
         cfg["dock_autohide_mode"] = mode
-        cfg["dock_autohide"] = (mode != "off")
+        cfg["dock_autohide"] = mode in ("max", "always")
         self.store.save_config()
-        res_px = taskbar.dock_px() if mode == "off" else 0
-        taskbar.guard_set(on, reserve_px=res_px)
+        taskbar.guard_set(on, reserve_px=0)
+        taskbar.appbar_configure(on, mode, cfg.get("dock_pos", "abajo"))
         if on:
             taskbar.hide_windows_taskbar()
-            if res_px == 0:
-                taskbar.release_bottom()
             self.start_traytap()
         else:
             self.stop_traytap()
@@ -654,6 +657,7 @@ class Server:
         # y el usuario se quedaría sin ninguna barra (p. ej. cuando la isla falla 3 veces).
         taskbar.guard_set(False)
         cfg = self.store.config
+        taskbar.appbar_configure(False, self._dock_hide_mode(), cfg.get("dock_pos", "abajo"))
         if cfg.get("taskbar_hidden_by_nega") or cfg.get("dock") or cfg.get("hide_taskbar_only"):
             ah = cfg.get("taskbar_autohide_before")
             taskbar.show_windows_taskbar(True if ah is None else bool(ah))
@@ -732,7 +736,7 @@ class Server:
                                   "dockWaveHeight": cfg.get("dock_wave_height", 16),
                                   "dockWaveRadius": cfg.get("dock_wave_radius", 110),
                                   "dockSize": cfg.get("dock_size", 100),
-                                  "dockAutohide": hide_mode != "off",
+                                  "dockAutohide": hide_mode in ("max", "always"),
                                   "dockAutohideMode": hide_mode,
                                   "dockAllScreens": cfg.get("dock_all_screens", True),
                                   "appsPerScreen": bool(cfg.get("apps_per_screen", False)),
@@ -1767,7 +1771,7 @@ class Server:
             "dockWaveAll": cfg.get("dock_wave_all", True),
             "dockWaveHeight": cfg.get("dock_wave_height", 16),
             "dockWaveRadius": cfg.get("dock_wave_radius", 110),
-            "dockSize": cfg.get("dock_size", 100), "dockAutohide": self._dock_hide_mode(cfg) != "off",
+            "dockSize": cfg.get("dock_size", 100), "dockAutohide": self._dock_hide_mode(cfg) in ("max", "always"),
             "dockAutohideMode": self._dock_hide_mode(cfg),
             "dockAllScreens": cfg.get("dock_all_screens", True), "appsPerScreen": bool(cfg.get("apps_per_screen", False)),
             "winNumKeys": bool(cfg.get("win_num_keys", False)),
@@ -2091,19 +2095,15 @@ class Server:
                 mode = "max" if bool(v) else "off"
                 self.store.config[k] = (mode != "off")
                 self.store.config["dock_autohide_mode"] = mode
-                res_px = taskbar.dock_px() if mode == "off" else 0
                 if self.store.config.get("dock"):
-                    taskbar.guard_set(True, reserve_px=res_px)
-                    if res_px == 0:
-                        taskbar.release_bottom()
-            elif k == "dock_autohide_mode" and v in ("off", "max", "always"):
+                    taskbar.guard_set(True, reserve_px=0)
+                    self._appbar_apply()
+            elif k == "dock_autohide_mode" and v in ("off", "max", "always", "full"):
                 self.store.config["dock_autohide_mode"] = v
-                self.store.config["dock_autohide"] = (v != "off")
-                res_px = taskbar.dock_px() if v == "off" else 0
+                self.store.config["dock_autohide"] = (v in ("max", "always"))
                 if self.store.config.get("dock"):
-                    taskbar.guard_set(True, reserve_px=res_px)
-                    if res_px == 0:
-                        taskbar.release_bottom()
+                    taskbar.guard_set(True, reserve_px=0)
+                    self._appbar_apply()
             elif k == "open_tab_mode" and v in ("last", "music", "activity", "widgets"):
                 self.store.config[k] = v
             elif k == "text_size" and v in ("normal", "large", "xlarge"):
@@ -2164,6 +2164,11 @@ class Server:
                 self.store.config["cities"] = [c for c in v if isinstance(c, dict)][:4]
             else:
                 raise web.HTTPBadRequest(text="Ajuste no válido")
+            if k in ("dock_pos", "dock_all_screens", "dock_autohide_mode", "dock_autohide", "dock"):
+                try:
+                    self._appbar_apply()
+                except Exception:
+                    pass
             self.store.save_config()
             self._notify_cfg()
         elif a == "power":
@@ -3416,8 +3421,8 @@ class Server:
         self.loop = asyncio.get_running_loop()
         def _on_loop_err(_loop, ctx):
             try:
-                from pathlib import Path as _P
-                lp = _P(__file__).resolve().parent.parent / "datos" / "server.log"
+                from .paths import DATA_DIR as _DATA_DIR
+                lp = _DATA_DIR / "server.log"
                 lp.parent.mkdir(parents=True, exist_ok=True)
                 msg = ctx.get("message") or ""
                 exc = ctx.get("exception")

@@ -14,7 +14,9 @@ import sys
 import time
 from pathlib import Path
 
-CFG = Path(__file__).resolve().parent.parent / "datos" / "config.json"
+from .paths import DATA_DIR
+
+CFG = DATA_DIR / "config.json"
 
 
 def _wait_pid_exit(pid, timeout_s=None, sleep=None):

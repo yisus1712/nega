@@ -504,7 +504,7 @@ function drawDockSvg(dr) {
 }
 
 /* ---------- shape de ventana (estable, sin temblores) ---------- */
-const shouldAutoHide = () => D.dockAutohideMode === "always" || !!(D.dockAutohide && D.fgBig);
+const shouldAutoHide = () => D.dockAutohideMode === "always" || (D.dockAutohideMode !== "full" && D.dockAutohideMode !== "off" && !!(D.dockAutohide && D.fgBig));
 const edgeRect = () => {
   const dp = _qs.get("pos") || D.dockPos || "abajo";
   if (dp === "izquierda") return { x: 0, y: 0, width: 8, height: innerHeight };

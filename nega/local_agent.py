@@ -18,7 +18,7 @@ import aiohttp
 
 from . import system, wol
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "datos"
+from .paths import DATA_DIR
 HISTORY_FILE = DATA_DIR / "mascot_history.json"
 
 DEFAULT_MODELS = {

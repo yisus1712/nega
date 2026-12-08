@@ -15,6 +15,8 @@ from pathlib import Path
 import psutil
 from PIL import Image
 
+from .paths import DATA_DIR
+
 u32 = ctypes.WinDLL("user32", use_last_error=True)
 g32 = ctypes.WinDLL("gdi32", use_last_error=True)
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -82,7 +84,7 @@ g32.DeleteDC.argtypes = (wt.HDC,)
 g32.DeleteDC.restype = wt.BOOL
 dwm.DwmSetWindowAttribute.restype = ctypes.c_long
 
-_LOG_PATH = Path(__file__).resolve().parent.parent / "datos" / "tray_native.log"
+_LOG_PATH = DATA_DIR / "tray_native.log"
 
 
 def _log(msg: str) -> None:
@@ -1272,7 +1274,7 @@ def _interact_overflow(item_id: str = "", name: str = "", button: str = "left", 
 # ---------- deshacer el cambio de registro de una versión anterior ----------
 # Una versión previa pasaba los iconos fijados (IsPromoted=1) a "ocultos" en el registro; Explorer no lo aplica
 # en vivo, así que ya no se hace y aquí solo se devuelve cada icono a como estaba.
-_PROMO_PATH = Path(__file__).resolve().parent.parent / "datos" / "tray_promoted.json"
+_PROMO_PATH = DATA_DIR / "tray_promoted.json"
 _NIS_KEY = r"Control Panel\NotifyIconSettings"
 
 

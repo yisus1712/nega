@@ -26,10 +26,11 @@ from pathlib import Path
 
 from . import __version__ as VERSION
 from . import runtime_env
+from .paths import DATA_DIR
 
 APP_ROOT = Path(__file__).resolve().parent.parent
-STATE_FILE = APP_ROOT / "datos" / "update.json"
-ERROR_FILE = APP_ROOT / "datos" / "update-error.json"
+STATE_FILE = DATA_DIR / "update.json"
+ERROR_FILE = DATA_DIR / "update-error.json"
 TMP_DIR = Path(tempfile.gettempdir()) / "nega-update"
 
 API = "https://api.github.com"

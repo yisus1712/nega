@@ -6,6 +6,8 @@ from pathlib import Path
 
 import psutil
 
+from .paths import DATA_DIR
+
 u32 = ctypes.WinDLL("user32", use_last_error=True)
 dwm = ctypes.WinDLL("dwmapi")
 sh32 = ctypes.WinDLL("shell32")
@@ -85,7 +87,7 @@ SKIP_EXES = {"textinputhost.exe", "shellexperiencehost.exe",
              "startmenuexperiencehost.exe", "searchhost.exe", "lockapp.exe"}
 _IGNORE_BG_EXES = SKIP_EXES | {"wallpaper32.exe", "wallpaper64.exe", "wallpaperui.exe", "lively.exe", "rainmeter.exe"}
 
-_LOG = Path(__file__).resolve().parent.parent / "datos" / "taskbar.log"
+_LOG = DATA_DIR / "taskbar.log"
 
 
 def _log(msg):
@@ -98,7 +100,7 @@ def _log(msg):
     except Exception:
         pass
 
-_TRACE_LOG = Path(__file__).resolve().parent.parent / "datos" / "taskbar-trace.log"
+_TRACE_LOG = DATA_DIR / "taskbar-trace.log"
 _TRACE = {"on": False}
 
 
@@ -846,8 +848,6 @@ def hide_windows_taskbar():
     trays = _trays()
     for h in trays:
         _hide_hwnd(h, "hide_all")
-    if _guard["reserve"]:
-        reserve_bottom(dock_px(), notify=True)
     try:
         # versiones anteriores pasaban los iconos fijados a "ocultos" en el registro (Explorer no lo aplica en vivo):
         # se deja todo como estaba; los iconos fijados ahora se leen directamente de la barra de Windows
@@ -1327,8 +1327,10 @@ def start_guard():
                         if vis != prev_vis.get(int(h)):
                             prev_vis[int(h)] = vis
                             _trace(f"vis hwnd={int(h)} now={int(vis)} peek={int(peeking)} {_trace_ctx(h)}")
-                elif _appbar["hwnd"] and not _guard["on"]:
+                elif _appbar["items"] and not _guard["on"]:
                     appbar_remove()
+                if now_t - _appbar["last"] >= 1.5:
+                    appbar_sync(suspend=foreground_fullscreen())
                 n += 1
             except Exception as e:
                 _log(f"guard_err {e}")
@@ -1695,38 +1697,162 @@ def lower_nega_windows(ms=1800):
     return len(wins)
 
 
-# ---------- la barra de Nega como "AppBar": Windows le reserva su hueco de verdad ----------
-ABM_NEW, ABM_REMOVE, ABM_QUERYPOS, ABM_SETPOS, ABE_BOTTOM = 0, 1, 2, 3, 3
-_appbar = {"hwnd": None}
+# ---------- la barra de Nega como "AppBar": Windows reserva su hueco en CADA monitor ----------
+ABM_NEW, ABM_REMOVE, ABM_QUERYPOS, ABM_SETPOS = 0, 1, 2, 3
+ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM = 0, 1, 2, 3
+# Firmas explícitas: los handles de monitor no caben en el int por defecto de ctypes.
+u32.MonitorFromWindow.argtypes = (wt.HWND, wt.DWORD)
+u32.MonitorFromWindow.restype = wt.HMONITOR
+u32.GetMonitorInfoW.argtypes = (wt.HMONITOR, ctypes.c_void_p)
+try:
+    u32.GetDpiForWindow.argtypes = (wt.HWND,)
+    u32.GetDpiForWindow.restype = wt.UINT
+except Exception:
+    pass
+DOCK_SIDE_PX = 58
+_appbar = {"items": {}, "cfg": {"on": False, "mode": "full", "pos": "abajo"}, "last": 0.0}
 
 
-def _dock_hwnd():
-    return u32.FindWindowW(None, "Nega · barra")
+def _dock_windows():
+    """Las ventanas del Dock (una por monitor), por su título. No depende de Electron."""
+    out = []
+
+    def cb(h, _):
+        try:
+            n = u32.GetWindowTextLengthW(h)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                u32.GetWindowTextW(h, buf, n + 1)
+                if buf.value == "Nega · barra":
+                    out.append(int(h))
+        except Exception:
+            pass
+        return True
+
+    u32.EnumWindows(WNDENUMPROC(cb), 0)
+    return out
 
 
-def appbar_register():
-    h = _dock_hwnd()
-    if not h:
-        return False
-    if _appbar["hwnd"] != h:
-        abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=h, uCallbackMessage=0x0400 + 77)
-        sh32.SHAppBarMessage(ABM_NEW, ctypes.byref(abd))
-        _appbar["hwnd"] = h
-    w, hh = u32.GetSystemMetrics(0), u32.GetSystemMetrics(1)
-    abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=h, uEdge=ABE_BOTTOM)
-    abd.rc = wt.RECT(0, hh - DOCK_PX, w, hh)
+def _monitor_rect_of(h):
+    """(izquierda, arriba, derecha, abajo) del monitor donde vive la ventana."""
+    class MI(ctypes.Structure):
+        _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+    try:
+        mon = u32.MonitorFromWindow(wt.HWND(int(h)), 2)  # MONITOR_DEFAULTTONEAREST
+        if not mon:
+            return None
+        mi = MI()
+        mi.cbSize = ctypes.sizeof(MI)
+        if not u32.GetMonitorInfoW(mon, ctypes.byref(mi)):
+            return None
+        r = mi.rcMonitor
+        return (int(r.left), int(r.top), int(r.right), int(r.bottom))
+    except Exception:
+        return None
+
+
+def _dock_px_for(h):
+    try:
+        dpi = int(u32.GetDpiForWindow(wt.HWND(int(h))) or 96)
+    except Exception:
+        dpi = 96
+    return max(36, round(DOCK_PX * dpi / 96.0))
+
+
+def _appbar_remove_one(h):
+    try:
+        abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=wt.HWND(int(h)))
+        sh32.SHAppBarMessage(ABM_REMOVE, ctypes.byref(abd))
+    except Exception:
+        pass
+    _appbar["items"].pop(int(h), None)
+
+
+def _appbar_place(h, pos):
+    mon = _monitor_rect_of(h)
+    if not mon:
+        return
+    if pos not in ("izquierda", "derecha"):
+        edge = ABE_BOTTOM
+        thick = _dock_px_for(h)
+    else:
+        edge = ABE_LEFT if pos == "izquierda" else ABE_RIGHT
+        try:
+            dpi = int(u32.GetDpiForWindow(wt.HWND(int(h))) or 96)
+        except Exception:
+            dpi = 96
+        thick = max(40, round(DOCK_SIDE_PX * dpi / 96.0))
+    left, top, right, bottom = mon
+    rc = [left, top, right, bottom]
+    if edge == ABE_BOTTOM:
+        rc[1] = bottom - thick
+    elif edge == ABE_LEFT:
+        rc[2] = left + thick
+    else:
+        rc[0] = right - thick
+    abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=wt.HWND(int(h)), uEdge=edge)
+    abd.rc = wt.RECT(*rc)
     sh32.SHAppBarMessage(ABM_QUERYPOS, ctypes.byref(abd))
-    abd.rc.top = abd.rc.bottom - DOCK_PX
-    sh32.SHAppBarMessage(ABM_SETPOS, ctypes.byref(abd))
-    return True
+    # Tras QUERYPOS, fijar el grosor en el borde que nos toca (Windows puede recortarlo).
+    if edge == ABE_BOTTOM:
+        abd.rc.top = abd.rc.bottom - thick
+    elif edge == ABE_LEFT:
+        abd.rc.right = abd.rc.left + thick
+    else:
+        abd.rc.left = abd.rc.right - thick
+    ok = sh32.SHAppBarMessage(ABM_SETPOS, ctypes.byref(abd))
+    if not ok:
+        # Explorer se reinició y perdió el registro: volver a darse de alta una vez.
+        reg = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=wt.HWND(int(h)), uCallbackMessage=0x0400 + 77)
+        sh32.SHAppBarMessage(ABM_NEW, ctypes.byref(reg))
+        sh32.SHAppBarMessage(ABM_SETPOS, ctypes.byref(abd))
+    _appbar["items"][int(h)] = {"edge": edge, "px": thick, "mon": mon}
+
+
+def appbar_configure(on, mode="full", pos="abajo"):
+    """Activa/desactiva la reserva por monitor y la aplica ya."""
+    _appbar["cfg"].update(on=bool(on), mode=str(mode or "full"), pos=str(pos or "abajo"))
+    appbar_sync(force=True)
+
+
+def appbar_sync(suspend=False, force=False):
+    """Reserva el hueco del Dock en cada monitor. Sin dock, en modo ocultar o a pantalla
+    completa, retira todas las reservas (ABM_REMOVE)."""
+    import time as _t
+    cfg = _appbar["cfg"]
+    now = _t.monotonic()
+    if not force and now - _appbar["last"] < 1.0:
+        return
+    _appbar["last"] = now
+    active = bool(cfg["on"]) and cfg["mode"] == "full" and not suspend
+    if not active:
+        if _appbar["items"]:
+            appbar_remove()
+        return
+    try:
+        wins = _dock_windows()
+    except Exception:
+        return
+    for h in list(_appbar["items"]):
+        if h not in wins:
+            _appbar_remove_one(h)
+    for h in wins:
+        if h not in _appbar["items"]:
+            reg = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=wt.HWND(h), uCallbackMessage=0x0400 + 77)
+            sh32.SHAppBarMessage(ABM_NEW, ctypes.byref(reg))
+        _appbar_place(h, cfg["pos"])
 
 
 def appbar_remove():
-    h = _appbar["hwnd"] or _dock_hwnd()
-    if h:
-        abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=h)
-        sh32.SHAppBarMessage(ABM_REMOVE, ctypes.byref(abd))
-    _appbar["hwnd"] = None
+    """Quita la reserva de TODOS los monitores, incluso si la puso otro proceso (watchdog)."""
+    for h in list(_appbar["items"]):
+        _appbar_remove_one(h)
+    try:
+        for h in _dock_windows():
+            _appbar_remove_one(h)
+    except Exception:
+        pass
+    _appbar["items"].clear()
 
 
 _conflict_cache = {"t": 0.0, "list": []}

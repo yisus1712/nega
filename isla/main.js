@@ -3,6 +3,11 @@ const { app, BrowserWindow, ipcMain, screen, nativeImage, Tray, Menu, session } 
 const fs = require("fs");
 const path = require("path");
 
+// Perfil de Electron aparte para una copia de pruebas (NEGA_ISLA_USERDATA).
+try {
+  if (process.env.NEGA_ISLA_USERDATA) app.setPath("userData", process.env.NEGA_ISLA_USERDATA);
+} catch {}
+
 const arg = (name, def) => {
   const a = process.argv.find((x) => x.startsWith(`--${name}=`));
   return a ? a.split("=")[1] : def;

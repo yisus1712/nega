@@ -8,11 +8,12 @@ import threading
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent      # D:\APP
-APPDATA = ROOT / "datos"
+from .paths import DATA_DIR, ROOT
+
+APPDATA = DATA_DIR
 CONFIG_FILE = APPDATA / "config.json"
 DEVICES_FILE = APPDATA / "devices.json"
-BASE = ROOT / "datos"
+BASE = DATA_DIR
 
 # Presets seguros: el móvil puede pedir estos destinos, nunca rutas ni URLs arbitrarias.
 SAFE_MACRO_PRESETS = {
@@ -124,7 +125,7 @@ DEFAULTS = {
     "dock_size": 100,
     "dock_opacity": None,
     "dock_autohide": True,
-    "dock_autohide_mode": "max",
+    "dock_autohide_mode": "full",
     "dock_all_screens": True,
     "dock_previews": True,
     "dock_media": True,
@@ -255,6 +256,12 @@ class Store:
                 self.config["dock_autohide_mode"] = "max"
                 self.config["dock_autohide"] = True
             self.config["dock_autohide_migrated_max"] = True
+        if not self.config.get("dock_max_migrated_full"):
+            # "max" ocultaba el Dock al maximizar; el nuevo defecto es reservar su hueco
+            # ("full"). Quien prefiera el comportamiento anterior elige "max" en Ajustes.
+            if self.config.get("dock_autohide_mode") == "max":
+                self.config["dock_autohide_mode"] = "full"
+            self.config["dock_max_migrated_full"] = True
         if not self.config.get("update_manual_migrated"):
             # El "true" antiguo era un valor por defecto que nunca se mostró al usuario:
             # desde 1.3 las releases se instalan cuando el usuario lo pide.
@@ -290,6 +297,7 @@ class Store:
         fresh["received_dir"] = str(APPDATA / "Recibidos")
         fresh["shelf_dir"] = str(APPDATA / "Estante")
         fresh["dock_autohide_migrated_max"] = True
+        fresh["dock_max_migrated_full"] = True
         fresh["update_manual_migrated"] = True
         fresh["devices_no_expiry_migrated"] = True
         fresh["taskbar_hidden_by_nega"] = prev_hidden

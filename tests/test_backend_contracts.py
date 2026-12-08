@@ -1,5 +1,7 @@
 """Pruebas de contratos backend, concurrencia y lógica de negocio en Nega."""
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -28,6 +30,16 @@ class BackendLogicTests(unittest.TestCase):
         res_flag = widgets_data.ping_host("-t")
         self.assertFalse(res_flag["ok"])
         self.assertIsNone(res_flag["ms"])
+
+    def test_data_dir_env_override(self):
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "datos-rc" / "config.json"
+            env = dict(os.environ, NEGA_DATA_DIR=str(target.parent))
+            out = subprocess.check_output(
+                [sys.executable, "-c", "from nega import store; print(store.CONFIG_FILE)"],
+                cwd=str(ROOT), env=env, text=True, timeout=30,
+            ).strip()
+            self.assertEqual(Path(out), target)
 
     def test_taskbar_trace_is_off_by_default(self):
         taskbar.set_trace(False)
@@ -112,8 +124,10 @@ class BackendLogicTests(unittest.TestCase):
                  patch.object(store, "CONFIG_FILE", cfg_p), \
                  patch.object(store, "DEVICES_FILE", tp / "devices.json"):
                 st1 = store.Store()
-                self.assertEqual(st1.config["dock_autohide_mode"], "max")
+                # "always" antiguo -> "max" (migración 1) -> "full" (nuevo defecto)
+                self.assertEqual(st1.config["dock_autohide_mode"], "full")
                 self.assertTrue(st1.config["dock_autohide_migrated_max"])
+                self.assertTrue(st1.config["dock_max_migrated_full"])
                 st1.config["dock_autohide_mode"] = "always"
                 st1.save_config()
                 st2 = store.Store()
@@ -241,7 +255,7 @@ class ServerContractsTests(AioHTTPTestCase):
         d = await r.json()
         self.assertTrue(d.get("ok"))
         self.assertEqual(self.srv.store.config["theme"], store.DEFAULTS["theme"])
-        self.assertEqual(self.srv.store.config["dock_autohide_mode"], "max")
+        self.assertEqual(self.srv.store.config["dock_autohide_mode"], store.DEFAULTS["dock_autohide_mode"])
         # se compara con los valores de fábrica, no con números fijos: los defaults
         # son los de la instalación del autor y cambian con ella.
         self.assertEqual(self.srv.store.config["island_scale"], store.DEFAULTS["island_scale"])

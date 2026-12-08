@@ -135,8 +135,8 @@ def _boot_log(phase):
     """Apunta cuánto tarda cada fase del arranque (datos/arranque.log, últimas ~200 líneas).
     Sirve para ver dónde se va el tiempo al encender Windows."""
     try:
-        from pathlib import Path
-        d = Path(__file__).resolve().parent.parent / "datos"
+        from .paths import DATA_DIR
+        d = DATA_DIR
         f = d / "arranque.log"
         try:
             import psutil
@@ -236,8 +236,8 @@ def main():
     def launch():
         cfg_now = srv.store.config
         mode_now = cfg_now.get("dock_autohide_mode")
-        if mode_now not in ("max", "always", "off"):
-            mode_now = "max" if cfg_now.get("dock_autohide", True) else "off"
+        if mode_now not in ("full", "max", "always", "off"):
+            mode_now = "full" if cfg_now.get("dock_autohide", True) else "off"
         extra = [
             f"--island={'1' if srv.island_on else '0'}",
             f"--island-pos={cfg_now.get('island_pos', 'centro')}",
@@ -496,19 +496,17 @@ def main():
                 if srv.store.config.get("dock"):
                     cfg = srv.store.config
                     mode = cfg.get("dock_autohide_mode")
-                    if mode not in ("max", "always", "off"):
-                        mode = "max"
+                    if mode not in ("full", "max", "always", "off"):
+                        mode = "full"
                         cfg["dock_autohide_mode"] = mode
-                    cfg["dock_autohide"] = (mode != "off")
+                    cfg["dock_autohide"] = mode in ("max", "always")
                     if not cfg.get("taskbar_hidden_by_nega"):
                         cfg["taskbar_autohide_before"] = taskbar.get_autohide()
                         cfg["taskbar_hidden_by_nega"] = True
                     srv.store.save_config()
-                    res_px = taskbar.dock_px() if mode == "off" else 0
-                    taskbar.guard_set(True, reserve_px=res_px)
+                    taskbar.guard_set(True, reserve_px=0)
                     taskbar.hide_windows_taskbar()
-                    if res_px == 0:
-                        taskbar.release_bottom()
+                    taskbar.appbar_configure(True, mode, cfg.get("dock_pos", "abajo"))
                 elif srv.store.config.get("hide_taskbar_only"):
                     cfg = srv.store.config
                     if not cfg.get("taskbar_hidden_by_nega"):

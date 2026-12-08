@@ -12,7 +12,7 @@ import ssl
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from .paths import DATA_DIR
 
 
 def _valid_ipv4_list(ips: list[str] | None) -> list[str]:
@@ -94,7 +94,7 @@ def _is_ca_cert(cert_pem: bytes) -> bool:
 
 def ensure_lan_ssl_context(ips: list[str] | None = None, cert_dir: Path | None = None) -> ssl.SSLContext:
     """SSLContext TLS 1.2+ con certificado local; se regenera si cambian las IP o caduca."""
-    cdir = Path(cert_dir) if cert_dir else (ROOT / "datos" / "certs")
+    cdir = Path(cert_dir) if cert_dir else (DATA_DIR / "certs")
     cdir.mkdir(parents=True, exist_ok=True)
     cert_path = cdir / "lan-cert.pem"
     key_path = cdir / "lan-key.pem"
