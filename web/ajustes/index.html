@@ -1323,6 +1323,11 @@ async function loadFull() {
   if (lanOn && f.qrPng) $("#qr").src = f.qrPng;
   $("#code").textContent = lanOn && f.code ? f.code.replace(/(\d{3})(\d{3})/, "$1 $2") : "DESACTIVADO";
   $("#url").textContent = lanOn && f.url ? f.url.split("#")[0] : "Activa 'Acceso móvil por Wi-Fi (HTTPS)' arriba para generar un enlace.";
+  if ($("#qr-desc") && lanOn) {
+    $("#qr-desc").textContent = String(f.url || "").startsWith("http://")
+      ? "Misma Wi-Fi. La primera vez la guía ofrece instalar el certificado; si Safari ya no avisa, entra sin instalar nada."
+      : "Entra directo por HTTPS. Si Safari muestra el aviso de sitio no seguro, abre el certificado una vez o usa la guía del PC.";
+  }
   if ($("#newcode")) $("#newcode").disabled = !lanOn;
   $("#devs").innerHTML = (f.devices || []).map((d) => {
     const p = d.perms || {};
