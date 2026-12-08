@@ -378,12 +378,9 @@
     </section>
 
     <section data-s="calls">
-      <div class="kicker">Audio y sensores</div><h1>Llamadas y sensores</h1>
+      <div class="kicker">Audio</div><h1>Llamadas</h1>
       <div class="row"><div><b>Temporizador de silencio/llamada</b><p>Cuenta el tiempo desde que silenciaste el micrófono.</p></div><button class="sw" data-k="call_timer"></button></div>
       <div class="row"><div><b>HUD del micrófono</b><p>Aviso visual al silenciar/activar micro.</p></div><button class="sw" data-k="mic_hud"></button></div>
-      <div class="row"><div><b>Indicador de micrófono y cámara</b><p>Punto naranja en la isla mientras hay uso real.</p></div><button class="sw" data-k="sensor_dot"></button></div>
-      <div class="row"><div><b>Ignorar estas apps en sensores</b><p>Apps que mantienen el micrófono abierto en segundo plano (ej: nvidia, obs64).</p></div><div style="display:flex;gap:6px;align-items:center"><input id="sensor_ignore" style="width:190px" placeholder="nvidia, obs64"><button class="btn" id="pick-sensor-btn">Agregar app</button></div></div>
-      <div id="sensor-apps-pick" style="display:none;flex-wrap:wrap;gap:6px;padding:6px 0"></div>
       <div class="row"><div><b>Estado del micrófono</b><p id="micstate">Comprobando…</p></div><button class="btn" id="tglmic">Silenciar / activar</button></div>
     </section>
 
@@ -619,7 +616,7 @@ async function load() {
     update_channel: (S.update || {}).channel || "stable", auto_update: !!(S.update || {}).auto,
     autostart: S.autostart, notif_island: S.notifIsland !== false, lyrics: S.lyrics, island: S.island, dock: S.dock,
     theme: S.theme, mode: S.mode, shape_idle: S.shapeIdle || S.mode || "flotante", shape_windowed: S.shapeWindowed || S.mode || "flotante", shape_max: S.shapeMax || (S.slimWhenMax ? "slim" : "flotante"), shape_open: S.shapeOpen || "muesca", island_pos: S.islandPos, slim_when_max: S.slimWhenMax, live_music: S.liveMusic,
-    live_downloads: S.liveDownloads, live_agents: S.liveAgents, sensor_dot: S.sensorDot, font: S.font, clock: S.clock24,
+    live_downloads: S.liveDownloads, live_agents: S.liveAgents, font: S.font, clock: S.clock24,
     start_menu: S.startMenu, open_tab_mode: S.openTabMode || "last", island_cpu: S.islandCpu,
     text_size: S.textSize || "normal", high_contrast: S.highContrast, reduce_motion: S.reduceMotion,
     long_notifs: (S.notifDuration || 6) >= 10, hide_until_hover: S.hideUntilHover,
@@ -671,7 +668,6 @@ async function load() {
 
   const bindVal = (id, v) => { if ($(id) && document.activeElement !== $(id)) $(id).value = v ?? ""; };
   bindVal("#media_apps", S.mediaApps);
-  bindVal("#sensor_ignore", S.sensorIgnore);
   bindVal("#photos_dir", S.photosDir);
   bindVal("#cd_title", S.countdownTitle);
   bindVal("#cd_date", S.countdownDate);
@@ -1202,7 +1198,7 @@ bindRng("#bmin", "break_min", " min"); bindRng("#clplim", "clip_limit", "");
 bindRng("#clphrs", "clip_hours", " h");
 bindRng("#lgop", "glass_opacity", "%");
 bindRng("#lgint", "glass_intensity", "%");
-bindInp("#media_apps", "media_apps"); bindInp("#sensor_ignore", "sensor_ignore");
+bindInp("#media_apps", "media_apps");
 bindInp("#photos_dir", "photos_dir"); bindInp("#cd_title", "countdown_title");
 bindInp("#cd_date", "countdown_date"); bindInp("#fx_cfg", "fx_cfg");
 bindInp("#ping_host", "ping_host"); bindInp("#watch_urls", "watch_urls");
@@ -1241,25 +1237,6 @@ $("#save-media-btn").onclick = async () => {
   $("#save-media-btn").textContent = "Guardado ✓";
   setTimeout(() => ($("#save-media-btn").textContent = "Guardar"), 1500);
   load();
-};
-$("#pick-sensor-btn").onclick = async () => {
-  const box = $("#sensor-apps-pick");
-  if (box.style.display === "flex") { box.style.display = "none"; return; }
-  const d = await fetch("/api/local/sensor_apps").then((r) => r.json()).catch(() => ({ apps: [] }));
-  const apps = d.apps || [];
-  box.style.display = "flex";
-  const cur = () => ($("#sensor_ignore").value || "").split(",").map((x) => x.trim()).filter(Boolean);
-  box.innerHTML = apps.map((nm) => `<button class="btn ${cur().some((x) => x.toLowerCase() === nm.toLowerCase()) ? "light" : ""}" data-sa="${esc(nm)}">${esc(nm)}</button>`).join("") || '<span class="mono">No se detectaron apps de audio o cámara.</span>';
-  $$("[data-sa]", box).forEach((b) => (b.onclick = async () => {
-    const nm = b.dataset.sa;
-    let arr = cur();
-    if (arr.some((x) => x.toLowerCase() === nm.toLowerCase())) arr = arr.filter((x) => x.toLowerCase() !== nm.toLowerCase());
-    else arr.push(nm);
-    const val = arr.join(", ");
-    $("#sensor_ignore").value = val;
-    await act({ a: "set", key: "sensor_ignore", value: val });
-    b.classList.toggle("light", arr.some((x) => x.toLowerCase() === nm.toLowerCase()));
-  }));
 };
 if ($("#pv-prev")) $("#pv-prev").onclick = (e) => { e.stopPropagation(); act({ a: "media", v: "prev" }).then(() => setTimeout(load, 250)); };
 if ($("#pv-play")) $("#pv-play").onclick = (e) => { e.stopPropagation(); act({ a: "media", v: "toggle" }).then(() => setTimeout(load, 250)); };

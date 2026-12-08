@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from nega import clip, hotkeys, sensors, store, system, taskbar, tray_native
+from nega import clip, hotkeys, store, system, taskbar, tray_native
 
 _MOD_TMP = None
 _MOD_PATCHES = []
@@ -57,13 +57,6 @@ class WindowsModulesTests(unittest.TestCase):
         self.assertGreater(len(net), 0)
         ips = system.local_ips()
         self.assertIsInstance(ips, list)
-
-    def test_sensors_ignore_filtering_and_shape(self):
-        st = sensors.state(ignore_csv="python,svchost")
-        self.assertIn("mic", st)
-        self.assertIn("cam", st)
-        self.assertIsInstance(st["mic"], list)
-        self.assertIsInstance(st["cam"], list)
 
     def test_clip_history_isolated_configure_and_limits(self):
         with tempfile.TemporaryDirectory() as td:

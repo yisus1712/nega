@@ -518,11 +518,6 @@ input.vol { background: linear-gradient(#fff, #fff) 0 / var(--p, 50%) 100% no-re
 #island.slim:not(.open):not(.toast) { width: 150px !important; height: 6px !important; border-radius: 0 0 6px 6px !important; }
 #island[data-mode="flotante"].slim:not(.open):not(.toast) { top: 0; }
 #island.slim:not(.open):not(.toast) #compact, #island.slim:not(.open):not(.toast) .ear { opacity: 0; }
-/* indicador de sensores: punto naranja cuando se usa el micro o la cámara */
-#island.sensing::before { content: ""; position: absolute; right: 10px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%;
-  background: #ff9f0a; box-shadow: 0 0 8px rgba(255,159,10,.8); z-index: 4; }
-#island.open.sensing::before, #island.slim.sensing::before { top: 8px; margin-top: 0; }
-#island.sensing #compact { padding-right: 24px; }
 /* widgets: 4 tarjetas */
 .widgets { grid-template-columns: 1.1fr 1fr 1fr 1fr; }
 .w-note textarea { flex: 1; resize: none; background: transparent; border: 0; color: var(--text); font: inherit; outline: none; min-height: 120px; }

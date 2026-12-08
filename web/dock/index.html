@@ -1111,13 +1111,12 @@ function renderSys() {
     $("#dobs-t").textContent = oSt.recording ? `REC ${oSt.recTime || ""}`.trim() : "LIVE";
   } else dobs.classList.remove("on");
 
-  const a = D.audio || {}, sn = D.sensors || {};
-  const micUsing = (sn.mic || []).length > 0;
+  const a = D.audio || {};
   const dmic = $("#dmic");
-  if (a.micMuted || micUsing) {
+  if (a.micMuted) {
     dmic.style.display = "grid";
-    dmic.style.color = a.micMuted ? "#ff6b6b" : "#ff9f0a";
-    $("#mic-slash").style.display = a.micMuted ? "" : "none";
+    dmic.style.color = "#ff6b6b";
+    $("#mic-slash").style.display = "";
   } else {
     dmic.style.display = "none";
   }
@@ -1224,7 +1223,7 @@ $("#dact").onclick = () => { stopPeek(); closePopups(); act({ a: "openisland", t
 $("#dact").onmouseenter = () => tip($("#dact"), (D.activities && D.activities[0] ? `${D.activities[0].title} · ${D.activities[0].status}` : "Actividad"));
 $("#dact").onmouseleave = () => tip(null);
 $("#dmic").onclick = () => act({ a: "mic" }).then(poll1);
-$("#dmic").onmouseenter = () => tip($("#dmic"), (D.audio || {}).micMuted ? "Micrófono silenciado (clic para activar)" : "Micrófono en uso");
+$("#dmic").onmouseenter = () => tip($("#dmic"), "Micrófono silenciado (clic para activar)");
 $("#dmic").onmouseleave = () => tip(null);
 
 const volText = () => {

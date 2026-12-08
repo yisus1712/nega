@@ -170,7 +170,6 @@ DEFAULTS = {
     "media_filter": "any",
     "media_apps": "",
     "hud_caps_num": True,
-    "sensor_ignore": "",
     "dock_pos": "abajo",
     "apps_per_screen": False,
     "win_num_keys": False,

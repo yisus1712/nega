@@ -15,7 +15,7 @@ import segno
 from aiohttp import WSMsgType, web
 
 from . import (
-    activity, audio, camera, camsetup, clip, local_agent, localca, localtls, lyrics, media, notif, obs, sensors,
+    activity, audio, camera, camsetup, clip, local_agent, localca, localtls, lyrics, media, notif, obs,
     startmenu, store as _store_mod, system, taskbar, tls, updater, widgets_data, winput, wol,
 )
 from .store import SAFE_MACRO_PRESETS, Store
@@ -753,7 +753,6 @@ class Server:
                                   "fgFullFront": bool(fg_full_front),
                                   "timers": self.timers, "activities": self.state.get("activities", []),
                                   "obs": self.state.get("obs", {}),
-                                  "sensors": self.state.get("sensors", {}),
                                   "callTimer": bool(cfg.get("call_timer", True)),
                                   "dockTrayAll": bool(cfg.get("dock_tray_all", False)),
                                   "trayHidden": cfg.get("tray_hidden", []),
@@ -918,32 +917,6 @@ class Server:
             self._disp_cache["val"] = system.displays()
             self._disp_cache["t"] = now
         return self._disp_cache["val"]
-
-    async def local_sensor_apps(self, req):
-        self.local_only(req)
-        def _collect():
-            st = sensors.state()
-            out = []
-            seen = set()
-            for a in (st.get("mic") or []) + (st.get("cam") or []):
-                nm = str(a).replace(".exe", "").strip()
-                if nm and nm.lower() not in seen:
-                    seen.add(nm.lower())
-                    out.append(nm)
-            try:
-                import psutil
-                known = {"discord", "obs64", "obs32", "nvcontainer", "nvidia broadcast", "nvidiabroadcast",
-                         "teams", "zoom", "skype", "voicemeeter", "lghub", "brave", "chrome", "msedge", "firefox", "steam"}
-                for p in psutil.process_iter(["name"]):
-                    nm = (p.info.get("name") or "").replace(".exe", "").strip()
-                    if nm and nm.lower() in known and nm.lower() not in seen:
-                        seen.add(nm.lower())
-                        out.append(nm)
-            except Exception:
-                pass
-            return out
-        apps = await asyncio.get_running_loop().run_in_executor(None, _collect)
-        return web.json_response({"apps": apps})
 
     async def local_audio_mixer(self, req):
         self.local_only(req)
@@ -1773,10 +1746,10 @@ class Server:
             "audio": self.state["audio"], "timers": self.timers,
             "notifs": self.notifs.items[:30], "notifOk": self.notifs.ok,
             "wol": wol_info,
-            "activities": self.state.get("activities", []), "sensors": self.state.get("sensors", {}),
+            "activities": self.state.get("activities", []),
             **await self._local_fg_state(req),
             "font": cfg.get("font", "segoe"), "topGap": cfg.get("top_gap", 6), "clock24": cfg.get("clock", "sistema"),
-            "note": cfg.get("note", ""), "liveMusic": cfg.get("live_music", True), "sensorDot": cfg.get("sensor_dot", True),
+            "note": cfg.get("note", ""), "liveMusic": cfg.get("live_music", True),
             "liveDownloads": cfg.get("live_downloads", True), "liveAgents": cfg.get("live_agents", True),
             "slimWhenMax": cfg.get("slim_when_max", True), "startMenu": cfg.get("start_menu", "nega"),
             "openTabMode": cfg.get("open_tab_mode", "last"), "islandCpu": bool(cfg.get("island_cpu", False)),
@@ -1825,7 +1798,6 @@ class Server:
             "hudBluetooth": cfg.get("hud_bluetooth", True),
             "batteryTime": cfg.get("battery_time", True),
             "hudCapsNum": cfg.get("hud_caps_num", True),
-            "sensorIgnore": cfg.get("sensor_ignore", ""),
             "hudCpu": bool(cfg.get("hud_cpu", False)),
             "hudRam": bool(cfg.get("hud_ram", False)),
             "hudNet": bool(cfg.get("hud_net", False)),
@@ -1997,7 +1969,7 @@ class Server:
                 self.store.config[k] = v
             elif k == "auto_update":
                 self.store.config[k] = bool(v)
-            elif k in ("slim_when_max", "sensor_dot", "live_downloads", "live_agents", "live_music",
+            elif k in ("slim_when_max", "live_downloads", "live_agents", "live_music",
                        "island_cpu", "high_contrast", "reduce_motion", "hide_until_hover",
                        "hud_volume", "hide_in_capture", "agent_notify", "dock_magnify",
                        "dock_all_screens", "apps_per_screen", "win_num_keys", "hide_taskbar_side",
@@ -2080,7 +2052,7 @@ class Server:
                 lim = max(10, min(200, int(v)))
                 self.store.config[k] = lim
                 self.clip.configure(limit=lim)
-            elif k in ("media_apps", "sensor_ignore", "photos_dir", "countdown_title",
+            elif k in ("media_apps", "photos_dir", "countdown_title",
                        "countdown_date", "fx_cfg", "watch_urls", "ping_host",
                        "obs_url", "obs_pw", "export_dirs"):
                 self.store.config[k] = str(v or "")[:1000]
@@ -3005,12 +2977,6 @@ class Server:
                     self.state["activities"] = acts
                 except Exception:
                     self.state["activities"] = []
-                try:
-                    self.state["sensors"] = await asyncio.get_running_loop().run_in_executor(
-                        None, sensors.state, cfg.get("sensor_ignore", "")
-                    )
-                except Exception:
-                    self.state["sensors"] = {}
 
             # Leer los avisos de Windows cuesta ~48 ms por vuelta: con el PC en uso va a 0,8 s
             # (los avisos salen al instante) y en cuanto pasas 90 s sin tocar nada baja a 2,5 s.
@@ -3152,7 +3118,6 @@ class Server:
         r.add_get("/api/local/obs", self.local_obs)
         r.add_get("/api/local/agents", self.local_agents)
         r.add_get("/api/local/media_apps", self.local_media_apps)
-        r.add_get("/api/local/sensor_apps", self.local_sensor_apps)
         r.add_get("/agent", self.api_agent_ingest)
         r.add_post("/agent", self.api_agent_ingest)
         r.add_get("/api/agent", self.api_agent_ingest)

@@ -791,14 +791,6 @@ function apply() {
   document.body.classList.toggle("txt-large", S.textSize === "large");
   document.body.classList.toggle("txt-xlarge", S.textSize === "xlarge");
   document.body.classList.toggle("hi-contrast", !!S.highContrast);
-  // indicador de sensores (con filtro de apps ignoradas)
-  const sn = S.sensors || {};
-  const ign = (S.sensorIgnore || "").toLowerCase().split(",").map((x) => x.trim()).filter(Boolean);
-  const keepSens = (arr) => (arr || []).filter((a) => !ign.some((ig) => String(a).toLowerCase().includes(ig)));
-  const micApps = keepSens(sn.mic), camApps = keepSens(sn.cam);
-  const sens = S.sensorDot !== false && (micApps.length || camApps.length);
-  island.classList.toggle("sensing", !!sens);
-  island.title = sens ? "En uso: " + [...micApps.map((a) => "micrófono (" + a + ")"), ...camApps.map((a) => "cámara (" + a + ")")].join(", ") : "";
   island.dataset.mode = sh.mode;
   island.classList.toggle("toast-quiet", !!(toastLiveEarly && !open && toast && toast.quiet));
   if (toastLiveEarly && !open) island.classList.add("toast");
@@ -2602,14 +2594,11 @@ function stopMicTest() {
   if ($("#call-mic-test")) $("#call-mic-test").textContent = "Probar";
 }
 async function renderCalls(fetchNow) {
-  const a = S.audio || {}, sn = S.sensors || {};
+  const a = S.audio || {};
   $("#call-mic-btn").classList.toggle("red", !!a.micMuted);
   $("#call-mic-lbl").textContent = a.micMuted ? "Micro silenciado" : "Micro activo";
   $("#call-dur").textContent = a.micMuted ? "Clic para activar" : "Clic para silenciar";
-  const inCall = (sn.mic || []).length > 0;
-  if (inCall && !renderCalls.since) renderCalls.since = Date.now() / 1000;
-  if (!inCall) renderCalls.since = 0;
-  $("#call-title").innerHTML = inCall ? `${fmt(Date.now() / 1000 - renderCalls.since)}<span class="live">En llamada · ${esc(sn.mic[0])}</span>` : "Listo para llamadas";
+  $("#call-title").textContent = "Listo para llamadas";
   if (fetchNow) {
     try { mixerCache = await api("/api/local/audio_mixer").then((r) => r.json()); } catch {}
     const fill = (sel, list) => { if (sel && document.activeElement !== sel) sel.innerHTML = (list || []).map((d) => `<option value="${esc(d.id)}" ${d.default ? "selected" : ""}>${esc(d.name)}</option>`).join("") || "<option>Sin dispositivos</option>"; };
