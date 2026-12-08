@@ -1163,9 +1163,9 @@ function setCompactText(el, txt, lyric = false) {
       : [{ opacity: 0, transform: "translateX(-14px)" }, { opacity: 1, transform: "translateX(0px)" }],
       { duration: lyric ? 300 : 260, easing: "cubic-bezier(.22,.61,.36,1)" });
     if (lyric) startCompactLyric();
+    /* ResizeObserver ya vuelve a medir cuando termina de cambiar el ancho; no hace falta
+       un temporizador que fuerce otro layout 450 ms después. */
     requestAnimationFrame(() => requestAnimationFrame(() => fitCompactLine(el)));
-    clearTimeout(el._fitT);
-    el._fitT = setTimeout(() => fitCompactLine(el), 450);  /* cuando acaba de cambiar el ancho */
   };
   if (old && txt) {
     const followX = el._follow ? (old.querySelector(".c-tx") || {}).style?.transform : "";

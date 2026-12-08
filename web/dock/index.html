@@ -34,9 +34,9 @@
   .app img, .app .ph { width: 26px; height: 26px; object-fit: contain; pointer-events: none; filter: drop-shadow(0 2px 4px rgba(0,0,0,.55));
     transform: scale(var(--s, 1)) translateY(var(--y, 0px)); transform-origin: 50% 100%; will-change: transform; }
   .app .ph { border-radius: 8px; background: #2a2d33; display: grid; place-items: center; font-weight: 700; font-size: 13px; }
-  .app::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 0; height: 3px; border-radius: 2px; background: rgba(255,255,255,.55); transform: translateX(-50%); transition: width .18s, background .18s; }
-  .app.run::after { width: 6px; }
-  .app.active::after { width: 16px; background: #fff; }
+  .app::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 16px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.55); transform: translateX(-50%) scaleX(0); transform-origin: 50% 50%; transition: transform .18s, background .18s; }
+  .app.run::after { transform: translateX(-50%) scaleX(.375); }
+  .app.active::after { transform: translateX(-50%) scaleX(1); background: #fff; }
   .app.active { background: rgba(255,255,255,.08); }
   .nbadge { position: absolute; right: 3px; bottom: 7px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: #e5484d; color: #fff;
     font-size: 9.5px; font-weight: 700; display: grid; place-items: center; box-shadow: 0 0 0 2px #0d0d0e; pointer-events: none; }
