@@ -194,6 +194,10 @@
   section { display: none; }
   section.on { display: block; animation: in .2s ease; }
   @keyframes in { from { opacity: 0; transform: translateY(4px); } }
+  body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after { animation-duration: .01s !important; animation-iteration-count: 1 !important; transition-duration: .01s !important; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01s !important; animation-iteration-count: 1 !important; transition-duration: .01s !important; scroll-behavior: auto !important; }
+  }
   ::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.12); border-radius: 4px; }
 </style>
 </head>
@@ -850,6 +854,7 @@ async function load() {
   document.documentElement.style.setProperty("--lg-rgb", `${gr},${gg},${gb}`);
   document.documentElement.style.setProperty("--lg-glow", (lgOn && glowOn) ? (0.18 + inten * 0.65).toFixed(3) : "0");
   document.body.classList.toggle("glass-mouse", lgOn && glowOn);
+  document.body.classList.toggle("reduce-motion", !!vals.reduce_motion);
   $$("#accents .swatch").forEach((b) => b.classList.toggle("on", (b.dataset.c || "").toLowerCase() === acc));
   $$("#glasscolors .swatch").forEach((b) => b.classList.toggle("on", (b.dataset.c || "").toLowerCase() === gc));
   $$(".sw[data-k]").forEach((b) => b.classList.toggle("on", !!vals[b.dataset.k]));

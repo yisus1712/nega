@@ -562,6 +562,9 @@ body.pos-derecha #island { left: auto; right: 14px; transform: scale(var(--scale
 body.anim-relaxed #island { --dur: .68s; }
 body.anim-fast #island { --dur: .28s; }
 body.reduce-motion #island, body.reduce-motion #island * { transition-duration: .01s !important; animation-duration: .01s !important; }
+@media (prefers-reduced-motion: reduce) {
+  #island, #island * { transition-duration: .01s !important; animation-duration: .01s !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+}
 body.txt-large #island { font-size: 14px; }
 body.txt-xlarge #island { font-size: 15px; }
 body.hi-contrast #island { --muted: rgba(255, 255, 255, .82); --edge: rgba(255, 255, 255, .22); }

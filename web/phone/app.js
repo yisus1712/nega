@@ -1558,6 +1558,7 @@ async function start() {
   if (!ws || ws.readyState !== 1) showSplash();
   try {
     const info = await api("/api/info").then((r) => r.json());
+    document.body.classList.toggle("reduce-motion", !!info.reduceMotion);
     macros = info.macros; $("#host").textContent = info.host; window.info.lyrics = info.lyrics; window.info.remoteClip = !!info.remoteClip; $("#ver").textContent = `Nega ${info.version} · ${info.device}`;
     window.info.camPort = info.camPort;
     if (info.wol && info.wol.mac) {

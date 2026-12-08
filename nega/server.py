@@ -1190,6 +1190,7 @@ class Server:
             "macros": self.store.config["macros"], "screen": winput.screen_size(),
             "hasScreen": system.HAVE_PIL, "hasMedia": media.HAVE_WINRT, "hasAudio": audio.HAVE_AUDIO,
             "lyrics": self.lyrics_on(), "wol": wol_info,
+            "reduceMotion": bool(self.store.config.get("reduce_motion", False)),
         })
         tok = req.headers.get("X-Token")
         if tok and not req.cookies.get("nega") and dev["id"] != "local":
