@@ -620,6 +620,7 @@ const GROUPS = {
 const GROUP_OF = Object.fromEntries(Object.entries(GROUPS).flatMap(([g, ss]) => ss.map((s) => [s, g])));
 let currentGroup = "inicio";
 let currentSection = "general";
+const sectionScroll = Object.create(null);
 function sectionTitle(sec) { return (sec?.querySelector("h1")?.textContent || sec?.dataset.s || "").trim(); }
 function rowLabel(row) {
   const b = row.querySelector("b");
@@ -639,6 +640,8 @@ function syncSwitchA11y() {
   });
 }
 function go(key) {
+  const active = document.querySelector("section.on");
+  if (active) sectionScroll[currentSection] = window.scrollY;
   const isGroup = Object.prototype.hasOwnProperty.call(GROUPS, key);
   const group = isGroup ? key : (GROUP_OF[key] || key);
   const groupSecs = GROUPS[group] || [key];
@@ -673,6 +676,7 @@ function go(key) {
   if (qf) { qf.value = ""; $("#qfc").textContent = ""; }
   $$(".qhide").forEach((x) => x.classList.remove("qhide"));
   document.body.classList.remove("hasq");
+  requestAnimationFrame(() => window.scrollTo({ top: sectionScroll[chosen] || 0, behavior: "auto" }));
   if (chosen === "phone") loadFull();
   else if (chosen === "dock" || chosen === "agents") load();
 }
