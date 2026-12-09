@@ -13,13 +13,16 @@
   button { font: inherit; color: inherit; background: none; border: 0; cursor: default; }
 
   #dock { --dscale: 1; --accent: #eef3f8;
-    position: absolute; left: 50%; bottom: 0; transform: translateX(-50%) scale(var(--dscale)); transform-origin: 50% 100%;
+    /* Centrado con margin:auto y SIN will-change: con translateX(-50%) la barra caía en medio
+       píxel y, al ir siempre en su propia capa de GPU, el texto (hora, fecha) se veía borroso
+       en monitores 2K/4K. Así se pinta a píxel entero y nítido. */
+    position: absolute; left: 0; right: 0; margin: 0 auto; width: fit-content; bottom: 0; transform: scale(var(--dscale)); transform-origin: 50% 100%;
     height: 52px; display: flex; align-items: center; gap: 2px; padding: 0 12px; background: transparent;
-    transition: transform .26s cubic-bezier(.22, 1, .36, 1), opacity .20s ease; will-change: transform, opacity; }
+    transition: transform .26s cubic-bezier(.22, 1, .36, 1), opacity .20s ease; }
   #dock.estilo-isla { bottom: 6px; }
   #dock.integrada { left: 0; right: 0; bottom: 0; width: 100%; transform: none; padding: 0 14px; justify-content: flex-start; }
   #dock.integrada .sep { margin-left: auto; }
-  #dock.autohide { transform: translateX(-50%) translateY(calc(100% + 14px)) scale(var(--dscale)); opacity: 0; pointer-events: none; }
+  #dock.autohide { transform: translateY(calc(100% + 14px)) scale(var(--dscale)); opacity: 0; pointer-events: none; }
   #dock.integrada.autohide { transform: translateY(calc(100% + 14px)); opacity: 0; pointer-events: none; }
   .dock-edge { position: fixed; left: 0; right: 0; bottom: 0; height: 8px; background: rgba(0, 0, 0, .01); z-index: 25; pointer-events: auto; }
   #dock:not(.autohide) ~ #dock-edge { pointer-events: none; }
@@ -48,7 +51,7 @@
   .sep { width: 1px; height: 26px; background: rgba(255,255,255,.12); margin: 0 6px; }
   .sys { min-width: 34px; color: rgba(245,246,247,.88); }
   .clock { padding: 0 8px; text-align: center; line-height: 1.25; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-  .clock b { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .clock b { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .clock span { font-size: 11px; color: var(--muted); }
   .badge { position: absolute; top: 3px; right: 3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #e5484d; color: #fff; font-size: 10px; font-weight: 700; display: none; place-items: center; }
   /* hay versión nueva: la campanita avisa sola */
@@ -141,7 +144,7 @@
   #dock[data-theme="blanco"] .nbadge { box-shadow: 0 0 0 2px #eef0f4; }
   #dock[data-theme="blanco"] .dmed, #dock[data-theme="blanco"] .dpill { background: rgba(0,0,0,.06); color: #14161a; }
   #dock.autohide .art, #dock.autohide .meq i, #dock.autohide .dot { animation-play-state: paused !important; }
-  #dock.vertical { left: 6px; bottom: auto; top: 50%; transform: translateY(-50%) scale(var(--dscale)); transform-origin: 0% 50%; flex-direction: column; width: 54px; height: auto; padding: 10px 4px; gap: 3px; }
+  #dock.vertical { left: 6px; right: auto; margin: 0; bottom: auto; top: 50%; transform: translateY(-50%) scale(var(--dscale)); transform-origin: 0% 50%; flex-direction: column; width: 54px; height: auto; padding: 10px 4px; gap: 3px; }
   #dock.vertical.pos-derecha { left: auto; right: 6px; transform-origin: 100% 50%; }
   #dock.vertical.integrada { left: 0; top: 0; bottom: 0; height: 100%; transform: none; padding: 12px 4px; }
   #dock.vertical.integrada.pos-derecha { left: auto; right: 0; }
