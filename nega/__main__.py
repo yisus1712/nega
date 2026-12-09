@@ -4,6 +4,7 @@ import asyncio
 import ctypes
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -44,6 +45,38 @@ def _electron_bin(root):
     if exe.is_file():
         return exe
     return alias
+
+
+def _spawn_island(exe, root, port, cfg, args, island_on=None):
+    """Abre la isla (Electron) con las opciones de la configuración. Devuelve el proceso."""
+    cfg = cfg or {}
+    mode = cfg.get("dock_autohide_mode")
+    if mode not in ("max", "always", "off"):
+        mode = "max" if cfg.get("dock_autohide", True) else "off"
+    on = bool(cfg.get("island", True)) if island_on is None else bool(island_on)
+    if getattr(args, "sin_isla", False):
+        on = False
+    extra = [
+        f"--island={'1' if on else '0'}",
+        f"--island-pos={cfg.get('island_pos', 'centro')}",
+        f"--island-mon={cfg.get('island_monitor', 'primary')}",
+        f"--side-pct={int(cfg.get('side_height_pct', 50))}",
+        f"--dock={'1' if cfg.get('dock') else '0'}",
+        f"--dock-all={'1' if cfg.get('dock_all_screens', True) else '0'}",
+        f"--dock-pos={cfg.get('dock_pos', 'abajo')}",
+        f"--dock-below={'1' if cfg.get('dock_below') else '0'}",
+        f"--dock-auto={'1' if mode != 'off' else '0'}",
+    ]
+    if cfg.get("island_cpu"):
+        extra.append("--cpu")
+    if getattr(args, "abrir_ajustes", False):
+        extra.append("--open-settings")
+        args.abrir_ajustes = False
+    _boot_log("isla: abriendo")
+    p = subprocess.Popen([str(exe), str(root / "isla"), f"--port={port}", f"--ppid={os.getpid()}", *extra],
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    _boot_log("isla lanzada")
+    return p
 
 
 HIGH_PRIORITY_CLASS = 0x00000080
@@ -175,13 +208,57 @@ def main():
 
     _boot_log("inicio")
     from pathlib import Path
-    from .server import Server
-    _boot_log("modulos cargados")
+    root = Path(__file__).resolve().parent.parent
+
+    # Opciones para abrir la isla sin cargar el servidor (importar aiohttp y todo lo demás
+    # cuesta 2-4 s al encender Windows). La isla reintenta la carga hasta que el puerto responde.
+    try:
+        from .store import Store as _BootStore
+        _boot_cfg = _BootStore().config or {}
+    except Exception:
+        _boot_cfg = {}
+    try:
+        _port_boot = int(args.puerto or _boot_cfg.get("port") or 8765)
+    except Exception:
+        _port_boot = 8765
 
     # Evitar dos instancias arrancando a la vez (mutex de sesión en Windows)
     _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     _mtx = _k32.CreateMutexW(None, False, "Local\\NegaAppMutex")
     _mtx_err = ctypes.get_last_error()
+
+    if _mtx_err == 183 or _port_busy(_port_boot):  # ERROR_ALREADY_EXISTS
+        import json as _json
+        import urllib.request as _req
+        if args.tile:
+            payload = _json.dumps({"id": args.tile[0], "title": args.tile[1], "value": args.tile[2], "state": args.tile_state}).encode()
+            r = _req.Request(f"http://127.0.0.1:{_port_boot}/tile", data=payload, headers={"Content-Type": "application/json"})
+            _req.urlopen(r, timeout=2).read()
+            return
+        if args.shelf:
+            import os as _os
+            paths = [_os.path.abspath(p) for p in args.shelf]
+            payload = _json.dumps({"a": "shelfadd", "paths": paths}).encode()
+            r = _req.Request(f"http://127.0.0.1:{_port_boot}/api/local/action", data=payload, headers={"Content-Type": "application/json"})
+            _req.urlopen(r, timeout=3).read()
+            return
+        print("Nega ya está abierto.")
+        return
+
+    # Abrir la isla AQUÍ: es lo último que se ve al entrar a Windows y lo primero que hay que
+    # tener listo. Antes se abría después de cargar el servidor y de registrar los atajos.
+    _isla_proc = None
+    _exe_boot = None
+    if not args.isla_clasica:
+        _exe_boot = _electron_bin(root)
+        if _exe_boot.exists():
+            try:
+                _isla_proc = _spawn_island(_exe_boot, root, _port_boot, _boot_cfg, args)
+            except Exception:
+                _isla_proc = None
+
+    from .server import Server
+    _boot_log("modulos cargados")
 
     try:
         _d = int(os.environ.get("NEGA_STARTUP_DELAY_MS", "0") or "0")
@@ -193,24 +270,6 @@ def main():
     if args.puerto:
         srv.port = args.puerto
     panel_url = f"http://127.0.0.1:{srv.port}/panel"
-
-    if _mtx_err == 183 or _port_busy(srv.port):  # ERROR_ALREADY_EXISTS
-        import json as _json
-        import urllib.request as _req
-        if args.tile:
-            payload = _json.dumps({"id": args.tile[0], "title": args.tile[1], "value": args.tile[2], "state": args.tile_state}).encode()
-            r = _req.Request(f"http://127.0.0.1:{srv.port}/tile", data=payload, headers={"Content-Type": "application/json"})
-            _req.urlopen(r, timeout=2).read()
-            return
-        if args.shelf:
-            import os as _os
-            paths = [_os.path.abspath(p) for p in args.shelf]
-            payload = _json.dumps({"a": "shelfadd", "paths": paths}).encode()
-            r = _req.Request(f"http://127.0.0.1:{srv.port}/api/local/action", data=payload, headers={"Content-Type": "application/json"})
-            _req.urlopen(r, timeout=3).read()
-            return
-        print("Nega ya está abierto.")
-        return
 
     ready = threading.Event()
     err = []
@@ -230,42 +289,24 @@ def main():
 
     threading.Thread(target=run, daemon=True, name="server").start()
 
-    import subprocess
-    root = Path(__file__).resolve().parent.parent
-    electron = _electron_bin(root)
+    # (la ruta ya se calculó al abrir la isla; no se vuelve a tocar el enlace con la isla abierta)
+    electron = _exe_boot if (_exe_boot is not None and _exe_boot.exists()) else _electron_bin(root)
     procs = []
 
     def launch():
-        cfg_now = srv.store.config
-        mode_now = cfg_now.get("dock_autohide_mode")
-        if mode_now not in ("max", "always", "off"):
-            mode_now = "max" if cfg_now.get("dock_autohide", True) else "off"
-        extra = [
-            f"--island={'1' if srv.island_on else '0'}",
-            f"--island-pos={cfg_now.get('island_pos', 'centro')}",
-            f"--island-mon={cfg_now.get('island_monitor', 'primary')}",
-            f"--side-pct={int(cfg_now.get('side_height_pct', 50))}",
-            f"--dock={'1' if cfg_now.get('dock') else '0'}",
-            f"--dock-all={'1' if cfg_now.get('dock_all_screens', True) else '0'}",
-            f"--dock-pos={cfg_now.get('dock_pos', 'abajo')}",
-            f"--dock-below={'1' if cfg_now.get('dock_below') else '0'}",
-            f"--dock-auto={'1' if mode_now != 'off' else '0'}",
-        ]
-        if cfg_now.get("island_cpu"):
-            extra.append("--cpu")
-        if args.abrir_ajustes:
-            extra.append("--open-settings")
-            args.abrir_ajustes = False
-        p = subprocess.Popen([str(electron), str(root / "isla"), f"--port={srv.port}", f"--ppid={os.getpid()}", *extra],
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        _boot_log("isla lanzada")
+        p = _spawn_island(electron, root, srv.port, srv.store.config, args, island_on=srv.island_on)
         procs.append(p)
         _boost_priority(p.pid)
         return p
 
-    # Lanzar Electron en paralelo: no esperar a que el servidor esté listo. La isla reintenta
-    # la carga hasta que el puerto responda, así que aparece en cuanto el servidor enlaza.
-    first_proc = None
+    if args.sin_isla:
+        srv.island_on = False
+
+    first_proc = _isla_proc
+    if first_proc is not None:
+        procs.append(first_proc)
+        _boost_priority(first_proc.pid)
+
     def _launch_electron_when_ready():
         nonlocal first_proc
         ready.wait(15)
@@ -278,9 +319,22 @@ def main():
                 first_proc = None
 
     if electron.exists() and not args.isla_clasica:
-        # antes de lanzar: quitar islas viejas que quedaron de una sesión anterior
-        _kill_orphan_islands()
-        threading.Thread(target=_launch_electron_when_ready, daemon=True, name="electron-launch").start()
+        if first_proc is None:
+            # La apertura temprana falló: se intenta otra vez en cuanto el servidor responda.
+            try:
+                first_proc = launch()
+            except Exception:
+                first_proc = None
+            if first_proc is None:
+                threading.Thread(target=_launch_electron_when_ready, daemon=True, name="electron-launch").start()
+
+        def _later_kill_orphans():
+            # Quitar islas viejas de otra sesión, ya con la nueva abierta: la búsqueda recorre
+            # todos los procesos y al encender Windows tarda varios segundos.
+            time.sleep(3)
+            _kill_orphan_islands()
+
+        threading.Thread(target=_later_kill_orphans, daemon=True, name="kill-orphans").start()
 
     ready.wait(10)
     if err:
@@ -297,11 +351,7 @@ def main():
     # suficientes. Se abre desde la isla, el menú del icono de la bandeja o el
     # navegador cuando el usuario lo pide (--abrir-ajustes sigue abriendo ajustes).
 
-    if args.sin_isla:
-        srv.island_on = False
-
-
-    # (Electron ya se lanza en paralelo arriba; aquí no se relanza.)
+    # (Electron ya se lanzó arriba; aquí no se relanza.)
 
     from . import audio, hotkeys, media, obs, system
     hk = srv.store.config.get("hotkeys") or {}
@@ -486,7 +536,11 @@ def main():
                 # En un PC lento (primer arranque, antivirus analizando) esto puede tardar más de
                 # 20 s: mientras tanto la barra de Windows sigue visible y, en cuanto llega el aviso,
                 # se oculta. Antes se rendía a los 20 s y dejaba las dos barras a la vez para siempre.
-                srv.restore_taskbar()
+                # No devolver la barra de Windows si se va a ocultar: ese mostrarla y esconderla
+                # enseguida es un cambio de área de trabajo más (la barra «sube y baja»).
+                cfg0 = srv.store.config
+                if not (cfg0.get("dock") or cfg0.get("hide_taskbar_only")):
+                    srv.restore_taskbar()
                 _hide_taskbar_when_ready()
             except Exception as e:
                 print("Barra de tareas:", e)
@@ -506,6 +560,7 @@ def main():
                         return
                 if srv.quit_requested:
                     return
+                _boot_log("isla y barra pintadas")
                 if srv.store.config.get("dock"):
                     cfg = srv.store.config
                     mode = cfg.get("dock_autohide_mode")
@@ -517,16 +572,22 @@ def main():
                         cfg["taskbar_autohide_before"] = taskbar.get_autohide()
                         cfg["taskbar_hidden_by_nega"] = True
                     srv.store.save_config()
+                    # ocultar primero (esperando a que Explorer esté quieto) y vigilar después:
+                    # el vigilante devuelve el área de trabajo cada 1,5 s y aquí se espera quietud.
+                    # Si la isla ya la ocultó antes de pintar su barra, no hay que esperar
+                    # a que Explorer se quede quieto: ya está hecha.
+                    taskbar.hide_windows_taskbar(settle=not taskbar.taskbar_hidden())
                     taskbar.guard_set(True)
-                    taskbar.hide_windows_taskbar()
+                    _boot_log("barra de Windows oculta")
                 elif srv.store.config.get("hide_taskbar_only"):
                     cfg = srv.store.config
                     if not cfg.get("taskbar_hidden_by_nega") or cfg.get("taskbar_autohide_before") is None:
                         cfg["taskbar_autohide_before"] = taskbar.get_autohide()
                         cfg["taskbar_hidden_by_nega"] = True
                         srv.store.save_config()
+                    taskbar.hide_windows_taskbar(settle=not taskbar.taskbar_hidden())
                     taskbar.guard_set(True)
-                    taskbar.hide_windows_taskbar()
+                    _boot_log("barra de Windows oculta")
                 else:
                     srv.restore_taskbar()
             except Exception as e:

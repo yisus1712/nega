@@ -877,10 +877,21 @@ def _hide_hwnd(h, why="?"):
         _trace(f"hide why={why} hwnd={int(h)} before={int(before)} after={int(after)} {_trace_ctx(h)}")
 
 
-def hide_windows_taskbar():
+def taskbar_hidden():
+    """True si la barra de Explorer ya no se ve (la ocultó Nega hace un instante)."""
+    try:
+        return not any(u32.IsWindowVisible(h) for h in _trays())
+    except Exception:
+        return False
+
+
+def hide_windows_taskbar(settle=False):
     # La barra de Windows se esconde sin activar su auto-ocultar: con auto-ocultar activo,
     # Windows la saca sola al llevar el ratón al borde (en el segundo monitor también) y el
     # vigilante la vuelve a esconder: eso era el parpadeo que se veía a veces.
+    # settle: al arrancar Windows, esperar a que Explorer deje de cambiar el área de trabajo.
+    if settle:
+        wait_workarea_stable()
     set_autohide(False)
     trays = _trays()
     for h in trays:
@@ -894,7 +905,7 @@ def hide_windows_taskbar():
         pass
     # La barra oculta sigue reservando sus 48 px: se devuelve el área de trabajo entera de
     # todos los monitores para que maximizar ocupe toda la pantalla (sin avisar a Explorer).
-    release_workareas()
+    release_workareas(force=True)
     wa = wt.RECT()
     u32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(wa), 0)
     _log(f"hide_windows_taskbar trays={trays} vis={[bool(u32.IsWindowVisible(h)) for h in trays]} dock_px={dock_px()} wa={(wa.left, wa.top, wa.right, wa.bottom)}")
@@ -931,20 +942,70 @@ def release_bottom(notify=False):
         u32.SystemParametersInfoW(SPI_SETWORKAREA, 0, ctypes.byref(rc), SPIF_SENDCHANGE if notify else 0)
 
 
-def release_workareas(notify=False):
+_wa = {"last": 0.0}
+
+
+def workarea_sig():
+    """Huella del área de trabajo de todos los monitores (para saber si Explorer la está cambiando)."""
+    try:
+        return tuple((r, w) for r, w, _p in _monitors())
+    except Exception:
+        return ()
+
+
+def wait_workarea_stable(stable_s=2.5, max_s=15.0):
+    """Espera a que Explorer termine de colocarse al entrar a Windows.
+
+    Durante el inicio de sesión Explorer devuelve su hueco, lo quita, lo vuelve a pedir… Si Nega
+    oculta la barra en ese momento, los dos se pelean: el área de trabajo sube y baja y la barra de
+    Nega (y las ventanas maximizadas) se mueven con ella. Ocultarla cuando el área lleva quieta
+    unos segundos deja un solo cambio en pantalla.
+    """
+    import time as _t
+    try:
+        # Solo al encender el PC: en un arranque normal Explorer ya está quieto y no hay
+        # que retrasar el ocultar la barra.
+        import psutil
+        if _t.time() - psutil.boot_time() > 300:
+            return False
+    except Exception:
+        pass
+    t0 = last = _t.monotonic()
+    sig = workarea_sig()
+    while _t.monotonic() - t0 < max_s:
+        _t.sleep(0.25)
+        cur = workarea_sig()
+        if cur != sig:
+            sig = cur
+            last = _t.monotonic()
+        elif _t.monotonic() - last >= stable_s:
+            return True
+    return False
+
+
+def release_workareas(notify=False, force=False):
     """Deja el área de trabajo de CADA monitor a pantalla completa.
 
     Con el rectángulo de un monitor, SPI_SETWORKAREA cambia el área de ESE monitor (Windows 11):
     también la del secundario, donde la barra de Windows oculta seguía reservando sus 48 px y
     una ventana maximizada no llegaba abajo. Con notify=False Explorer no se entera y no vuelve
     a reclamar el hueco; con notify=True (al devolver la barra) lo recalcula y lo descuenta."""
+    import time as _t
+    now = _t.monotonic()
+    # Al encender Windows, Explorer reclama su hueco varias veces. Se aplica como mucho una vez
+    # cada 3 s para no entrar en un tira y afloja (cada cambio movía cosas en pantalla).
+    if not notify and not force and now - _wa["last"] < 3.0:
+        return
+    changed = False
     for rect, work, _prim in _monitors():
         if work == rect:
-            # ya está entera: no se vuelve a llamar. Repetir el cambio cada segundo hacía
-            # que el segundo monitor parpadease en blanco.
+            # ya está entera: no se vuelve a llamar
             continue
         rc = wt.RECT(*rect)
         u32.SystemParametersInfoW(SPI_SETWORKAREA, 0, ctypes.byref(rc), SPIF_SENDCHANGE if notify else 0)
+        changed = True
+    if changed:
+        _wa["last"] = now
 
 
 def _overflow_hwnd():
@@ -1361,15 +1422,20 @@ def start_guard():
                                 _trace(f"nega_show why=guard_peek hwnd={int(h)} {_trace_ctx(h)}")
                         elif not peeking and vis:
                             _hide_hwnd(h, "guard")
+                            # Explorer acaba de reservar su hueco otra vez: devolverlo YA,
+                            # sin esperar al límite de 3 s (la barra de Nega subía y bajaba).
+                            release_workareas(force=True)
                             if _t.time() - last_rehide_log > 2.0:
                                 last_rehide_log = _t.time()
                                 _log(f"guard_rehid hwnd={h} still_vis={bool(u32.IsWindowVisible(h))}")
                         if vis != prev_vis.get(int(h)):
                             prev_vis[int(h)] = vis
                             _trace(f"vis hwnd={int(h)} now={int(vis)} peek={int(peeking)} {_trace_ctx(h)}")
-                # la barra de Windows oculta deja su hueco reservado: se devuelve el área
-                # de trabajo entera cada 1,5 s (solo actúa si Explorer la recortó)
-                if now_t - _guard["wa_last"] >= 1.5:
+                # La barra de Windows oculta deja su hueco reservado: se devuelve el área
+                # de trabajo entera cada 1,5 s, pero SOLO mientras la barra está oculta por
+                # Nega. Antes se hacía siempre, también con la barra de Windows visible: cada
+                # cambio de área de trabajo movía las ventanas maximizadas (sube y baja).
+                if _guard_active(now_t) and now_t - _guard["wa_last"] >= 1.5:
                     _guard["wa_last"] = now_t
                     release_workareas()
                 n += 1
@@ -1419,6 +1485,7 @@ def _hook_loop():
             _trace(f"hook_move hwnd={int(hwnd)} {_trace_ctx(hwnd)}")
         if vis:
             _hide_hwnd(hwnd, "hook")
+            release_workareas(force=True)
             _log(f"hook_rehid hwnd={int(hwnd)} event={hex(event)}")
 
     proc = WinEventProc(cb)

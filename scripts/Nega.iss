@@ -44,6 +44,9 @@ DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 ; No reutilizar la carpeta de una instalacion anterior: la migracion se encarga
 ; de mover los datos a la carpeta nueva y de limpiar la vieja.
+; No recordar las tareas de la instalación anterior: al actualizar, «Iniciar Nega con
+; Windows» salía desmarcado porque se guardaba lo que se eligió una vez.
+UsePreviousTasks=no
 UsePreviousAppDir=no
 AllowNoIcons=yes
 PrivilegesRequired=lowest

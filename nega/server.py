@@ -649,6 +649,10 @@ class Server:
             return False
 
     def set_autostart(self, on):
+        # Una copia de desarrollo (con .git al lado) no debe tocar el arranque del Nega
+        # instalado: antes, abrir el proyecto cambiaba la clave Run a D:\APP\Nega.exe.
+        if (Path(__file__).resolve().parent.parent / ".git").exists():
+            return
         lnk = self.STARTUP_LNK
         self.LEGACY_STARTUP_LNK.unlink(missing_ok=True)
         if not on:
@@ -2440,6 +2444,19 @@ class Server:
             # Electron avisa de que isla y todos los Dock tienen datos pintados.
             self.windows_ready.set()
             return web.json_response({"ok": True})
+        elif a == "hide_taskbar":
+            # Electron lo pide justo antes de enseñar la barra de Nega: así la de Windows
+            # desaparece primero y las dos no se ven solapadas al arrancar.
+            cfg = self.store.config
+            if cfg.get("dock") or cfg.get("hide_taskbar_only"):
+                if not cfg.get("taskbar_hidden_by_nega") or cfg.get("taskbar_autohide_before") is None:
+                    cfg["taskbar_autohide_before"] = taskbar.get_autohide()
+                    cfg["taskbar_hidden_by_nega"] = True
+                    self.store.save_config()
+                await asyncio.to_thread(taskbar.hide_windows_taskbar)
+                taskbar.guard_set(True)
+                return web.json_response({"ok": True})
+            return web.json_response({"ok": False})
         elif a == "reset_startup_metrics":
             self.startup_metrics = {}
             return web.json_response({"ok": True})

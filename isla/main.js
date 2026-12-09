@@ -94,6 +94,15 @@ let updateAvail = false, contentProt = false;
 const ESTANTE_ROOT = path.resolve(__dirname, "..", "datos", "Estante");
 
 const act = (body) => fetch(`${BASE}/api/local/action`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
+// Ocultar la barra de Windows y esperar a que esté hecha (máx. 700 ms).
+const hideWinTaskbar = () => {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 700);
+  return fetch(`${BASE}/api/local/action`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ a: "hide_taskbar" }), signal: ctl.signal,
+  }).catch(() => {}).finally(() => clearTimeout(t));
+};
 const state = () => fetch(`${BASE}/api/local/state?lite=1`).then((r) => r.json()).catch(() => null);
 function postMetric(wid, label, st) {
   if (!wid) return;
@@ -116,6 +125,12 @@ function markReady(w, st) {
   if (st === "data") {
     try {
       if (w === win && !islandVisible) { /* isla oculta por config */ }
+      else if (!w.isVisible() && w._label === "dock" && !w._shownOnce) {
+        // Primera vez: quitar la barra de Windows ANTES de enseñar la de Nega.
+        // Si no, al arrancar se ven las dos a la vez y luego una desaparece.
+        w._shownOnce = true;
+        hideWinTaskbar().finally(() => { try { if (!w.isDestroyed()) w.showInactive(); } catch {} });
+      }
       else if (!w.isVisible()) w.showInactive();
     } catch {}
   }
@@ -260,7 +275,7 @@ function placeDocks() {
 }
 // Windows mueve las ventanas para que quepan en el área de trabajo cuando la barra reserva su hueco:
 // la barra de Nega vuelve siempre a su sitio, pegada al borde de la pantalla.
-setInterval(() => {
+function keepDocksInPlace() {
   if (!dockOn) return;
   docks.forEach((d, i) => {
     try {
@@ -268,7 +283,10 @@ setInterval(() => {
       if (c.x !== g.x || c.y !== g.y || c.width !== g.width || c.height !== g.height) d.setBounds(g);
     } catch {}
   });
-}, 2500);
+}
+// Cada 400 ms y en cuanto la ventana se mueve: si Explorer reclama su hueco al entrar a Windows,
+// la barra vuelve a su sitio en el mismo instante en vez de quedarse subida 3 s.
+setInterval(keepDocksInPlace, 400);
 function createDocks() {
   if (docks.length) return;
   windowsReadySent = false;
@@ -303,6 +321,13 @@ function createDocks() {
       try { if (dockOn && !d.isDestroyed()) d.loadURL(dockUrl); } catch {}
     }, 150));
     d.on("closed", () => { docks = docks.filter((x) => x !== d); });
+    // Windows mueve la ventana al cambiar el área de trabajo: volver a su borde al instante.
+    d.on("move", () => {
+      try {
+        const g = dockGeom(docks.indexOf(d)), c = d.getBounds();
+        if (c.x !== g.x || c.y !== g.y) d.setBounds(g);
+      } catch {}
+    });
     docks.push(d);
   }
 }
@@ -660,15 +685,26 @@ app.whenReady().then(async () => {
     if (s && s.update && !!s.update.available !== updateAvail) { updateAvail = !!s.update.available; refreshTray(); }
   }).catch(() => {});
   if (process.argv.includes("--open-settings")) openSettings();
+  // Nega ajusta el área de trabajo de Windows (para que maximizar llene la pantalla), y eso
+  // dispara display-metrics-changed aunque ningún monitor cambie. Antes cada aviso recargaba
+  // las barras: subían y bajaban durante el primer minuto del arranque. Ahora solo se actúa
+  // si cambian de verdad los monitores, su tamaño o su escala.
+  const dispSig = () => JSON.stringify(screen.getAllDisplays().map((d) => [d.id, d.bounds, d.scaleFactor]));
+  const dispScales = (s) => JSON.parse(s).map((d) => d[2]).join(",");
+  let lastDispSig = dispSig();
   for (const ev of ["display-metrics-changed", "display-added", "display-removed"]) screen.on(ev, () => {
+    const sig = dispSig();
+    if (sig === lastDispSig) return;
+    const before = lastDispSig;
+    lastDispSig = sig;
     syncIslands();
-    if (dockOn) {
-      const want = (dockAllScreens ? screen.getAllDisplays() : [screen.getPrimaryDisplay()]).length;
-      if (want !== docks.length) { setDock(false); setDock(true); }
-      else {
-        placeDocks();
-        docks.forEach((d) => { try { d.webContents.reloadIgnoringCache(); } catch {} });
-      }
+    if (!dockOn) return;
+    const want = (dockAllScreens ? screen.getAllDisplays() : [screen.getPrimaryDisplay()]).length;
+    if (want !== docks.length) { setDock(false); setDock(true); return; }
+    placeDocks();
+    // solo se recarga si cambió la escala: la página está pintada para esa escala
+    if (dispScales(before) !== dispScales(sig)) {
+      docks.forEach((d) => { try { d.webContents.reloadIgnoringCache(); } catch {} });
     }
   });
   setInterval(async () => {
