@@ -1701,6 +1701,15 @@ def game_has_mouse():
     try:
         if not foreground_fullscreen():
             return False
+        # Como hace Windows con su barra: con un juego o vídeo a pantalla completa delante, el
+        # borde de ESE monitor no saca la barra nunca. Muchos juegos en pantalla completa
+        # exclusiva no encierran el ratón (ClipCursor) y, con dos monitores, la barra salía
+        # encima del juego cada vez que el puntero rozaba el borde: se ponía y se quitaba.
+        pt = wt.POINT()
+        if u32.GetCursorPos(ctypes.byref(pt)):
+            if u32.MonitorFromPoint(pt, 2) == u32.MonitorFromWindow(u32.GetForegroundWindow(), 2):
+                return True
+            return False   # el ratón está en el otro monitor: ahí la barra funciona normal
         clip = wt.RECT()
         if not u32.GetClipCursor(ctypes.byref(clip)):
             return True

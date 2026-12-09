@@ -5,6 +5,7 @@ import ctypes
 import ctypes.wintypes as wt
 import hashlib
 import io
+import json
 import os
 import re
 import threading
@@ -1365,15 +1366,27 @@ def _promoted_buttons(uia, U, shell: int, tries: int = 12):
 # aparece nada, es que ese PC no tiene iconos fijados en la barra y no se vuelve a intentar en
 # 30 minutos. Antes se hacía en CADA refresco (cada ~1 s): en los PCs sin iconos fijados, o
 # donde la transparencia no se aplica, la barra de Windows asomaba y se escondía sin parar.
-_GHOST = {"next": 0.0}
+# El resultado se guarda en disco: si no, cada vez que Nega se reiniciaba (al actualizar, al
+# cambiar ciertos ajustes) volvía a enseñar la barra de Windows nada más arrancar.
+_GHOST_PATH = DATA_DIR / "tray_ghost.json"
+_GHOST = {"next": None}
 
 
 def _ghost_allowed() -> bool:
-    return time.monotonic() >= _GHOST["next"]
+    if _GHOST["next"] is None:
+        try:
+            _GHOST["next"] = float(json.loads(_GHOST_PATH.read_text(encoding="utf-8")).get("next", 0))
+        except Exception:
+            _GHOST["next"] = 0.0
+    return time.time() >= _GHOST["next"]
 
 
 def _ghost_done(found: bool) -> None:
-    _GHOST["next"] = time.monotonic() + (300.0 if found else 1800.0)
+    _GHOST["next"] = time.time() + (300.0 if found else 1800.0)
+    try:
+        _GHOST_PATH.write_text(json.dumps({"next": _GHOST["next"], "found": bool(found)}), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def _read_promoted(notify_entries: list[dict], allow_ghost: bool = True) -> list[dict]:
