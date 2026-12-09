@@ -759,7 +759,12 @@ app.whenReady().then(async () => {
     });
   }, 40);
 });
+/* Fallos de Electron (GPU, ventanas) apuntados en datos/taskbar.log: en algunos PCs la barra
+   «parpadea» porque la isla o la GPU se caen y la barra de Windows vuelve mientras se recupera. */
+const diag = (msg) => { try { act({ a: "diag", msg: String(msg).slice(0, 200) }); } catch {} };
+app.on("child-process-gone", (_e, d) => { if (d && d.reason !== "clean-exit") diag(`proceso ${d.type} ${d.reason} code=${d.exitCode}`); });
 app.on("render-process-gone", (_e, wc, details) => {
+  try { if (details && details.reason !== "clean-exit") diag(`ventana caida ${details.reason} code=${details.exitCode}`); } catch {}
   try {
     const bw = BrowserWindow.fromWebContents(wc);
     if (bw && !bw.isDestroyed() && details && details.reason !== "clean-exit") {

@@ -164,6 +164,31 @@ class BackendLogicTests(unittest.TestCase):
                 st2 = store.Store()
                 self.assertEqual(st2.config["dock_autohide_mode"], "always")
 
+    def test_defaults_1_3_8_only_untouched_options_and_once(self):
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            cfg_p = tp / "config.json"
+            cfg_p.write_text(json.dumps({
+                "config_schema": store.CONFIG_SCHEMA,
+                "lyrics": False, "dock_style": "isla",      # valores de serie antiguos: se actualizan
+                "accent": "#ff0000", "island_scale": 120,   # personalizados: se respetan
+                "received_dir": str(tp / "Recibidos"), "shelf_dir": str(tp / "Estante"),
+            }), encoding="utf-8")
+            with patch.object(store, "APPDATA", tp),                  patch.object(store, "CONFIG_FILE", cfg_p),                  patch.object(store, "DEVICES_FILE", tp / "devices.json"):
+                st1 = store.Store()
+                self.assertTrue(st1.config["lyrics"])
+                self.assertEqual(st1.config["dock_style"], "muesca")
+                self.assertEqual(st1.config["accent"], "#ff0000")
+                self.assertEqual(st1.config["island_scale"], 120)
+                # el usuario vuelve a elegir el valor antiguo: ya no se le cambia nunca más
+                st1.config["lyrics"] = False
+                st1.save_config()
+                st2 = store.Store()
+                self.assertFalse(st2.config["lyrics"])
+        # instalación nueva: la configuración de serie nueva
+        self.assertEqual(store.DEFAULTS["dock_style"], "muesca")
+        self.assertEqual(store.DEFAULTS["accent"], "#eef3f8")
+
     def test_config_migration_v2_preserves_personal_and_backs_up(self):
         with tempfile.TemporaryDirectory() as td:
             tp = Path(td)

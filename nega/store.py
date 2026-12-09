@@ -76,13 +76,13 @@ DEFAULTS = {
     "update_repo": "yisus1712/nega",   # "usuario/repo"; vacío = se lee del remoto git
     "island": True,
     "island_pos": "centro",
-    "lyrics": False,
+    "lyrics": True,
     "theme": "negro",
     "mode": "muesca",
     "shape_idle": "flotante",
     "shape_windowed": "flotante",
     "shape_max": "slim",
-    "slim_width": 142,
+    "slim_width": 99,
     "shape_open": "muesca",
     "weather_city": None,
     "cities": [{"name": "Nueva York", "tz": "America/New_York"}, {"name": "Tokio", "tz": "Asia/Tokyo"}],
@@ -115,25 +115,25 @@ DEFAULTS = {
     "high_contrast": False,
     "reduce_motion": False,
     "hide_until_hover": False,
-    "open_delay": 140,
+    "open_delay": 120,
     "anim_speed": "normal",
     "idle_show": "time",
-    "island_scale": 100,
-    "island_open_scale": 100,
+    "island_scale": 90,
+    "island_open_scale": 95,
     "corner_scale": 100,
     "hide_in_capture": False,
     "notif_duration": 6,
     "agent_notify": True,
-    "notify_locks": True,
+    "notify_locks": False,
     "dock": True,
-    "dock_style": "isla",
+    "dock_style": "muesca",
     "dock_magnify": True,
-    "dock_magnify_scale": 150,
+    "dock_magnify_scale": 114,
     "dock_wave_all": True,
-    "dock_wave_height": 16,
-    "dock_wave_radius": 110,
+    "dock_wave_height": 6,
+    "dock_wave_radius": 148,
     "dock_size": 100,
-    "dock_opacity": None,
+    "dock_opacity": 69,
     "dock_autohide": True,
     "dock_autohide_mode": "max",
     "dock_all_screens": True,
@@ -142,18 +142,18 @@ DEFAULTS = {
     "dock_media_style": "portada",
     "font": "nunito",
     "dock_badges": True,
-    "accent": "#3ddc97",
+    "accent": "#eef3f8",
     "liquid_glass": True,
     "glass_mouse_glow": True,
     "glass_intensity": 22,
-    "glass_opacity": 88,
+    "glass_opacity": 92,
     "glass_color": "#ffffff",
     "idle_align": "centro",
     "music_tint": True,
     "focus_min": 25,
     "break_min": 5,
     "visualizer": "barras",
-    "progress_style": "onda",
+    "progress_style": "pixeles",
     "closed_title": True,
     "side_margin": 14,
     "top_gap": 6,
@@ -167,7 +167,7 @@ DEFAULTS = {
     "hud_cpu": False,
     "hud_ram": False,
     "hud_net": False,
-    "dock_tray_all": False,
+    "dock_tray_all": True,
     "tray_hidden": [],
     "notif_exact_time": False,
     "clip_layout": "tarjetas",
@@ -187,7 +187,7 @@ DEFAULTS = {
     "hide_taskbar_only": False,
     "taskbar_trace": False,
     "hide_taskbar_side": False,
-    "widgets_active": ["today", "focus", "weather", "stats"],
+    "widgets_active": ["today", "stats", "weather", "batteries"],
     "todos": [],
     "photos_dir": "",
     "countdown_title": "",
@@ -216,7 +216,7 @@ DEFAULTS = {
     "shelf_media_info": True,
     "shelf_screenshots": False,
     "api_notify_on": True,
-    "anim_idle": True,
+    "anim_idle": False,
     "dock_below": False,
     "hud_brightness": True,
     "hud_font_size": "normal",
@@ -297,6 +297,30 @@ PERSONAL_KEYS = {
     "app_rules", "custom_agents", "clip_snippets", "timers", "todos", "countdown_title", "countdown_date",
     "watch_urls", "ping_host", "media_apps", "island_monitor",
 }
+# Valores de serie hasta la 1.3.7. Desde la 1.3.8 la configuración de serie es la que Don
+# usa a diario (probada). Al actualizar, SOLO cambian las opciones que el usuario nunca tocó
+# (siguen con el valor de serie antiguo); lo que cada uno haya personalizado se respeta, y
+# la migración se hace una sola vez, así que no se repite en actualizaciones posteriores.
+DEFAULTS_BEFORE_1_3_8 = {
+    "lyrics": False,
+    "slim_width": 142,
+    "open_delay": 140,
+    "island_scale": 100,
+    "island_open_scale": 100,
+    "notify_locks": True,
+    "dock_style": "isla",
+    "dock_magnify_scale": 150,
+    "dock_wave_height": 16,
+    "dock_wave_radius": 110,
+    "dock_opacity": None,
+    "accent": "#3ddc97",
+    "glass_opacity": 88,
+    "progress_style": "onda",
+    "dock_tray_all": False,
+    "widgets_active": ["today", "focus", "weather", "stats"],
+    "anim_idle": True,
+}
+
 DEAD_KEYS = {"hud_volume", "hud_bg", "sensor_ignore"}
 OLD_FLAGS = {"dock_autohide_migrated_max", "update_manual_migrated",
              "devices_no_expiry_migrated", "dock_max_migrated_full"}
@@ -327,6 +351,11 @@ class Store:
             self._sanitize_taskbar_state()
             for m in self.config.get("macros") or []:
                 m.setdefault("id", secrets.token_hex(4))
+        if raw and not raw.get("defaults_1_3_8_migrated"):
+            for k, old in DEFAULTS_BEFORE_1_3_8.items():
+                if k in raw and raw[k] == old:
+                    self.config[k] = json.loads(json.dumps(DEFAULTS[k]))
+        self.config["defaults_1_3_8_migrated"] = True
         # El emparejamiento pasa a ser permanente por defecto. Se corrige una vez
         # incluso si la config ya estaba en el esquema 2 con 7 días.
         if not raw.get("pairing_forever_migrated"):

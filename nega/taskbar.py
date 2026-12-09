@@ -1400,6 +1400,18 @@ def guard_peek(seconds, auto_show=True):
     _guard["peek_show"] = bool(auto_show)
 
 
+def _fg_desc():
+    """App en primer plano y si está maximizada, para el registro de la barra."""
+    try:
+        h = u32.GetForegroundWindow()
+        p = wt.DWORD()
+        u32.GetWindowThreadProcessId(h, ctypes.byref(p))
+        exe = (_exe(p.value) or "").split("\\")[-1]
+        return f"fg={exe} max={int(bool(u32.IsZoomed(h)))}"
+    except Exception:
+        return "fg=?"
+
+
 def start_guard():
     import threading
     import time as _t
@@ -1409,6 +1421,8 @@ def start_guard():
         last_rehide_log = 0.0
         was_ov = False
         prev_vis = {}
+        import collections as _c
+        fights = _c.deque(maxlen=64)
         while True:
             try:
                 now_t = _t.time()
@@ -1425,9 +1439,11 @@ def start_guard():
                             # Explorer acaba de reservar su hueco otra vez: devolverlo YA,
                             # sin esperar al límite de 3 s (la barra de Nega subía y bajaba).
                             release_workareas(force=True)
+                            fights.append(_t.time())
                             if _t.time() - last_rehide_log > 2.0:
                                 last_rehide_log = _t.time()
-                                _log(f"guard_rehid hwnd={h} still_vis={bool(u32.IsWindowVisible(h))}")
+                                recent = sum(1 for x in fights if _t.time() - x < 10.0)
+                                _log(f"guard_rehid hwnd={h} still_vis={bool(u32.IsWindowVisible(h))} en_10s={recent} {_fg_desc()}")
                         if vis != prev_vis.get(int(h)):
                             prev_vis[int(h)] = vis
                             _trace(f"vis hwnd={int(h)} now={int(vis)} peek={int(peeking)} {_trace_ctx(h)}")
@@ -1454,6 +1470,10 @@ EVENT_OBJECT_SHOW, EVENT_OBJECT_LOCATIONCHANGE, WINEVENT_OUTOFCONTEXT = 0x8002, 
 WinEventProc = ctypes.WINFUNCTYPE(None, wt.HANDLE, wt.DWORD, wt.HWND, wt.LONG, wt.LONG, wt.DWORD, wt.DWORD)
 u32.SetWinEventHook.argtypes = (wt.DWORD, wt.DWORD, wt.HMODULE, WinEventProc, wt.DWORD, wt.DWORD, wt.DWORD)
 u32.SetWinEventHook.restype = wt.HANDLE
+u32.UnhookWinEvent.argtypes = (wt.HANDLE,)
+u32.UnhookWinEvent.restype = wt.BOOL
+u32.SetTimer.argtypes = (wt.HWND, ctypes.c_size_t, wt.UINT, ctypes.c_void_p)
+u32.SetTimer.restype = ctypes.c_size_t
 
 
 def _hook_loop():
@@ -1490,19 +1510,54 @@ def _hook_loop():
 
     proc = WinEventProc(cb)
     _hook_loop.proc = proc  # que no lo borre el recolector
-    refresh_trays(force=True)
-    exp_pid = 0
-    main = explorer_tray_wnd()
-    if main:
+    hooks = []
+    hooked_pid = [None]
+
+    def explorer_pid():
+        main = explorer_tray_wnd()
+        if not main:
+            return 0
         p = wt.DWORD()
         u32.GetWindowThreadProcessId(main, ctypes.byref(p))
-        exp_pid = p.value
-    u32.SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, proc, exp_pid, 0, WINEVENT_OUTOFCONTEXT)
-    u32.SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, proc, exp_pid, 0, WINEVENT_OUTOFCONTEXT)
-    _log(f"hook_started exp_pid={exp_pid} nega_pid={os.getpid()} trays={list(trays)}")
-    _trace(f"hook_started exp_pid={exp_pid} trays={list(trays)} {_trace_ctx()}")
+        return int(p.value)
+
+    def arm():
+        """Engancha los avisos al Explorer que hay AHORA. Si Explorer se reinicia (se cuelga,
+        lo reinicia una actualización o una app de personalizar la barra), el gancho antiguo
+        quedaba apuntando al proceso muerto y la barra nueva de Windows ya no se escondía al
+        instante: solo el vigilante, hasta 150 ms tarde, y se veía parpadear."""
+        pid = explorer_pid()
+        if pid == hooked_pid[0]:
+            return
+        for hk in hooks:
+            try:
+                u32.UnhookWinEvent(hk)
+            except Exception:
+                pass
+        hooks.clear()
+        if not pid:
+            hooked_pid[0] = None
+            return
+        hooked_pid[0] = pid
+        refresh_trays(force=True)
+        for ev in (EVENT_OBJECT_SHOW, EVENT_OBJECT_LOCATIONCHANGE):
+            hk = u32.SetWinEventHook(ev, ev, None, proc, pid, 0, WINEVENT_OUTOFCONTEXT)
+            if hk:
+                hooks.append(hk)
+        _log(f"hook_started exp_pid={pid} nega_pid={os.getpid()} trays={list(trays)} hooks={len(hooks)}")
+        _trace(f"hook_started exp_pid={pid} trays={list(trays)} {_trace_ctx()}")
+
+    arm()
+    # cada 2 s se comprueba si Explorer cambió (un temporizador del propio hilo del gancho)
+    u32.SetTimer(None, 0, 2000, None)
     msg = wt.MSG()
     while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        if msg.message == 0x0113:  # WM_TIMER
+            try:
+                arm()
+            except Exception as e:
+                _log(f"hook_rearm_err {e}")
+            continue
         u32.TranslateMessage(ctypes.byref(msg))
         u32.DispatchMessageW(ctypes.byref(msg))
 

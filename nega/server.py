@@ -2440,6 +2440,9 @@ class Server:
                     pass
             self._notify_cfg()
             return web.json_response({"ok": True})
+        elif a == "diag":
+            taskbar._log("electron " + str(d.get("msg") or "")[:200].replace("\n", " "))
+            return web.json_response({"ok": True})
         elif a == "windows_ready":
             # Electron avisa de que isla y todos los Dock tienen datos pintados.
             self.windows_ready.set()
@@ -2453,7 +2456,11 @@ class Server:
                     cfg["taskbar_autohide_before"] = taskbar.get_autohide()
                     cfg["taskbar_hidden_by_nega"] = True
                     self.store.save_config()
-                await asyncio.to_thread(taskbar.hide_windows_taskbar)
+                # Recién encendido el PC (Nega arranca con Windows), Explorer todavía está
+                # colocando su barra y reclamando su hueco: ocultarla en ese momento era una
+                # pelea (la barra parpadeaba y las dos se solapaban). Se espera a que Explorer
+                # se quede quieto; pasados 5 min desde el encendido no se espera nada.
+                await asyncio.to_thread(taskbar.hide_windows_taskbar, not taskbar.taskbar_hidden())
                 taskbar.guard_set(True)
                 return web.json_response({"ok": True})
             return web.json_response({"ok": False})

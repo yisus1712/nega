@@ -608,6 +608,13 @@ def main():
                 code = proc_now.wait()
                 if srv.quit_requested:
                     break
+                # Que quede apuntado: si la isla se cae, la barra de Windows vuelve hasta que
+                # la isla nueva esté lista (se veía como «parpadeo» o las dos barras a la vez).
+                try:
+                    from . import taskbar as _tb
+                    _tb._log(f"isla_cerrada code={code} vivio={time.monotonic() - t_start:.1f}s")
+                except Exception:
+                    pass
                 # La isla/Dock se cerró sin pedirlo: devolver YA la barra de Windows y no
                 # volver a ocultarla hasta que la nueva isla avise de que está lista.
                 srv.windows_ready.clear()
