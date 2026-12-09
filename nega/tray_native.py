@@ -1360,7 +1360,23 @@ def _promoted_buttons(uia, U, shell: int, tries: int = 12):
     return []
 
 
-def _read_promoted(notify_entries: list[dict]) -> list[dict]:
+# El «fantasma» (enseñar la barra de Windows transparente para leer sus iconos fijados) solo
+# se usa en las lecturas completas y como mucho una vez cada 5 minutos. Si con el fantasma tampoco
+# aparece nada, es que ese PC no tiene iconos fijados en la barra y no se vuelve a intentar en
+# 30 minutos. Antes se hacía en CADA refresco (cada ~1 s): en los PCs sin iconos fijados, o
+# donde la transparencia no se aplica, la barra de Windows asomaba y se escondía sin parar.
+_GHOST = {"next": 0.0}
+
+
+def _ghost_allowed() -> bool:
+    return time.monotonic() >= _GHOST["next"]
+
+
+def _ghost_done(found: bool) -> None:
+    _GHOST["next"] = time.monotonic() + (300.0 if found else 1800.0)
+
+
+def _read_promoted(notify_entries: list[dict], allow_ghost: bool = True) -> list[dict]:
     shell = _explorer_tray()
     if not shell:
         return []
@@ -1370,18 +1386,22 @@ def _read_promoted(notify_entries: list[dict]) -> list[dict]:
         return []
     was_vis = bool(u32.IsWindowVisible(wt.HWND(shell)))
     old_ex = 0
+    ghosted = False
     try:
         # Los botones se leen igual con la barra oculta; solo si no aparecen se recurre al
         # "fantasma" transparente (mostrarla siempre hacía parpadear la barra cada 4 s).
         btns = _promoted_buttons(uia, U, shell)
-        if not btns and not was_vis:
+        if not btns and not was_vis and allow_ghost and _ghost_allowed():
             old_ex = _show_shell_ghost(shell, 0)
-            btns = _promoted_buttons(uia, U, shell)
+            ghosted = True
+            btns = _promoted_buttons(uia, U, shell, tries=6)
+            _ghost_done(bool(btns))
+            _log(f"promoted ghost found={len(btns)}")
     except Exception as exc:
         _log(f"promoted read err={exc!r}")
         btns = []
     finally:
-        if not was_vis:
+        if not was_vis and ghosted:
             _hide_shell_ghost(shell, False, old_ex)
     out = []
     for idx, (_el, name, _rc) in enumerate(btns):
@@ -1500,7 +1520,7 @@ def _list_light(show_all, hidden, extras) -> list[dict]:
         base = list(entry[1]) if entry else []
     try:
         with _UIA_LOCK:
-            promoted = _read_promoted(read_notify_icon_settings(show_all=True))
+            promoted = _read_promoted(read_notify_icon_settings(show_all=True), allow_ghost=False)
     except Exception:
         promoted = []
     have = {(p.get("bn") or "").lower() for p in promoted}

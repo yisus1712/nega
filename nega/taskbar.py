@@ -1428,9 +1428,14 @@ def start_guard():
                 now_t = _t.time()
                 if _guard_active(now_t):
                     peeking = now_t < _guard["peek_until"]
+                    primary = explorer_tray_wnd() if peeking else None
                     for h in _trays():
                         vis = bool(u32.IsWindowVisible(h))
-                        if peeking and not vis:
+                        if peeking and vis and not _guard.get("peek_show", True) and primary and int(h) != int(primary):
+                            # Lectura de iconos con la barra principal transparente: Explorer saca
+                            # también la del otro monitor, que no es transparente. Esa se esconde ya.
+                            _hide_hwnd(h, "peek_secondary")
+                        elif peeking and not vis:
                             if _guard.get("peek_show", True):
                                 u32.ShowWindow(h, SW_SHOW)
                                 _trace(f"nega_show why=guard_peek hwnd={int(h)} {_trace_ctx(h)}")
