@@ -466,8 +466,22 @@ function openSettings(opt) {
     width: 980, height: 680, minWidth: 820, minHeight: 520, frame: false, backgroundColor: "#0a0a0b", title: "Nega · Ajustes",
     icon: ICON_EXE, show: false, webPreferences: baseWebPrefs({ spellcheck: false }),
   });
+  /* Tras actualizar, la isla arranca ANTES que el servidor y Ajustes se abría sola contra un
+     servidor que aún no escuchaba: la carga fallaba y se quedaba una ventana negra sin marco
+     que no se podía cerrar. Ahora se reintenta hasta que el servidor responde (máx. ~60 s) y,
+     si nunca responde, la ventana se cierra sola. */
+  const sw = settings;
+  let tries = 0, failedNow = false;
+  sw.webContents.on("did-fail-load", (_e, code, _desc, _u, isMain) => {
+    if (!isMain || code === -3 || sw.isDestroyed()) return;  // -3 = carga cancelada por otra
+    failedNow = true;
+    if (++tries > 80) { try { sw.destroy(); } catch {} return; }
+    setTimeout(() => { try { if (!sw.isDestroyed()) sw.loadURL(url); } catch {} }, 750);
+  });
+  sw.webContents.on("did-start-loading", () => { failedNow = false; });
+  sw.webContents.on("did-stop-loading", () => { try { if (!failedNow && !sw.isDestroyed() && !sw.isVisible()) sw.show(); } catch {} });
   settings.loadURL(url);
-  settings.once("ready-to-show", () => settings.show());
+  settings.once("ready-to-show", () => { if (!tries) settings.show(); });
   settings.on("closed", () => { settings = null; });
 }
 ipcMain.on("open-settings", (e, opt) => { if (isLocalSender(e)) openSettings(opt === "update" ? "update" : ""); });
