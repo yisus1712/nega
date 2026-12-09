@@ -155,8 +155,8 @@ class BackendLogicTests(unittest.TestCase):
                  patch.object(store, "CONFIG_FILE", cfg_p), \
                  patch.object(store, "DEVICES_FILE", tp / "devices.json"):
                 st1 = store.Store()
-                # Una config vieja se migra al esquema 2 y al nuevo defecto ("full").
-                self.assertEqual(st1.config["dock_autohide_mode"], "full")
+                # Una config vieja se migra al esquema 2 y al nuevo defecto ("max").
+                self.assertEqual(st1.config["dock_autohide_mode"], "max")
                 self.assertEqual(st1.config["config_schema"], store.CONFIG_SCHEMA)
                 self.assertNotIn("dock_autohide_migrated_max", st1.config)
                 st1.config["dock_autohide_mode"] = "always"

@@ -67,6 +67,9 @@ DEFAULTS = {
     "pairing_forever_migrated": True,
     "autostart_enabled": True,
     "autostart_migrated": False,
+    # 1.3.5: el arranque pasa de la tarea programada ({run} oculta) a la clave Run, que sí
+    # aparece en el Administrador de tareas > Inicio > Aplicaciones de arranque.
+    "autostart_runkey_migrated": False,
     "auto_update": False,         # instalar sola las releases (por defecto se pregunta)
     "update_channel": "stable",   # "stable" o "beta" (incluye prereleases)
     "auto_update_delay": 60,      # segundos de aviso antes de aplicar
@@ -132,7 +135,7 @@ DEFAULTS = {
     "dock_size": 100,
     "dock_opacity": None,
     "dock_autohide": True,
-    "dock_autohide_mode": "full",
+    "dock_autohide_mode": "max",
     "dock_all_screens": True,
     "dock_previews": True,
     "dock_media": True,
@@ -335,6 +338,11 @@ class Store:
             if not raw.get("lan_user_off"):
                 self.config["lan_enabled"] = True
             self.config["lan_default_migrated"] = True
+        # La opción «Reservar hueco» desapareció: las configuraciones que la tenían pasan a
+        # «Al maximizar», que es lo que hacía Nega siempre.
+        if self.config.get("dock_autohide_mode") == "full":
+            self.config["dock_autohide_mode"] = "max"
+            self.config["dock_autohide"] = True
         self.devices = _read(DEVICES_FILE, {})
         self.received = Path(self.config["received_dir"])
         self.shelf = Path(self.config["shelf_dir"])
@@ -363,8 +371,8 @@ class Store:
         # Conservar todo lo que el usuario ya tenía; solo se añaden claves nuevas
         # con su valor por defecto. Antes se reiniciaban todas las preferencias
         # visuales, lo que borraba tema, acento, dock, isla y letras.
-        if self.config.get("dock_autohide_mode") == "always":
-            self.config["dock_autohide_mode"] = "full"
+        if self.config.get("dock_autohide_mode") in ("always", "full"):
+            self.config["dock_autohide_mode"] = "max"
         for k in DEAD_KEYS | OLD_FLAGS:
             self.config.pop(k, None)
         # En una instalación nueva no puede quedar Windows en auto-ocultar al cerrar.

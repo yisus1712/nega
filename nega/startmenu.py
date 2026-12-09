@@ -90,6 +90,44 @@ def _uwp_logo(install, app_id):
 _shell = {}
 
 
+def _icon_cache_dir():
+    from . import store
+    d = store.APPDATA / "iconos-apps"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _shell_icon_file(app_id, size=64):
+    """PNG del icono real de una app pedido al Shell por su AppID.
+
+    Las apps de la Store y los juegos no siempre dan una ruta de imagen que se pueda leer
+    (WindowsApps está protegida) y el menú acababa enseñando una letra. El Shell sí sabe
+    pintar el icono de `shell:AppsFolder\\<AppID>`, así que se guarda una copia en datos\\."""
+    if not app_id:
+        return ""
+    import hashlib
+    dest = _icon_cache_dir() / (hashlib.sha1(app_id.encode("utf-8")).hexdigest()[:20] + ".png")
+    try:
+        if dest.is_file() and dest.stat().st_size > 0:
+            return str(dest)
+    except OSError:
+        pass
+    try:
+        from . import taskbar
+        data = taskbar._shell_image_png("shell:AppsFolder\\" + app_id, size)
+    except Exception:
+        data = None
+    if not data:
+        return ""
+    try:
+        tmp = dest.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, dest)
+    except OSError:
+        return ""
+    return str(dest)
+
+
 def _lnk_icon(lnk):
     """De un acceso directo saca el archivo que tiene el icono bueno (sin la flechita)."""
     if not lnk:
@@ -127,9 +165,13 @@ def _build():
         seen.add(name.lower())
         icon = ""
         if "!" in aid:
-            pfn, appid = aid.split("!", 1)
-            if pfn in pkgs:
-                icon = _uwp_logo(pkgs[pfn], appid)
+            # primero la imagen que pinta el Shell para el AppID (siempre se puede leer);
+            # el logo del manifiesto queda como respaldo
+            icon = _shell_icon_file(aid)
+            if not icon:
+                pfn, appid = aid.split("!", 1)
+                if pfn in pkgs:
+                    icon = _uwp_logo(pkgs[pfn], appid)
         else:
             m = re.match(r"(\{[0-9A-F-]+\})\\(.+)", aid, re.I)
             if m and m.group(1).upper() in KNOWN:
@@ -140,6 +182,9 @@ def _build():
                 icon = aid
             if not icon:
                 icon = _lnk_icon(lnks.get(name.lower(), ""))
+            if not icon:
+                # accesos sin ruta legible (juegos, apps instaladas por otra cuenta...)
+                icon = _shell_icon_file(aid)
         if not icon and aid.lower() == "microsoft.windows.explorer":
             icon = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "explorer.exe")
         out.append({"name": name, "id": aid, "icon": icon, "store": "!" in aid})

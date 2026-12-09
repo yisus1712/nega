@@ -38,6 +38,7 @@
   .app.run::after { transform: translateX(-50%) scaleX(.375); }
   .app.active::after { transform: translateX(-50%) scaleX(1); background: #fff; }
   .app.active { background: rgba(255,255,255,.08); }
+  .app.dropfile { background: rgba(120,190,255,.14); box-shadow: inset 0 0 0 1.5px rgba(140,200,255,.85); }
   .nbadge { position: absolute; right: 3px; bottom: 7px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: #e5484d; color: #fff;
     font-size: 9.5px; font-weight: 700; display: grid; place-items: center; box-shadow: 0 0 0 2px #0d0d0e; pointer-events: none; }
   .desk { width: 8px; height: 30px; margin-left: 4px; border-left: 1px solid rgba(255,255,255,.18); }
@@ -507,7 +508,7 @@ function drawDockSvg(dr) {
 }
 
 /* ---------- shape de ventana (estable, sin temblores) ---------- */
-const shouldAutoHide = () => D.dockAutohideMode === "always" || (D.dockAutohideMode !== "full" && D.dockAutohideMode !== "off" && !!(D.dockAutohide && D.fgBig));
+const shouldAutoHide = () => D.dockAutohideMode === "always" || (D.dockAutohideMode !== "off" && !!(D.dockAutohide && D.fgBig));
 const edgeRect = () => {
   const dp = _qs.get("pos") || D.dockPos || "abajo";
   if (dp === "izquierda") return { x: 0, y: 0, width: 8, height: innerHeight };
@@ -647,6 +648,24 @@ const edgeReveal = () => {
 };
 $("#dock-edge").addEventListener("mouseenter", edgeReveal);
 $("#dock-edge").addEventListener("pointerenter", edgeReveal);
+/* Al arrastrar un archivo no llegan los eventos del ratón: sin esto la barra no se desplegaba
+   y no se podía llegar a los iconos con el archivo en la mano. */
+$("#dock").addEventListener("dragleave", (e) => {
+  if (!e.dataTransfer || !Array.prototype.includes.call(e.dataTransfer.types, "Files")) return;
+  if (e.relatedTarget) return;  // solo al salir de la ventana, no al pasar de icono
+  stopFileHover();
+  dragPingEnd();
+  setTimeout(() => { if (!fileDragActive()) fileDragUntil = 0; }, 1600);
+});
+$("#dock-edge").addEventListener("dragover", (e) => {
+  const types = e.dataTransfer && e.dataTransfer.types;
+  if (!types || !Array.prototype.includes.call(types, "Files")) return;
+  e.preventDefault();
+  dragPing();
+  try { e.dataTransfer.dropEffect = "copy"; } catch {}
+  if ($("#dock").classList.contains("autohide")) revealDock();
+  else dockRevealUntil = Math.max(dockRevealUntil, Date.now() + 600);
+});
 $("#dock-edge").addEventListener("mousemove", edgeReveal);
 $("#dock-edge").addEventListener("mouseleave", () => scheduleDockHide(360));
 if (host.onDockEdge) host.onDockEdge((inside) => {
@@ -691,6 +710,9 @@ window.addEventListener("focus", () => releaseNativeMenu(false));
 
 window.addEventListener("blur", () => {
   if (nativeMenuHold) return;
+  // al traer la app de destino al frente, la barra pierde el foco: no debe esconderse
+  // mientras haya un archivo en la mano
+  if (fileDragActive()) return;
   tip(null);
   stopPeek();
   closePopups();
@@ -826,8 +848,28 @@ function items() {
 const iconCache = new Map();
 function appKey(it) { return it.pinned ? "P:" + it.pinned : "U:" + (exeBase(it.exe) || norm(it.exe) || it.name); }
 const itemData = new WeakMap();
+/* Arrastrar un archivo hasta un icono (como en la barra de Windows): si el archivo se queda
+   quieto sobre el icono un momento, la ventana de esa app pasa delante para poder soltarlo. */
+let fileHoverTimer = 0, fileHoverHwnd = 0, fileDragUntil = 0;
+function stopFileHover() { clearTimeout(fileHoverTimer); fileHoverTimer = 0; fileHoverHwnd = 0; }
+/* Mientras se arrastra un archivo no se vuelve a pintar la lista de iconos: cada repintado
+   movía los botones y el arrastre perdía el icono de debajo (se notaba lento y a saltos). */
+function fileDragActive() { return Date.now() < fileDragUntil; }
+/* Avisa a la app de que hay un archivo en el aire: así la barra no se reafirma encima de
+   todo cada 3 s y no tapa la miniatura del archivo. */
+let dragPingAt = 0;
+function dragPing() {
+  if (Date.now() - dragPingAt < 700) return;
+  dragPingAt = Date.now();
+  try { host.dragging && host.dragging(true); } catch {}
+}
+function dragPingEnd() {
+  dragPingAt = 0;
+  try { host.dragging && host.dragging(false); } catch {}
+}
 
 async function render() {
+  if (fileDragActive()) return;
   const its = items();
   const counts = D.appCounts || {};
   const countFor = (it) => {
@@ -887,6 +929,46 @@ async function render() {
         act({ a: "focuswin", hwnd: cur.wins[i].hwnd }).then(() => setTimeout(poll1, 140));
       };
       b.onauxclick = (e) => { const cur = itemData.get(b); if (e.button === 1 && cur && cur.launch) act({ a: "launch", path: cur.launch }); };
+      b.ondragenter = (e) => {
+        const types = e.dataTransfer && e.dataTransfer.types;
+        if (!types || !Array.prototype.includes.call(types, "Files")) return;
+        fileDragUntil = Date.now() + 1500;
+        dragPing();
+        act({ a: "raisedrag" });
+        // el cursor de "vínculo" no pinta nada aquí: se deja el de copiar, como en Windows
+        try { e.dataTransfer.dropEffect = "copy"; } catch {}
+        const cur = itemData.get(b);
+        const w = cur && (cur.wins.find((x) => x.active) || cur.wins[0]);
+        b.classList.add("dropfile");
+        if (!w) return;
+        if (fileHoverTimer && fileHoverHwnd === w.hwnd) return;
+        stopFileHover();
+        fileHoverHwnd = w.hwnd;
+        fileHoverTimer = setTimeout(() => {
+          fileHoverTimer = 0;
+          hidePreviews();
+          tip(null);
+          // sin volver a pedir la lista en el acto: el sondeo periódico ya la refresca
+          act({ a: "focuswin", hwnd: w.hwnd, notoggle: true });
+          act({ a: "raisedrag" });
+        }, 300);
+      };
+      b.ondragover = (e) => {
+        const types = e.dataTransfer && e.dataTransfer.types;
+        if (!types || !Array.prototype.includes.call(types, "Files")) return;
+        e.preventDefault();
+        fileDragUntil = Date.now() + 1500;
+        dragPing();
+        try { e.dataTransfer.dropEffect = "copy"; } catch {}
+      };
+      b.ondragleave = () => { b.classList.remove("dropfile"); stopFileHover(); };
+      b.ondrop = (e) => {
+        // el archivo no se suelta en la barra: el icono solo sirve para traer la app delante
+        e.preventDefault();
+        b.classList.remove("dropfile");
+        stopFileHover();
+        dragPingEnd();
+      };
       b.oncontextmenu = (e) => { e.preventDefault(); const cur = itemData.get(b); if (cur) showCtx(b, cur); };
       b.onmouseenter = () => {
         const cur = itemData.get(b); if (!cur || $("#ctx").classList.contains("on")) return;
@@ -1241,7 +1323,11 @@ $("#start").onmouseleave = () => tip(null);
 $("#desk").onclick = () => { stopPeek(); closePopups(); act({ a: "key", k: "win+d" }); };
 $("#desk").onmouseenter = () => tip($("#desk"), "Mostrar el escritorio");
 $("#desk").onmouseleave = () => tip(null);
-$("#clock").onclick = () => { stopPeek(); closePopups(); act({ a: "openisland", tab: "widgets" }); };
+$("#clock").onclick = () => {
+  /* calendario nativo de Windows (centro de notificaciones); no se abre la isla */
+  stopPeek(); hidePreviews(); closePopups(); tip(null);
+  act({ a: "win_panel", what: "calendar" });
+};
 $("#clock").oncontextmenu = (e) => {
   e.preventDefault(); e.stopPropagation();
   stopPeek(); hidePreviews(); tip(null); closePopups("ctx");
@@ -1270,7 +1356,10 @@ $("#bell").onmouseleave = () => tip(null);
 $("#net").onmouseenter = () => { tip($("#net"), D.net === "Ethernet" ? "Conectado por cable (LAN)" : (D.net === "Sin red" ? "Sin conexión" : (D.net || "Red"))); };
 $("#net").onmouseleave = () => tip(null);
 $("#net").onclick = () => {
-  stopPeek(); hidePreviews(); closePopups(); tip(null);
+  stopPeek(); hidePreviews(); tip(null);
+  /* el mismo botón cierra su menú si ya está abierto */
+  if ($("#netpop").classList.contains("on")) { closePopups(); return; }
+  closePopups();
   openNetPop();
 };
 
@@ -1279,11 +1368,13 @@ async function openNetPop() {
   const np = $("#netpop");
   let d = {};
   try { d = await fetch("/api/local/net").then((r) => r.json()); } catch {}
+  const off = d.online === false;
   const rows = (d.adapters || []).slice(0, 3).map((a) => {
     const nm = a.kind === "wifi" ? (d.wifiSsid ? `Wi-Fi · ${d.wifiSsid}` : "Wi-Fi") : (a.kind === "ethernet" ? "Ethernet" : a.name);
-    return `<div class="netcard ${a.up ? "up" : ""}"><i></i><div><b>${esc(nm)}</b><span>${a.up ? esc(a.ip || "Conectado") : "Sin conexión"}</span></div></div>`;
+    const sub = a.up ? (off ? "Conectado, sin Internet" : (a.ip || "Conectado")) : "Sin conexión";
+    return `<div class="netcard ${a.up && !off ? "up" : ""}"><i></i><div><b>${esc(nm)}</b><span>${esc(sub)}</span></div></div>`;
   }).join("");
-  np.innerHTML = `<div class="p-k">Conexión</div>${rows || `<div class="netcard"><i></i><div><b>${esc(D.net || "Sin red")}</b><span>Sin adaptadores</span></div></div>`}
+  np.innerHTML = `<div class="p-k">Conexión</div>${off ? `<div class="netcard"><i></i><div><b>Sin conexión a Internet</b><span>El cable o el Wi-Fi sigue conectado, pero no hay salida</span></div></div>` : ""}${rows || `<div class="netcard"><i></i><div><b>${esc(D.net || "Sin red")}</b><span>Sin adaptadores</span></div></div>`}
     <div class="netacts"><button id="np-wifi">Wi-Fi</button><button id="np-net">Red e Internet</button></div>
     <button class="winpanel" id="np-win">Abrir panel de Windows</button>`;
   $("#np-wifi").onclick = () => act({ a: "open_settings", what: "network-wifi" });
@@ -1360,7 +1451,16 @@ async function openVolPop() {
 $("#vol").onmouseenter = () => { tip($("#vol"), volText()); };
 $("#vol").onmouseleave = () => tip(null);
 $("#vol").onclick = () => {
+  /* panel nativo de Windows (Centro de acciones con el volumen), no el mezclador propio */
   stopPeek(); hidePreviews(); closePopups(); tip(null);
+  act({ a: "win_panel", what: "volume" });
+};
+$("#vol").oncontextmenu = (e) => {
+  /* el mezclador de Nega queda en el botón derecho */
+  e.preventDefault(); e.stopPropagation();
+  stopPeek(); hidePreviews(); tip(null);
+  if ($("#volpop").classList.contains("on")) { closePopups(); return; }
+  closePopups();
   openVolPop();
 };
 $("#vol").onauxclick = (e) => { if (e.button === 1) act({ a: "mute" }).then(poll1); };
@@ -1546,6 +1646,9 @@ setTimeout(pollTrayPins, 1200);
 setInterval(() => { if (!document.hidden) pollTrayPins(); }, 10000);
 // soltar en la barra = sacar el icono de "ocultos"; soltar en el desplegable = volver a ocultarlo
 function trayDropData(e) { try { return JSON.parse(e.dataTransfer.getData("text/nega-tray") || "null"); } catch { return null; } }
+// un archivo soltado sobre la barra no debe abrirse en la ventana del dock
+for (const ev of ["dragover", "drop"]) document.addEventListener(ev, (e) => { if (e.dataTransfer && Array.prototype.includes.call(e.dataTransfer.types, "Files")) { e.preventDefault(); fileDragUntil = Date.now() + 1500; } });
+document.addEventListener("dragend", () => { fileDragUntil = 0; dragPingEnd(); for (const b of document.querySelectorAll(".app.dropfile")) b.classList.remove("dropfile"); });
 $("#dock").addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/nega-tray")) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; $("#traypins").classList.add("drop"); } });
 $("#dock").addEventListener("dragleave", () => $("#traypins").classList.remove("drop"));
 $("#dock").addEventListener("drop", (e) => { $("#traypins").classList.remove("drop"); const d = trayDropData(e); if (!d) return; e.preventDefault(); if (d.from === "pop") trayPin(d.bn, true); });

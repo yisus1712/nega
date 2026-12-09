@@ -529,6 +529,63 @@ class Server:
     LEGACY_STARTUP_LNK = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Nega.lnk"
 
     LOGON_TASK = "Nega"
+    RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    RUN_NAME = "Nega"
+
+    def run_key_active(self):
+        """True si Nega está en el arranque de Windows (clave Run: sale en el Administrador de tareas)."""
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.RUN_KEY) as k:
+                val, _ = winreg.QueryValueEx(k, self.RUN_NAME)
+                return bool(str(val or "").strip())
+        except OSError:
+            return False
+
+    def autostart_active(self):
+        return self.run_key_active() or self.STARTUP_LNK.exists() or self.logon_task_active()
+
+    def _run_key(self, on):
+        """Escribe (o borra) el arranque en la clave Run del usuario.
+
+        La tarea programada de las versiones anteriores no aparecía en el Administrador de
+        tareas (Inicio > Aplicaciones de arranque). La clave Run sí aparece como «Nega»."""
+        import winreg
+        try:
+            if not on:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+                    try:
+                        winreg.DeleteValue(k, self.RUN_NAME)
+                    except FileNotFoundError:
+                        pass
+                return True
+            root = Path(__file__).resolve().parent.parent
+            exe = root / "Nega.exe"
+            if exe.exists():
+                cmd = f'"{exe}" --sin-panel'
+            else:
+                pyw = root / "runtime" / "pythonw.exe"
+                if not pyw.is_file():
+                    pyw = root / ".venv" / "Scripts" / "pythonw.exe"
+                cmd = f'"{pyw}" -m nega --sin-panel'
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, self.RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+                winreg.SetValueEx(k, self.RUN_NAME, 0, winreg.REG_SZ, cmd)
+            # Windows puede tener el arranque desactivado desde el Administrador de tareas:
+            # se marca como habilitado para que aparezca encendido y arranque de verdad.
+            try:
+                with winreg.CreateKeyEx(
+                    winreg.HKEY_CURRENT_USER,
+                    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
+                    0, winreg.KEY_SET_VALUE,
+                ) as k:
+                    winreg.SetValueEx(k, self.RUN_NAME, 0, winreg.REG_BINARY, b"\x02" + b"\x00" * 11)
+            except Exception:
+                pass
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.RUN_KEY) as k:
+                val, _ = winreg.QueryValueEx(k, self.RUN_NAME)
+                return bool(str(val or "").strip())
+        except Exception:
+            return False
 
     def logon_task_active(self):
         import subprocess
@@ -596,10 +653,17 @@ class Server:
         self.LEGACY_STARTUP_LNK.unlink(missing_ok=True)
         if not on:
             self._logon_task(False)
+            self._run_key(False)
+            lnk.unlink(missing_ok=True)
+            return
+        if self._run_key(True):
+            # La clave Run sale en el Administrador de tareas, pero Windows retrasa las
+            # aplicaciones de arranque hasta un minuto. La tarea de inicio de sesión arranca
+            # antes; si las dos coinciden, el mutex de Nega cierra la segunda.
+            self._logon_task(True)
             lnk.unlink(missing_ok=True)
             return
         if self._logon_task(True):
-            # una sola vía de arranque: con la tarea, el acceso de Inicio sobra (y duplicaría Nega)
             lnk.unlink(missing_ok=True)
             return
         import comtypes
@@ -654,14 +718,11 @@ class Server:
     def _dock_hide_mode(self, cfg=None):
         c = self.store.config if cfg is None else cfg
         mode = c.get("dock_autohide_mode")
-        if mode in ("off", "max", "always", "full"):
+        if mode == "full":
+            mode = "max"  # la antigua opción «Reservar hueco» ya no existe
+        if mode in ("off", "max", "always"):
             return mode
-        return "full" if c.get("dock_autohide", True) else "off"
-
-    def _appbar_apply(self):
-        """Aplica la reserva por monitor con el modo y la posición actuales."""
-        cfg = self.store.config
-        taskbar.appbar_configure(bool(cfg.get("dock")), self._dock_hide_mode(), cfg.get("dock_pos", "abajo"))
+        return "max" if c.get("dock_autohide", True) else "off"
 
     def set_dock(self, on):
         cfg = self.store.config
@@ -673,8 +734,7 @@ class Server:
         cfg["dock_autohide_mode"] = mode
         cfg["dock_autohide"] = mode in ("max", "always")
         self.store.save_config()
-        taskbar.guard_set(on, reserve_px=0)
-        taskbar.appbar_configure(on, mode, cfg.get("dock_pos", "abajo"))
+        taskbar.guard_set(on)
         if on:
             taskbar.hide_windows_taskbar()
             self.start_traytap()
@@ -687,7 +747,6 @@ class Server:
         # y el usuario se quedaría sin ninguna barra (p. ej. cuando la isla falla 3 veces).
         taskbar.guard_set(False)
         cfg = self.store.config
-        taskbar.appbar_configure(False, self._dock_hide_mode(), cfg.get("dock_pos", "abajo"))
         if cfg.get("taskbar_hidden_by_nega") or cfg.get("dock") or cfg.get("hide_taskbar_only"):
             ah = cfg.get("taskbar_autohide_before")
             taskbar.show_windows_taskbar(False if ah is None else bool(ah))
@@ -1775,7 +1834,7 @@ class Server:
             "received": str(self.store.received), "shelf": str(self.store.shelf),
             "shelfFiles": shelf_files[:60],
             "receivedFiles": recv_files[:20],
-            "dock": bool(cfg.get("dock")), "autostart": self.STARTUP_LNK.exists() or self.logon_task_active(),
+            "dock": bool(cfg.get("dock")), "autostart": self.autostart_active(),
             "notifIsland": cfg.get("notif_island", True), "tabsHidden": cfg.get("tabs_hidden", []),
             "lyrics": self.lyrics_on(),
             "lyricsData": (self.lyrics if (self.lyrics_on() and self.lyrics and not self.lyrics.get("loading")) else None),
@@ -2037,11 +2096,11 @@ class Server:
                                 or self.store.config.get("taskbar_autohide_before") is None):
                             self.store.config["taskbar_autohide_before"] = taskbar.get_autohide()
                         self.store.config["taskbar_hidden_by_nega"] = True
-                        taskbar.guard_set(True, reserve_px=0)
+                        taskbar.guard_set(True)
                         taskbar.hide_windows_taskbar()
                     else:
                         ah = self.store.config.get("taskbar_autohide_before")
-                        taskbar.guard_set(False, reserve_px=0)
+                        taskbar.guard_set(False)
                         taskbar.show_windows_taskbar(False if ah is None else bool(ah))
                         self.store.config["taskbar_hidden_by_nega"] = False
             elif k == "clip_persist":
@@ -2129,14 +2188,14 @@ class Server:
                 self.store.config[k] = (mode != "off")
                 self.store.config["dock_autohide_mode"] = mode
                 if self.store.config.get("dock"):
-                    taskbar.guard_set(True, reserve_px=0)
-                    self._appbar_apply()
+                    taskbar.guard_set(True)
             elif k == "dock_autohide_mode" and v in ("off", "max", "always", "full"):
+                if v == "full":
+                    v = "max"
                 self.store.config["dock_autohide_mode"] = v
                 self.store.config["dock_autohide"] = (v in ("max", "always"))
                 if self.store.config.get("dock"):
-                    taskbar.guard_set(True, reserve_px=0)
-                    self._appbar_apply()
+                    taskbar.guard_set(True)
             elif k == "open_tab_mode" and v in ("last", "music", "activity", "widgets"):
                 self.store.config[k] = v
             elif k == "text_size" and v in ("normal", "large", "xlarge"):
@@ -2197,11 +2256,6 @@ class Server:
                 self.store.config["cities"] = [c for c in v if isinstance(c, dict)][:4]
             else:
                 raise web.HTTPBadRequest(text="Ajuste no válido")
-            if k in ("dock_pos", "dock_all_screens", "dock_autohide_mode", "dock_autohide", "dock"):
-                try:
-                    self._appbar_apply()
-                except Exception:
-                    pass
             self.store.save_config()
             self._notify_cfg()
         elif a == "power":
@@ -2271,14 +2325,17 @@ class Server:
                 pass
             # se comprueba de verdad: si Windows no dejó crear el inicio automático, se avisa
             # en vez de dejar el interruptor encendido sin que haga nada
-            real = self.STARTUP_LNK.exists() or self.logon_task_active()
+            real = self.autostart_active()
             if want and not real:
                 self.notify("No se pudo activar el inicio con Windows. Vuelve a instalar Nega y marca «Iniciar Nega con Windows».")
             self._notify_cfg()
         elif a == "focuswin":
             await asyncio.get_running_loop().run_in_executor(
-                None, taskbar.focus, d["hwnd"], True, bool(d.get("minimize"))
+                None, taskbar.focus, d["hwnd"], not bool(d.get("notoggle")), bool(d.get("minimize"))
             )
+        elif a == "raisedrag":
+            # la miniatura del archivo debe quedar por encima de la barra, como en Windows
+            await asyncio.get_running_loop().run_in_executor(None, taskbar.raise_drag_image)
         elif a == "closewin":
             taskbar.close(d["hwnd"])
         elif a == "killwin":
@@ -2667,7 +2724,8 @@ class Server:
         elif a == "win_panel":
             # Plan B: bajar un momento las ventanas de Nega para que el panel nativo salga delante.
             await asyncio.get_running_loop().run_in_executor(None, taskbar.lower_nega_windows, 1800)
-            if str(d.get("what") or "") == "network":
+            what = str(d.get("what") or "")
+            if what == "network":
                 try:
                     os.startfile("ms-availablenetworks:")
                 except Exception:
@@ -2675,6 +2733,9 @@ class Server:
                         os.startfile("ms-settings:network-status")
                     except Exception:
                         pass
+            elif what == "calendar":
+                # calendario nativo: el centro de notificaciones de Windows 11 (Win+N)
+                winput.combo("win+n")
             else:
                 winput.combo("win+a")
         elif a in ("volume", "mute", "mic", "timer", "untimer", "key", "macro"):
@@ -3071,6 +3132,7 @@ class Server:
                     os.environ.get("ProgramFiles(x86)", ""),
                     os.environ.get("SystemRoot", ""),
                     os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs"),
+                    str(self.store.received.parent),   # iconos que genera el menú de Inicio
                 ]
                 allowed = any(r and str(rp).lower().startswith(str(Path(r).resolve(strict=False)).lower() + "\\") for r in roots)
                 if allowed and rp.is_file() and rp.stat().st_size <= 2 * 1024 * 1024:

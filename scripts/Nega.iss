@@ -66,7 +66,7 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Crear acceso directo en el Escritorio"; GroupDescription: "Accesos:"
 Name: "sendto"; Description: "Añadir ""Enviar a -> Nega (móvil)"" en el Explorador"; GroupDescription: "Integración:"
-Name: "autostart"; Description: "Iniciar Nega con Windows"; GroupDescription: "Inicio:"; Flags: checkedonce
+Name: "autostart"; Description: "Iniciar Nega con Windows"; GroupDescription: "Inicio:"
 
 [Files]
 Source: "{#SourceRoot}\Nega.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -97,6 +97,12 @@ Type: files; Name: "{autodesktop}\Puente.lnk"
 Type: files; Name: "{userstartup}\Puente.lnk"
 Type: files; Name: "{group}\Puente.lnk"
 Type: files; Name: "{group}\Desinstalar Puente.lnk"
+
+[Registry]
+; Inicio con Windows en la clave Run del usuario: aparece como «Nega» en el Administrador
+; de tareas > Inicio > Aplicaciones de arranque (la tarea programada anterior no salía ahí).
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Nega"; ValueData: """{app}\{#MyAppExeName}"" --sin-panel"; Flags: uninsdeletevalue; Tasks: autostart; Check: not IsNegaUpdate
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: binary; ValueName: "Nega"; ValueData: "02 00 00 00 00 00 00 00 00 00 00 00"; Tasks: autostart; Check: not IsNegaUpdate
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--sin-panel"; IconFilename: "{app}\nega.ico"
@@ -264,8 +270,16 @@ begin
   Result := True;
 end;
 
-{ Inicio con Windows: la misma tarea al iniciar sesión que crea Nega desde Ajustes (arranca
-  enseguida y con prioridad alta, sin el retraso de la carpeta Inicio). }
+{ Inicio con Windows: versiones anteriores usaban una tarea programada. Se borra para que
+  Nega no arranque dos veces; el arranque ahora va en la clave Run (sección [Registry]). }
+procedure RemoveOldLogonTask();
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\schtasks.exe'), '/delete /tn Nega /f', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  DeleteFile(ExpandConstant('{userstartup}\Nega.lnk'));
+end;
+
 procedure CreateLogonTask();
 var
   Xml, XmlPath, User, AppDir: String;
@@ -293,7 +307,8 @@ begin
   XmlPath := ExpandConstant('{tmp}\nega-inicio.xml');
   SetArrayLength(Lines, 1);
   Lines[0] := Xml;
-  if SaveStringsToUTF8File(XmlPath, Lines, False) then
+  { schtasks necesita el XML en Unicode: con BOM, Inno escribe UTF-16 }
+  if SaveStringToFile(XmlPath, #$FEFF + Xml, False) then
   begin
     if Exec(ExpandConstant('{sys}\schtasks.exe'), '/create /tn Nega /xml "' + XmlPath + '" /f', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
       DeleteFile(ExpandConstant('{userstartup}\Nega.lnk'));
@@ -303,8 +318,14 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   { En la actualización desde la propia app no se toca: se respeta lo que el usuario eligió en Ajustes }
-  if (CurStep = ssPostInstall) and (not IsNegaUpdate()) and WizardIsTaskSelected('autostart') then
-    CreateLogonTask();
+  if (CurStep = ssPostInstall) and (not IsNegaUpdate()) then
+  begin
+    DeleteFile(ExpandConstant('{userstartup}\Nega.lnk'));
+    if WizardIsTaskSelected('autostart') then
+      CreateLogonTask()   { arranca al iniciar sesión, antes que la clave Run }
+    else
+      RemoveOldLogonTask();
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

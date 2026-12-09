@@ -121,7 +121,9 @@ def _kill_orphan_islands(force=False):
             cmd = " ".join(p.cmdline() or [])
             if "--port=" not in cmd or "isla" not in cmd.lower() or "--type=" in cmd:
                 continue
-            parent_ok = psutil.pid_exists(p.info["ppid"]) and p.info["ppid"] != me
+            # Un hijo directo de este Nega es una isla buena; huérfana es la que perdió su Nega.
+            # Antes se mataba la isla recién lanzada y había que relanzarla: 5-7 s de arranque.
+            parent_ok = bool(p.info["ppid"]) and psutil.pid_exists(p.info["ppid"])
             if force or not parent_ok:
                 p.kill()
         except Exception:
@@ -236,8 +238,8 @@ def main():
     def launch():
         cfg_now = srv.store.config
         mode_now = cfg_now.get("dock_autohide_mode")
-        if mode_now not in ("full", "max", "always", "off"):
-            mode_now = "full" if cfg_now.get("dock_autohide", True) else "off"
+        if mode_now not in ("max", "always", "off"):
+            mode_now = "max" if cfg_now.get("dock_autohide", True) else "off"
         extra = [
             f"--island={'1' if srv.island_on else '0'}",
             f"--island-pos={cfg_now.get('island_pos', 'centro')}",
@@ -276,6 +278,8 @@ def main():
                 first_proc = None
 
     if electron.exists() and not args.isla_clasica:
+        # antes de lanzar: quitar islas viejas que quedaron de una sesión anterior
+        _kill_orphan_islands()
         threading.Thread(target=_launch_electron_when_ready, daemon=True, name="electron-launch").start()
 
     ready.wait(10)
@@ -437,23 +441,27 @@ def main():
         def _setup_taskbar_and_watchdog():
             # si Nega se cerró mal con su barra puesta, o la vuelve a poner, o devuelve la de Windows
             try:
-                # si venía del acceso de la carpeta Inicio, pasa a tarea programada (arranca
-                # al instante al iniciar sesión en vez de esperar el retraso de Windows)
-                if srv.STARTUP_LNK.exists() and not srv.logon_task_active():
-                    srv.set_autostart(True)
-                # limpiar acceso duplicado de la carpeta Inicio si la tarea ya existe
-                if srv.logon_task_active() and srv.STARTUP_LNK.exists():
-                    try:
-                        srv.STARTUP_LNK.unlink(missing_ok=True)
-                    except Exception:
-                        pass
+                cfg = srv.store.config
+                enabled = bool(cfg.get("autostart_enabled", True))
                 # Primera vez: si el usuario nunca eligió, el inicio con Windows queda activo.
                 # Si Windows lo desactiva después, no se recrea a la fuerza.
-                if not srv.store.config.get("autostart_migrated"):
-                    if srv.store.config.get("autostart_enabled", True) and not (srv.STARTUP_LNK.exists() or srv.logon_task_active()):
+                if not cfg.get("autostart_migrated"):
+                    if enabled and not srv.autostart_active():
                         srv.set_autostart(True)
-                    srv.store.config["autostart_migrated"] = True
+                    cfg["autostart_migrated"] = True
                     srv.store.save_config()
+                # 1.3.5: una sola vez, el arranque pasa de la tarea programada (o del acceso de
+                # la carpeta Inicio) a la clave Run: así «Nega» sale en el Administrador de
+                # tareas > Inicio. Solo si el usuario tenía el arranque activado.
+                if not cfg.get("autostart_runkey_migrated"):
+                    if enabled and (srv.logon_task_active() or srv.STARTUP_LNK.exists()):
+                        srv.set_autostart(True)
+                    cfg["autostart_runkey_migrated"] = True
+                    srv.store.save_config()
+                # La tarea de inicio de sesión arranca antes que la clave Run (Windows retrasa
+                # las aplicaciones de arranque). Si el instalador no pudo crearla, se crea aquí.
+                if enabled and srv.run_key_active() and not srv.logon_task_active():
+                    srv._logon_task(True)
             except Exception:
                 pass
             try:
@@ -482,7 +490,6 @@ def main():
                 _hide_taskbar_when_ready()
             except Exception as e:
                 print("Barra de tareas:", e)
-            _kill_orphan_islands()
             # iconos reales de la bandeja para el Dock (proceso aparte; se cierra solo si Nega muere)
             try:
                 srv.start_traytap()
@@ -502,24 +509,23 @@ def main():
                 if srv.store.config.get("dock"):
                     cfg = srv.store.config
                     mode = cfg.get("dock_autohide_mode")
-                    if mode not in ("full", "max", "always", "off"):
-                        mode = "full"
+                    if mode not in ("max", "always", "off"):
+                        mode = "max"
                         cfg["dock_autohide_mode"] = mode
                     cfg["dock_autohide"] = mode in ("max", "always")
                     if not cfg.get("taskbar_hidden_by_nega") or cfg.get("taskbar_autohide_before") is None:
                         cfg["taskbar_autohide_before"] = taskbar.get_autohide()
                         cfg["taskbar_hidden_by_nega"] = True
                     srv.store.save_config()
-                    taskbar.guard_set(True, reserve_px=0)
+                    taskbar.guard_set(True)
                     taskbar.hide_windows_taskbar()
-                    taskbar.appbar_configure(True, mode, cfg.get("dock_pos", "abajo"))
                 elif srv.store.config.get("hide_taskbar_only"):
                     cfg = srv.store.config
                     if not cfg.get("taskbar_hidden_by_nega") or cfg.get("taskbar_autohide_before") is None:
                         cfg["taskbar_autohide_before"] = taskbar.get_autohide()
                         cfg["taskbar_hidden_by_nega"] = True
                         srv.store.save_config()
-                    taskbar.guard_set(True, reserve_px=0)
+                    taskbar.guard_set(True)
                     taskbar.hide_windows_taskbar()
                 else:
                     srv.restore_taskbar()

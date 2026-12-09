@@ -317,6 +317,13 @@ function setDock(on) {
 }
 
 /* ---------- mensajes de las páginas ---------- */
+// Mientras se arrastra un archivo la barra no se reafirma encima de todo: si se sube cada 3 s,
+// tapa la miniatura del archivo y se ve raro. La miniatura sube ella sola.
+let dockDragUntil = 0;
+ipcMain.on("dock-drag", (e, on) => {
+  if (!isLocalSender(e)) return;
+  dockDragUntil = on ? Date.now() + 4000 : 0;
+});
 ipcMain.on("shape", (e, r) => {
   if (!isLocalSender(e)) return;
   const w = BrowserWindow.fromWebContents(e.sender);
@@ -563,18 +570,25 @@ function toggleStart(e) {
   const avail = bottom - d.workArea.y;
   const h = Math.min(700, Math.max(360, avail - 4));
   const w = Math.min(660, Math.max(340, d.workArea.width - 16));
-  const x = d.bounds.x + Math.round((d.bounds.width - w) / 2);
-  const y = Math.max(d.workArea.y, bottom - h);
+  const x = Math.max(d.bounds.x, Math.min(d.bounds.x + d.bounds.width - w, d.bounds.x + Math.round((d.bounds.width - w) / 2)));
+  const y = Math.max(d.bounds.y, Math.min(d.bounds.y + d.bounds.height - h, Math.max(d.workArea.y, bottom - h)));
+  const rect = { x, y, width: w, height: h };
   const showIt = () => {
     if (!start || start.isDestroyed()) return;
     start._wantShow = false;
-    try { start.setBounds({ x, y, width: w, height: h }); } catch {}
+    try { start.setBounds(rect); } catch {}
     startShownAt = Date.now();
     try { start.setAlwaysOnTop(true, "screen-saver", 1); } catch {}
     start.show();
     try { start.moveTop(); } catch {}
     start.focus();
     start.webContents.executeJavaScript("window.dispatchEvent(new Event('focus'))").catch(() => {});
+    // En Windows, si el monitor tiene otra escala (125 %, 150 %), el setBounds que se hace
+    // antes de enseñar la ventana se pierde y el menú salía centrado en la pantalla
+    // equivocada. Se repite cuando la ventana ya está en su monitor.
+    const apply = () => { try { if (start && !start.isDestroyed() && start.isVisible()) start.setBounds(rect); } catch {} };
+    setTimeout(apply, 50);
+    setTimeout(apply, 220);
   };
   if (!start._ready) {
     if (!start._wantShow) {
@@ -666,7 +680,7 @@ app.whenReady().then(async () => {
   // que la isla y la barra sigan encima aunque otra app se ponga "siempre encima"
   setInterval(() => {
     for (const w of islandWins) { try { if (w.isVisible()) w.setAlwaysOnTop(true, "screen-saver"); } catch {} }
-    for (const d of docks) { try { if (!dockBelow && d.isVisible()) d.setAlwaysOnTop(true, "screen-saver"); } catch {} }
+    for (const d of docks) { try { if (!dockBelow && Date.now() >= dockDragUntil && d.isVisible()) d.setAlwaysOnTop(true, "screen-saver"); } catch {} }
     try { if (notchWin && !notchWin.isDestroyed() && notchWin.isVisible()) notchWin.setAlwaysOnTop(true, "screen-saver"); } catch {}
     try { if (start && !start.isDestroyed() && start.isVisible()) { start.setAlwaysOnTop(true, "screen-saver", 1); start.moveTop(); } } catch {}
   }, 3000);

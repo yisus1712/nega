@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("isla", {
   dragOut: (file) => ipcRenderer.send("drag-out", file),
   quit: () => ipcRenderer.send("quit"),
   shape: (r) => ipcRenderer.send("shape", r),
+  dragging: (on) => ipcRenderer.send("dock-drag", !!on),
   ready: (st) => ipcRenderer.send("win-ready", String(st || "")),
   pathOf: (file) => webUtils.getPathForFile(file),
   dockState: (on, allScreens, dPos, dBelow, dAuto) => ipcRenderer.send("dock-state", on, allScreens, dPos, dBelow, dAuto),

@@ -533,6 +533,36 @@ def kill_win(hwnd):
 
 
 _net_cache = {"t": 0.0, "label": "Red", "details": None}
+_online_cache = {"t": 0.0, "val": None}
+
+
+def online(timeout=0.6):
+    """True si el PC llega de verdad a Internet (no basta con que el cable esté conectado).
+
+    Antes bastaba con que la interfaz estuviera levantada y por eso, al quedarse sin
+    conexión, la barra seguía diciendo «Ethernet» o «Wi-Fi»."""
+    import socket
+    import time as _t
+    now = _t.time()
+    if _online_cache["val"] is not None and now - _online_cache["t"] < 5:
+        return _online_cache["val"]
+    ok = False
+    for host, port in (("1.1.1.1", 443), ("8.8.8.8", 53), ("9.9.9.9", 53)):
+        try:
+            sk = socket.create_connection((host, port), timeout=timeout)
+            sk.close()
+            ok = True
+            break
+        except Exception:
+            pass
+    if not ok:
+        try:
+            socket.getaddrinfo("www.google.com", 443)
+            ok = True
+        except Exception:
+            pass
+    _online_cache.update(t=now, val=ok)
+    return ok
 
 
 def net_details(force=False):
@@ -581,8 +611,11 @@ def net_details(force=False):
                 pass
     except Exception:
         lbl = "Red"
+    online_now = online()
+    if not online_now:
+        lbl = "Sin red"
     adapters.sort(key=lambda x: (not x["up"], x["kind"] == "other"))
-    det = {"label": lbl, "wifiSsid": wifi_ssid, "adapters": adapters[:6]}
+    det = {"label": lbl, "wifiSsid": wifi_ssid, "online": online_now, "adapters": adapters[:6]}
     _net_cache.update(t=now, label=lbl, details=det)
     return det
 
@@ -592,6 +625,9 @@ def net_label():
     now = _t.time()
     if _net_cache["label"] and now - _net_cache["t"] < 5:
         return _net_cache["label"]
+    if not online():
+        _net_cache.update(t=now, label="Sin red")
+        return "Sin red"
     lbl = "Sin red"
     # conexión real: la interfaz que tiene la IP con la que se sale a internet (cable o Wi-Fi)
     try:
@@ -842,9 +878,10 @@ def _hide_hwnd(h, why="?"):
 
 
 def hide_windows_taskbar():
-    # Mientras Nega esté activo, la barra de Windows permanece oculta en todo momento:
-    # auto-ocultar de Windows activado de forma permanente y Shell_TrayWnd escondida.
-    set_autohide(True)
+    # La barra de Windows se esconde sin activar su auto-ocultar: con auto-ocultar activo,
+    # Windows la saca sola al llevar el ratón al borde (en el segundo monitor también) y el
+    # vigilante la vuelve a esconder: eso era el parpadeo que se veía a veces.
+    set_autohide(False)
     trays = _trays()
     for h in trays:
         _hide_hwnd(h, "hide_all")
@@ -855,6 +892,9 @@ def hide_windows_taskbar():
         tray_native.restore_promoted_icons()
     except Exception:
         pass
+    # La barra oculta sigue reservando sus 48 px: se devuelve el área de trabajo entera de
+    # todos los monitores para que maximizar ocupe toda la pantalla (sin avisar a Explorer).
+    release_workareas()
     wa = wt.RECT()
     u32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(wa), 0)
     _log(f"hide_windows_taskbar trays={trays} vis={[bool(u32.IsWindowVisible(h)) for h in trays]} dock_px={dock_px()} wa={(wa.left, wa.top, wa.right, wa.bottom)}")
@@ -864,11 +904,7 @@ def hide_windows_taskbar():
 def show_windows_taskbar(autohide=True):
     # Usada solo cuando el usuario quiere ver la barra (p. ej. iconos ocultos de la bandeja)
     # o para devolverla al cerrarse Nega (watchdog). Respeta el auto-ocultar que se pide.
-    try:
-        appbar_remove()
-    except Exception:
-        pass
-    release_bottom()
+    release_workareas(notify=True)  # Explorer vuelve a descontar el hueco de su barra
     for h in _trays():
         u32.ShowWindow(h, SW_SHOW)
     set_autohide(bool(autohide))
@@ -885,24 +921,30 @@ SPI_GETWORKAREA, SPI_SETWORKAREA, SPIF_SENDCHANGE = 0x30, 0x2F, 0x2
 u32.SystemParametersInfoW.argtypes = (wt.UINT, wt.UINT, ctypes.c_void_p, wt.UINT)
 
 
-def reserve_bottom(px, notify=False):
-    """Quita 'px' píxeles de abajo al área de trabajo del monitor principal."""
-    w, h = u32.GetSystemMetrics(0), u32.GetSystemMetrics(1)
-    rc = wt.RECT(0, 0, w, h - int(px))
-    cur = wt.RECT()
-    u32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(cur), 0)
-    if (cur.left, cur.top, cur.right, cur.bottom) != (rc.left, rc.top, rc.right, rc.bottom):
-        # Evitamos SPIF_SENDCHANGE en comprobaciones periódicas para no despertar Shell_TrayWnd
-        u32.SystemParametersInfoW(SPI_SETWORKAREA, 0, ctypes.byref(rc), SPIF_SENDCHANGE if notify else 0)
-
-
-def release_bottom():
+def release_bottom(notify=False):
+    """Compatibilidad: el monitor principal a pantalla completa."""
     w, h = u32.GetSystemMetrics(0), u32.GetSystemMetrics(1)
     rc = wt.RECT(0, 0, w, h)
     cur = wt.RECT()
     u32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(cur), 0)
     if (cur.left, cur.top, cur.right, cur.bottom) != (rc.left, rc.top, rc.right, rc.bottom):
-        u32.SystemParametersInfoW(SPI_SETWORKAREA, 0, ctypes.byref(rc), SPIF_SENDCHANGE)
+        u32.SystemParametersInfoW(SPI_SETWORKAREA, 0, ctypes.byref(rc), SPIF_SENDCHANGE if notify else 0)
+
+
+def release_workareas(notify=False):
+    """Deja el área de trabajo de CADA monitor a pantalla completa.
+
+    Con el rectángulo de un monitor, SPI_SETWORKAREA cambia el área de ESE monitor (Windows 11):
+    también la del secundario, donde la barra de Windows oculta seguía reservando sus 48 px y
+    una ventana maximizada no llegaba abajo. Con notify=False Explorer no se entera y no vuelve
+    a reclamar el hueco; con notify=True (al devolver la barra) lo recalcula y lo descuenta."""
+    for rect, work, _prim in _monitors():
+        if work == rect:
+            # ya está entera: no se vuelve a llamar. Repetir el cambio cada segundo hacía
+            # que el segundo monitor parpadease en blanco.
+            continue
+        rc = wt.RECT(*rect)
+        u32.SystemParametersInfoW(SPI_SETWORKAREA, 0, ctypes.byref(rc), SPIF_SENDCHANGE if notify else 0)
 
 
 def _overflow_hwnd():
@@ -1270,7 +1312,7 @@ def icon_png(path, size=64):
 
 
 # ---------- vigilante: la barra de Windows no vuelve a salir mientras la de Nega esté puesta ----------
-_guard = {"on": False, "peek_until": 0, "peek_show": True, "reserve": DOCK_PX, "beat": 0.0}
+_guard = {"on": False, "peek_until": 0, "peek_show": True, "beat": 0.0, "wa_last": 0.0}
 # Si el bucle principal de NEGA deja de latir este tiempo (cuelgue), el vigilante deja de
 # esconder la barra de Windows: así el proceso vigilante aparte puede devolverla sin pelearse.
 BEAT_STALE_S = 45.0
@@ -1285,12 +1327,10 @@ def _guard_active(now_t):
     return _guard["on"] and (now_t - _guard["beat"]) < BEAT_STALE_S
 
 
-def guard_set(on, reserve_px=None):
+def guard_set(on):
     if on:
         heartbeat()
     _guard["on"] = bool(on)
-    if reserve_px is not None:
-        _guard["reserve"] = int(reserve_px)
 
 
 def guard_peek(seconds, auto_show=True):
@@ -1327,10 +1367,11 @@ def start_guard():
                         if vis != prev_vis.get(int(h)):
                             prev_vis[int(h)] = vis
                             _trace(f"vis hwnd={int(h)} now={int(vis)} peek={int(peeking)} {_trace_ctx(h)}")
-                elif _appbar["items"] and not _guard["on"]:
-                    appbar_remove()
-                if now_t - _appbar["last"] >= 1.5:
-                    appbar_sync(suspend=foreground_fullscreen())
+                # la barra de Windows oculta deja su hueco reservado: se devuelve el área
+                # de trabajo entera cada 1,5 s (solo actúa si Explorer la recortó)
+                if now_t - _guard["wa_last"] >= 1.5:
+                    _guard["wa_last"] = now_t
+                    release_workareas()
                 n += 1
             except Exception as e:
                 _log(f"guard_err {e}")
@@ -1338,6 +1379,7 @@ def start_guard():
 
     threading.Thread(target=loop, daemon=True, name="taskbar-guard").start()
     threading.Thread(target=_hook_loop, daemon=True, name="taskbar-hook").start()
+    threading.Thread(target=_alt_tab_loop, daemon=True, name="taskbar-alt-tab").start()
 
 
 # Windows avisa al instante cuando su barra intenta aparecer (al llevar el ratón abajo, al pulsar la tecla
@@ -1697,162 +1739,128 @@ def lower_nega_windows(ms=1800):
     return len(wins)
 
 
-# ---------- la barra de Nega como "AppBar": Windows reserva su hueco en CADA monitor ----------
-ABM_NEW, ABM_REMOVE, ABM_QUERYPOS, ABM_SETPOS = 0, 1, 2, 3
-ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM = 0, 1, 2, 3
-# Firmas explícitas: los handles de monitor no caben en el int por defecto de ctypes.
-u32.MonitorFromWindow.argtypes = (wt.HWND, wt.DWORD)
-u32.MonitorFromWindow.restype = wt.HMONITOR
+# ---------- área de trabajo con toda la pantalla ----------
+# La barra de Windows, aunque esté oculta con ShowWindow, sigue reservando sus 48 px de abajo:
+# una ventana maximizada dejaba esa franja sin cubrir. Con auto-ocultar activo Windows daba el
+# área entera, pero su barra se asomaba al tocar el borde (el parpadeo). Se deja el auto-ocultar
+# apagado y se ensancha el área de trabajo sin avisar: con aviso, Explorer la recorta otra vez.
 u32.GetMonitorInfoW.argtypes = (wt.HMONITOR, ctypes.c_void_p)
-try:
-    u32.GetDpiForWindow.argtypes = (wt.HWND,)
-    u32.GetDpiForWindow.restype = wt.UINT
-except Exception:
-    pass
-DOCK_SIDE_PX = 58
-_appbar = {"items": {}, "cfg": {"on": False, "mode": "full", "pos": "abajo"}, "last": 0.0}
 
 
-def _dock_windows():
-    """Las ventanas del Dock (una por monitor), por su título. No depende de Electron."""
-    out = []
+def raise_drag_image():
+    """Pone la miniatura que se arrastra por encima de la barra de Nega, como hace Windows.
+
+    La miniatura del Shell vive en una ventana aparte (clase SysDragImage) que también es
+    «siempre encima». Si la barra de Nega se sube después, tapa el archivo y se ve raro.
+    """
+    hits = []
 
     def cb(h, _):
         try:
-            n = u32.GetWindowTextLengthW(h)
-            if n:
-                buf = ctypes.create_unicode_buffer(n + 1)
-                u32.GetWindowTextW(h, buf, n + 1)
-                if buf.value == "Nega · barra":
-                    out.append(int(h))
+            cls = ctypes.create_unicode_buffer(64)
+            u32.GetClassNameW(h, cls, 64)
+            if cls.value.lower() in ("sysdragimage", "dragimage"):
+                hits.append(int(h))
         except Exception:
             pass
         return True
 
-    u32.EnumWindows(WNDENUMPROC(cb), 0)
+    try:
+        u32.EnumWindows(WNDENUMPROC(cb), 0)
+    except Exception:
+        return 0
+    for h in hits:
+        try:
+            u32.SetWindowPos(wt.HWND(h), wt.HWND(-1), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        except Exception:
+            pass
+    _trace(f"raise_drag_image hits={hits}")
+    return len(hits)
+
+
+def _monitors():
+    """[(rect, area_trabajo, es_principal)] de todos los monitores."""
+    out = []
+
+    class MI(ctypes.Structure):
+        _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+
+    MON = ctypes.WINFUNCTYPE(wt.BOOL, wt.HMONITOR, wt.HDC, ctypes.POINTER(wt.RECT), wt.LPARAM)
+
+    def cb(hm, hdc, prc, lp):
+        mi = MI()
+        mi.cbSize = ctypes.sizeof(MI)
+        if u32.GetMonitorInfoW(hm, ctypes.byref(mi)):
+            r, w_ = mi.rcMonitor, mi.rcWork
+            out.append(((int(r.left), int(r.top), int(r.right), int(r.bottom)),
+                        (int(w_.left), int(w_.top), int(w_.right), int(w_.bottom)), bool(mi.dwFlags & 1)))
+        return True
+
+    try:
+        u32.EnumDisplayMonitors(None, None, MON(cb), 0)
+    except Exception:
+        pass
     return out
 
 
-def _monitor_rect_of(h):
-    """(izquierda, arriba, derecha, abajo) del monitor donde vive la ventana."""
-    class MI(ctypes.Structure):
-        _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
-    try:
-        mon = u32.MonitorFromWindow(wt.HWND(int(h)), 2)  # MONITOR_DEFAULTTONEAREST
-        if not mon:
-            return None
-        mi = MI()
-        mi.cbSize = ctypes.sizeof(MI)
-        if not u32.GetMonitorInfoW(mon, ctypes.byref(mi)):
-            return None
-        r = mi.rcMonitor
-        return (int(r.left), int(r.top), int(r.right), int(r.bottom))
-    except Exception:
-        return None
+# ---------- la isla y la barra fuera de Alt+Tab ----------
+# skipTaskbar de Electron quita la ventana de la barra, pero Alt+Tab sigue enseñándola.
+# Windows solo excluye de Alt+Tab las ventanas de herramienta (WS_EX_TOOLWINDOW).
+_NEGA_TITLES = ("Nega", "Nega · isla", "Nega · barra", "Nega · Inicio")
 
 
-def _dock_px_for(h):
-    try:
-        dpi = int(u32.GetDpiForWindow(wt.HWND(int(h))) or 96)
-    except Exception:
-        dpi = 96
-    return max(36, round(DOCK_PX * dpi / 96.0))
+def _is_nega_overlay(title):
+    """Ventanas que van siempre encima y no deben salir en Alt+Tab. Ajustes sí sale."""
+    if title in _NEGA_TITLES:
+        return True
+    return (title.startswith("Nega · ") or title.startswith("Nega - ")) and not title.startswith("Nega · Ajustes")
 
 
-def _appbar_remove_one(h):
-    try:
-        abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=wt.HWND(int(h)))
-        sh32.SHAppBarMessage(ABM_REMOVE, ctypes.byref(abd))
-    except Exception:
-        pass
-    _appbar["items"].pop(int(h), None)
+def hide_overlays_from_alt_tab():
+    """Marca la isla, la barra y el menú de Inicio como ventanas de herramienta: no salen en Alt+Tab."""
+    changed = 0
 
-
-def _appbar_place(h, pos):
-    mon = _monitor_rect_of(h)
-    if not mon:
-        return
-    if pos not in ("izquierda", "derecha"):
-        edge = ABE_BOTTOM
-        thick = _dock_px_for(h)
-    else:
-        edge = ABE_LEFT if pos == "izquierda" else ABE_RIGHT
+    def cb(h, _):
+        nonlocal changed
         try:
-            dpi = int(u32.GetDpiForWindow(wt.HWND(int(h))) or 96)
+            n = u32.GetWindowTextLengthW(h)
+            if not n:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u32.GetWindowTextW(h, buf, n + 1)
+            if not _is_nega_overlay(buf.value):
+                return True
+            pid = wt.DWORD()
+            u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            if Path(_exe(pid.value) or "").name.lower() not in ("nega.exe", "electron.exe"):
+                return True
+            ex = u32.GetWindowLongW(h, GWL_EXSTYLE)
+            want = (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
+            if want != ex:
+                u32.SetWindowLongW(h, GWL_EXSTYLE, want)
+                changed += 1
+                _trace(f"alt_tab_off hwnd={int(h)} before=0x{ex & 0xFFFFFFFF:08X} after=0x{want & 0xFFFFFFFF:08X}")
         except Exception:
-            dpi = 96
-        thick = max(40, round(DOCK_SIDE_PX * dpi / 96.0))
-    left, top, right, bottom = mon
-    rc = [left, top, right, bottom]
-    if edge == ABE_BOTTOM:
-        rc[1] = bottom - thick
-    elif edge == ABE_LEFT:
-        rc[2] = left + thick
-    else:
-        rc[0] = right - thick
-    abd = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=wt.HWND(int(h)), uEdge=edge)
-    abd.rc = wt.RECT(*rc)
-    sh32.SHAppBarMessage(ABM_QUERYPOS, ctypes.byref(abd))
-    # Tras QUERYPOS, fijar el grosor en el borde que nos toca (Windows puede recortarlo).
-    if edge == ABE_BOTTOM:
-        abd.rc.top = abd.rc.bottom - thick
-    elif edge == ABE_LEFT:
-        abd.rc.right = abd.rc.left + thick
-    else:
-        abd.rc.left = abd.rc.right - thick
-    ok = sh32.SHAppBarMessage(ABM_SETPOS, ctypes.byref(abd))
-    if not ok:
-        # Explorer se reinició y perdió el registro: volver a darse de alta una vez.
-        reg = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=wt.HWND(int(h)), uCallbackMessage=0x0400 + 77)
-        sh32.SHAppBarMessage(ABM_NEW, ctypes.byref(reg))
-        sh32.SHAppBarMessage(ABM_SETPOS, ctypes.byref(abd))
-    _appbar["items"][int(h)] = {"edge": edge, "px": thick, "mon": mon}
+            pass
+        return True
 
-
-def appbar_configure(on, mode="full", pos="abajo"):
-    """Activa/desactiva la reserva por monitor y la aplica ya."""
-    _appbar["cfg"].update(on=bool(on), mode=str(mode or "full"), pos=str(pos or "abajo"))
-    appbar_sync(force=True)
-
-
-def appbar_sync(suspend=False, force=False):
-    """Reserva el hueco del Dock en cada monitor. Sin dock, en modo ocultar o a pantalla
-    completa, retira todas las reservas (ABM_REMOVE)."""
-    import time as _t
-    cfg = _appbar["cfg"]
-    now = _t.monotonic()
-    if not force and now - _appbar["last"] < 1.0:
-        return
-    _appbar["last"] = now
-    active = bool(cfg["on"]) and cfg["mode"] == "full" and not suspend
-    if not active:
-        if _appbar["items"]:
-            appbar_remove()
-        return
     try:
-        wins = _dock_windows()
-    except Exception:
-        return
-    for h in list(_appbar["items"]):
-        if h not in wins:
-            _appbar_remove_one(h)
-    for h in wins:
-        if h not in _appbar["items"]:
-            reg = APPBARDATA(cbSize=ctypes.sizeof(APPBARDATA), hWnd=wt.HWND(h), uCallbackMessage=0x0400 + 77)
-            sh32.SHAppBarMessage(ABM_NEW, ctypes.byref(reg))
-        _appbar_place(h, cfg["pos"])
-
-
-def appbar_remove():
-    """Quita la reserva de TODOS los monitores, incluso si la puso otro proceso (watchdog)."""
-    for h in list(_appbar["items"]):
-        _appbar_remove_one(h)
-    try:
-        for h in _dock_windows():
-            _appbar_remove_one(h)
+        u32.EnumWindows(WNDENUMPROC(cb), 0)
     except Exception:
         pass
-    _appbar["items"].clear()
+    return changed
+
+
+def _alt_tab_loop():
+    import time as _t
+    while True:
+        try:
+            # siempre, no solo con el vigilante activo: así también cubre ventanas nuevas
+            # (el menú de Inicio se crea la primera vez que se abre)
+            hide_overlays_from_alt_tab()
+        except Exception:
+            pass
+        _t.sleep(1.5)
 
 
 _conflict_cache = {"t": 0.0, "list": []}
