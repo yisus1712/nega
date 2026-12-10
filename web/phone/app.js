@@ -86,7 +86,13 @@ const standalone = navigator.standalone === true || matchMedia("(display-mode: s
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 /* En el móvil la app no se usa hasta estar en la pantalla de inicio (como app).
    En un PC se deja pasar: ahí es solo una vista previa. */
-const needInstall = isMobile && !standalone;
+const isAndroid = /Android/i.test(navigator.userAgent);
+/* En Android, Chrome solo deja «Instalar» si el móvil se fía del certificado del PC. Si no, solo
+   ofrece un acceso directo que se abre en Chrome… y volvía a esta misma pantalla para siempre.
+   En Android se puede elegir usarla en el navegador, y se recuerda (el acceso directo comparte
+   los datos con Chrome, así que ya entra directo). */
+const browserOk = isAndroid && LS.get("browserOk", false);
+const needInstall = isMobile && !standalone && !browserOk;
 window.info = { lyrics: false };
 function toast(msg) {
   const el = $("#toast"); el.textContent = msg; el.classList.add("show");
@@ -285,7 +291,25 @@ function showInstall() {
     ? "Nega only works from its Home Screen icon: in the browser it cannot open full screen or use the camera."
     : "Nega se usa desde su icono de pantalla de inicio: en el navegador no puede abrirse a pantalla completa ni usar la cámara.";
   $("#install-native").style.display = installPrompt ? "" : "none";
+  const br = $("#install-browser");
+  if (br) {
+    br.style.display = isAndroid ? "" : "none";
+    $("#install-browser-txt").textContent = en ? "Use it in the browser" : "Usar en el navegador";
+  }
+  if (isAndroid) {
+    /* el certificado del PC se sirve también aquí: tras instalarlo (Ajustes → Seguridad →
+       Cifrado y credenciales → Instalar un certificado → Certificado de CA) Chrome ya deja instalar */
+    const trustUrl = location.protocol === "https:" ? "/nega-ca.crt" : "";
+    $("#install-foot").innerHTML = "<span>" + (en
+      ? `If Chrome says <b>"This app can't be installed"</b>, your phone doesn't trust this PC yet. You can use Nega in the browser (it works the same, and the shortcut opens it directly)${trustUrl ? `, or <a href="${trustUrl}">download the PC's certificate</a> and install it in Settings → Security → Encryption & credentials → Install a certificate → CA certificate to have it as an app` : ""}.`
+      : `Si Chrome dice <b>«Esta aplicación no se puede instalar»</b>, es que tu móvil aún no se fía de este PC. Puedes usar Nega en el navegador (funciona igual, y el acceso directo ya entra directo)${trustUrl ? ` o <a href="${trustUrl}">descargar el certificado del PC</a> e instalarlo en Ajustes → Seguridad → Cifrado y credenciales → Instalar un certificado → Certificado de CA para tenerla como app` : ""}.`) + "</span>";
+  }
 }
+$("#install-browser").onclick = () => {
+  LS.set("browserOk", true);
+  /* con el código del QR, en Android ya se vinculó al abrir: recargar entra con la sesión */
+  location.replace("/");
+};
 
 function showPair() {
   hideSplash();
