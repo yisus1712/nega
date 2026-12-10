@@ -1624,10 +1624,16 @@ function trayIconUrl(a) {
   const rev = a.hasLiveIcon ? `&r=${a.iconRev || 0}` : "";
   return `/api/local/trayicon?v=4&id=${encodeURIComponent(a.id || "")}&p=${encodeURIComponent(a.exe || "")}&bn=${encodeURIComponent(a.bn || "")}&sys=${encodeURIComponent(a.systemTarget || "")}${rev}`;
 }
-function refreshTrayImgs(root) {
+/* Los iconos fijados en la barra tienen su propia lista (_trayPinsList): la del desplegable
+   (_trayCache) solo existe si se ha abierto ^ en ESA barra. Antes la barra del segundo monitor,
+   donde casi nunca se abre ^, no se enteraba del icono real y se quedaba con el del programa
+   (la trompeta amarilla de EarTrumpet en vez del altavoz). */
+let _trayPinsList = null;
+function refreshTrayImgs(root, list) {
   if (!root) return;
+  const src = list || _trayCache || [];
   for (const b of root.querySelectorAll("button[data-id]")) {
-    const cur = (_trayCache || []).find((x) => x.id === b.dataset.id);
+    const cur = src.find((x) => x.id === b.dataset.id);
     if (!cur) continue;
     const rev = String(cur.hasLiveIcon ? (cur.iconRev || 0) : "x");
     if (rev === b.dataset.rev) continue;
@@ -1639,11 +1645,11 @@ function refreshTrayImgs(root) {
 }
 // Cambios que avisa el receptor (silenciar, volumen, texto…): actualizar en el sitio, sin releer Windows
 function applyTrayDelta(items) {
-  if (!Array.isArray(items) || !_trayCache) return;
+  if (!Array.isArray(items)) return;
   const byId = new Map(items.map((x) => [x.id, x]));
-  _trayCache = _trayCache.map((a) => { const d = byId.get(a.id); return d ? { ...a, hasLiveIcon: d.hasLiveIcon, iconRev: d.iconRev, tip: d.tip || a.tip } : a; });
-  refreshTrayImgs($("#traypins"));
-  refreshTrayImgs($("#traygrid"));
+  const upd = (arr) => arr.map((a) => { const d = byId.get(a.id); return d ? { ...a, hasLiveIcon: d.hasLiveIcon, iconRev: d.iconRev, tip: d.tip || a.tip } : a; });
+  if (_trayPinsList) { _trayPinsList = upd(_trayPinsList); refreshTrayImgs($("#traypins"), _trayPinsList); }
+  if (_trayCache) { _trayCache = upd(_trayCache); refreshTrayImgs($("#traygrid"), _trayCache); }
 }
 function makeTrayBtn(a, inBar) {
   const b = document.createElement("button");
@@ -1659,7 +1665,7 @@ function makeTrayBtn(a, inBar) {
   b.dataset.id = a.id || "";
   b.dataset.rev = String(a.hasLiveIcon ? (a.iconRev || 0) : "x");
   im.src = trayIconUrl(a);
-  b.onmouseenter = () => { const cur = (_trayCache || []).find((x) => x.id === a.id) || a; tip(b, cur.tip || cur.name || ""); };
+  b.onmouseenter = () => { const cur = ((inBar ? _trayPinsList : _trayCache) || []).find((x) => x.id === a.id) || a; tip(b, cur.tip || cur.name || ""); };
   b.onmouseleave = () => tip(null);
   b.onclick = (e) => {
     tip(null);
@@ -1688,6 +1694,7 @@ function makeTrayBtn(a, inBar) {
 function renderTrayPins(apps) {
   const box = $("#traypins");
   if (!box || !Array.isArray(apps)) return;
+  _trayPinsList = apps;
   const hid = new Set((D.trayHidden || []).map((x) => String(x || "").toLowerCase()));
   const list = apps.filter((a) => isTrayPinned(a) && !hid.has(trayBn(a)));
   const key = JSON.stringify(list.map((a) => a.id));
@@ -1698,7 +1705,7 @@ function renderTrayPins(apps) {
     shape();
   } else {
     // icono vivo (p. ej. el altavoz de EarTrumpet): solo si su revisión cambió
-    refreshTrayImgs(box);
+    refreshTrayImgs(box, apps);
   }
 }
 async function pollTrayPins() {
