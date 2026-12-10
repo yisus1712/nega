@@ -1966,7 +1966,13 @@ def _still_fullscreen():
         r = wt.RECT()
         u32.GetWindowRect(h, ctypes.byref(r))
         mr = _mon_rect(u32.MonitorFromWindow(h, 2))
-        if r.left <= mr[0] + 2 and r.top <= mr[1] + 2 and r.right >= mr[2] - 2 and r.bottom >= mr[3] - 2:
+        covers = r.left <= mr[0] + 2 and r.top <= mr[1] + 2 and r.right >= mr[2] - 2 and r.bottom >= mr[3] - 2
+        # Mismo criterio que al detectarla: una ventana MAXIMIZADA también ocupa el monitor entero
+        # (la barra de Windows está oculta y el área de trabajo es toda la pantalla). Al salir de un
+        # vídeo a pantalla completa el navegador queda maximizado: sin esto seguía contando como
+        # pantalla completa y el borde de abajo no sacaba la barra.
+        style = u32.GetWindowLongW(h, -16)
+        if covers and not u32.IsZoomed(h) and not (style & 0x00C00000) and not (style & 0x00040000):
             return True
     except Exception:
         pass

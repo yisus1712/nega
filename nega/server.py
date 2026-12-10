@@ -799,6 +799,14 @@ class Server:
         self.local_only(req)
         loop = asyncio.get_running_loop()
         block = await loop.run_in_executor(None, taskbar.game_has_mouse)
+        # Queda apuntado cuándo y con qué app delante el borde NO sacó la barra (como mucho una
+        # vez cada 5 s), para poder ver la causa si vuelve a pasar con una ventana normal.
+        if block and time.time() - getattr(self, "_edge_block_logged", 0) > 5:
+            self._edge_block_logged = time.time()
+            try:
+                taskbar._log(f"edge_block {taskbar._fg_desc()} last_full={taskbar._last_full_fg[0]}")
+            except Exception:
+                pass
         return web.json_response({"block": bool(block)})
 
     async def local_dock(self, req):
