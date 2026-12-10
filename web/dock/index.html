@@ -1682,7 +1682,9 @@ function renderTrayPins(apps) {
 async function pollTrayPins() {
   try {
     const apps = await fetch("/api/local/trayapps?light=1").then((x) => x.json());
-    if (Array.isArray(apps)) { _trayCache = apps; renderTrayPins(apps); }
+    // Solo para los iconos fijados: la lectura ligera puede venir sin los ocultos (p. ej. recién
+    // arrancado Nega) y, si pisaba la caché del desplegable, este abría con «No hay iconos ocultos».
+    if (Array.isArray(apps)) renderTrayPins(apps);
   } catch {}
 }
 setTimeout(pollTrayPins, 1200);
@@ -1703,15 +1705,19 @@ async function renderTrayPop() {
   const tp = $("#traypop");
   const wasAlreadyVisible = tp.classList.contains("on");
 
-  // Con caché: mostrar de inmediato sin esperar al fetch
-  if (_trayCache && !wasAlreadyVisible) {
+  // Con caché: mostrar de inmediato sin esperar al fetch. Si la caché no trae ningún oculto,
+  // se espera a la lectura real en vez de enseñar «No hay iconos ocultos» que puede ser falso.
+  if (_trayCache && !wasAlreadyVisible && trayHiddenList(_trayCache).length) {
     _buildTrayGrid(_trayCache);
     positionTrayPop();
   }
 
   const apps = await fetch("/api/local/trayapps").then((x) => x.json()).catch(() => null);
   if (reqId !== trayReqId) return; // petición cancelada
-  if (apps === null) return;       // error de red
+  if (apps === null) {             // error de red: lo último conocido, si no se abrió ya
+    if (!tp.classList.contains("on") && _trayCache) { _buildTrayGrid(_trayCache); positionTrayPop(); }
+    return;
+  }
 
   // Detectar si el contenido cambió antes de redibujar
   const newKey = JSON.stringify(apps.map((a) => a.id));
@@ -1734,9 +1740,12 @@ async function renderTrayPop() {
   }
 }
 
-function _buildTrayGrid(apps) {
+function trayHiddenList(apps) {
   const hid = new Set((D.trayHidden || []).map((x) => String(x || "").toLowerCase()));
-  const list = (Array.isArray(apps) ? apps : []).filter((a) => !hid.has(trayBn(a)) && !isTrayPinned(a));
+  return (Array.isArray(apps) ? apps : []).filter((a) => !hid.has(trayBn(a)) && !isTrayPinned(a));
+}
+function _buildTrayGrid(apps) {
+  const list = trayHiddenList(apps);
   const grid = $("#traygrid");
   grid.innerHTML = "";
   if (!list.length) {
