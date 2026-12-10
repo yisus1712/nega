@@ -689,12 +689,33 @@ $("#dock").addEventListener("mouseenter", () => edgeReveal());
    encima de la partida. Si el juego suelta el ratón (menús, al morir) sí se despliega. Se
    pregunta en el momento, porque el estado cambia al instante. */
 let edgeAsking = false;
+/* Apunta en taskbar.log (como mucho una vez cada 5 s) el estado de la barra cuando el borde no
+   la saca, para poder ver la causa si vuelve a pasar. */
+let _edgeLogAt = 0;
+function logEdgeStuck(why) {
+  if (Date.now() - _edgeLogAt < 5000) return;
+  _edgeLogAt = Date.now();
+  try {
+    act({ a: "diag", msg: `dock ${why} fsHidden=${fsHidden} fgFullFront=${!!D.fgFullFront} fgBig=${!!D.fgBig} autohide=${$("#dock").classList.contains("autohide")} shell=${shellOpen} hideUntil=${Math.max(0, fsHideUntil - Date.now())} pollAge=${Date.now() - _pollOkAt} busy=${_pollBusy} hidden=${document.hidden}` });
+  } catch {}
+}
 const edgeReveal = () => {
   if (!$("#dock").classList.contains("autohide")) { revealDock(); return; }
   if (edgeAsking) return;
   edgeAsking = true;
   fetch("/api/local/dock_edge").then((r) => r.json())
-    .then((j) => { if (!j || !j.block) { if (fsHidden && host.visible) { fsHidden = false; host.visible(true); } revealDock(); } })
+    .then((j) => {
+      if (!j || !j.block) {
+        /* El servidor acaba de mirar en vivo y no hay nada a pantalla completa en esta pantalla
+           con el ratón: manda esa respuesta, no la última que trajo el sondeo. Si el dato guardado
+           se había quedado viejo (al salir de un vídeo con Esc no cambia la ventana de delante),
+           la barra salía y se volvía a esconder al instante. */
+        if (D.fgFullFront || fsHidden) logEdgeStuck("edge_ok_pero_oculta");
+        D.fgFullFront = false; fsHideUntil = 0;
+        if (fsHidden && host.visible) { fsHidden = false; host.visible(true); }
+        revealDock();
+      }
+    })
     .catch(() => { if (fsHidden && host.visible) { fsHidden = false; host.visible(true); } revealDock(); })
     .finally(() => setTimeout(() => { edgeAsking = false; }, 120));
 };
@@ -721,7 +742,11 @@ $("#dock-edge").addEventListener("dragover", (e) => {
 $("#dock-edge").addEventListener("mousemove", edgeReveal);
 $("#dock-edge").addEventListener("mouseleave", () => scheduleDockHide(360));
 if (host.onDockEdge) host.onDockEdge((inside) => {
-  if (inside) edgeReveal();
+  if (inside) {
+    edgeReveal();
+    // medio segundo después la barra debería estar fuera: si no, se apunta por qué
+    setTimeout(() => { if (fsHidden || $("#dock").classList.contains("autohide")) logEdgeStuck("borde_sin_barra"); }, 700);
+  }
   else if (!hasDockHoverOrPopup()) scheduleDockHide(200);
 });
 $("#dock").addEventListener("mouseleave", () => {
@@ -1299,7 +1324,13 @@ const dockUrl = () => (_monMx != null && _monMy != null)
   : "/api/local/dock";
 window.__setMonPt = (mx, my) => { _monMx = String(mx); _monMy = String(my); poll1(); };
 $("#dobs").onclick = () => act({ a: "openisland", tab: "activity" });
-let _dockSig = "", _pollBusy = false;
+let _dockSig = "", _pollBusy = false, _pollOkAt = Date.now();
+/* Si una petición del sondeo se quedaba colgada, la cadena de sondeo se paraba para siempre y la
+   barra vivía con datos viejos (p. ej. «hay vídeo a pantalla completa») hasta que otra app pasaba
+   delante. Ahora cada petición tiene 6 s y un vigilante rearranca la cadena si lleva 15 s parada. */
+setInterval(() => {
+  if (Date.now() - _pollOkAt > 15000) { logEdgeStuck("sondeo_parado"); _pollBusy = false; _pollOkAt = Date.now(); poll(); }
+}, 5000);
 async function poll() {
   /* una sola cadena de sondeo: si otra ya está en marcha, esta se retira */
   if (_pollBusy) return;
@@ -1307,9 +1338,12 @@ async function poll() {
   /* barra oculta o ventana tapada: no merece la pena sondear a ritmo normal */
   /* …salvo si se ha apartado por un juego: tiene que enterarse de que el juego ya no está
      delante para volver a salir (antes se quedaba escondida hasta pulsar Windows). */
-  if (document.hidden && !fsHidden) { _pollBusy = false; setTimeout(poll, 10000); return; }
+  if (document.hidden && !fsHidden) { _pollBusy = false; _pollOkAt = Date.now(); setTimeout(poll, 10000); return; }
   try {
-    const txt = await fetch(dockUrl()).then((r) => r.text());
+    const ctl = new AbortController();
+    const tmo = setTimeout(() => ctl.abort(), 6000);
+    const txt = await fetch(dockUrl(), { signal: ctl.signal }).then((r) => r.text()).finally(() => clearTimeout(tmo));
+    _pollOkAt = Date.now();
     /* si nada cambió (ventanas, pines, tema…) no se vuelve a construir el DOM */
     if (txt !== _dockSig) { _dockSig = txt; D = JSON.parse(txt); render(); }
     renderSys();
