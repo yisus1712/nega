@@ -304,7 +304,8 @@ function createDocks() {
       transparent: true, frame: false, resizable: false, movable: false,
       minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false,
       alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · barra", icon: ICON_EXE,
-      webPreferences: baseWebPrefs({ spellcheck: false }),
+      // sin frenar temporizadores: escondida por un juego tiene que seguir enterándose de cuándo salir
+      webPreferences: baseWebPrefs({ backgroundThrottling: false, spellcheck: false }),
     });
     d._monKey = `${scPt.x},${scPt.y}`;
     d._wid = `dock-${Date.now()}-${Math.random().toString(36).slice(2,6)}`;
@@ -393,7 +394,14 @@ ipcMain.on("visible", (e, v) => {
   const senderWin = BrowserWindow.fromWebContents(e.sender);
   if (senderWin && !senderWin.isDestroyed()) {
     try {
-      if (v && !senderWin.isVisible()) senderWin.showInactive();
+      if (v && !senderWin.isVisible()) {
+        senderWin.showInactive();
+        // Al volver a enseñarla (tras un juego a pantalla completa) Chromium a veces no repinta
+        // una ventana transparente: quedaba visible pero vacía. Se fuerza el repintado.
+        const wc = senderWin.webContents;
+        try { wc.invalidate(); } catch {}
+        setTimeout(() => { try { if (!senderWin.isDestroyed()) wc.invalidate(); } catch {} }, 120);
+      }
       if (!v && senderWin.isVisible()) senderWin.hide();
     } catch {}
     islandVisible = islandWins.some((w) => { try { return !w.isDestroyed() && w.isVisible(); } catch { return false; } });

@@ -509,6 +509,20 @@ function drawDockSvg(dr) {
 }
 
 /* ---------- shape de ventana (estable, sin temblores) ---------- */
+/* Menú Inicio / buscador de Windows abierto (tecla Windows): la barra sale siempre, también
+   con un juego a pantalla completa o una ventana maximizada, como la de Windows. */
+let shellOpen = false;
+function setShellOpen(v) {
+  v = !!v;
+  if (v === shellOpen) return;
+  shellOpen = v;
+  if (v) {
+    fsHideUntil = 0;
+    if (fsHidden && host.visible) { fsHidden = false; host.visible(true); }
+    revealDock();
+  } else if (!hasDockHoverOrPopup()) scheduleDockHide(260);
+  shape();
+}
 const shouldAutoHide = () => D.dockAutohideMode === "always" || (D.dockAutohideMode !== "off" && !!(D.dockAutohide && D.fgBig));
 const edgeRect = () => {
   const dp = _qs.get("pos") || D.dockPos || "abajo";
@@ -522,7 +536,7 @@ function dockRect() {
   /* barra escondida con un juego a pantalla completa delante: la franja del borde no recoge
      clics. Si la recogía, al disparar con el ratón en el borde el clic iba a la barra, la barra
      pasaba al frente y el juego soltaba el ratón. El borde se sigue vigilando desde la app. */
-  if (dock.classList.contains("autohide") && D.fgFullFront && host.onDockEdge) return { x: 0, y: 0, width: 1, height: 1 };
+  if (dock.classList.contains("autohide") && D.fgFullFront && !shellOpen && host.onDockEdge) return { x: 0, y: 0, width: 1, height: 1 };
   if (dock.classList.contains("autohide")) return edgeRect();
   const dp = _qs.get("pos") || D.dockPos || "abajo";
   if (dp === "izquierda" || dp === "derecha") {
@@ -561,11 +575,35 @@ function addBox(rects, el, pad = 12) {
    pantalla completa lo hace parpadear. El borde se sigue vigilando desde la app y, si el juego
    suelta el ratón, la barra vuelve a mostrarse. */
 let fsHidden = false;
+/* Al traer delante un juego a pantalla completa desde la barra, se aparta al instante. Si no,
+   la barra se queda encima hasta el siguiente sondeo (1,7 s) y el juego pierde el foco y se
+   minimiza: había que insistir dos o tres veces. */
+let fsHideUntil = 0;
 function syncFsHide() {
-  const want = !!(D.fgFullFront && host.onDockEdge && $("#dock").classList.contains("autohide"));
-  if (want === fsHidden) return;
+  /* Un juego a pantalla completa pierde el foco si la barra se queda encima, aunque el usuario
+     tenga la barra fija: en ese caso también se aparta. */
+  const want = Date.now() < fsHideUntil || !!(D.fgFullFront && !shellOpen && host.onDockEdge);
+  if (want === fsHidden) return false;
   fsHidden = want;
   if (host.visible) host.visible(!want);
+  return true;
+}
+/* Aplica el cambio y rehace la zona pintable de la ventana: si solo se enseñaba la ventana,
+   se quedaba con la zona de 1×1 px de cuando el juego estaba delante y no se veía nada. */
+function syncFsHideAndShape() {
+  if (!syncFsHide()) return;
+  shape();
+  if (!fsHidden) poll1();   // datos al día (ventana maximizada o no) para salir ya, no al siguiente sondeo
+}
+function actFocus(b) {
+  if (_qs.get("mx") != null) { b.mx = _qs.get("mx"); b.my = _qs.get("my"); }
+  return act(b).then((r) => r.json().catch(() => null)).then((j) => {
+    if (j && j.full) {
+      fsHideUntil = Date.now() + 2500;
+      if (!fsHidden) { fsHidden = true; try { if (host.visible) host.visible(false); } catch {} }
+    }
+    return j;
+  }).catch(() => null);
 }
 function shape() {
   syncFsHide();
@@ -925,9 +963,9 @@ async function render() {
         stopPeek(); closePopups(); hidePreviews();
         if (!cur.wins.length) return act({ a: "launch", path: cur.launch });
         const act1 = cur.wins.find((w) => w.active);
-        if (cur.wins.length === 1 || !act1) return act({ a: "focuswin", hwnd: (act1 || cur.wins[0]).hwnd, minimize: cur.wins.length === 1 && wasActive }).then(() => setTimeout(poll1, 140));
+        if (cur.wins.length === 1 || !act1) return actFocus({ a: "focuswin", hwnd: (act1 || cur.wins[0]).hwnd, minimize: cur.wins.length === 1 && wasActive }).then(() => setTimeout(poll1, 140));
         const i = (cur.wins.indexOf(act1) + 1) % cur.wins.length;
-        act({ a: "focuswin", hwnd: cur.wins[i].hwnd }).then(() => setTimeout(poll1, 140));
+        actFocus({ a: "focuswin", hwnd: cur.wins[i].hwnd }).then(() => setTimeout(poll1, 140));
       };
       b.onauxclick = (e) => { const cur = itemData.get(b); if (e.button === 1 && cur && cur.launch) act({ a: "launch", path: cur.launch }); };
       b.ondragenter = (e) => {
@@ -950,7 +988,7 @@ async function render() {
           hidePreviews();
           tip(null);
           // sin volver a pedir la lista en el acto: el sondeo periódico ya la refresca
-          act({ a: "focuswin", hwnd: w.hwnd, notoggle: true });
+          actFocus({ a: "focuswin", hwnd: w.hwnd, notoggle: true });
           act({ a: "raisedrag" });
         }, 300);
       };
@@ -1007,7 +1045,7 @@ function showPreviews(el, it) {
     const thumb = new Image();
     thumb.onload = () => { const box = card.querySelector(".pimg"); box.innerHTML = ""; box.appendChild(thumb); };
     thumb.src = `/api/local/winthumb?hwnd=${w.hwnd}&t=${Math.floor(Date.now() / 1500)}`;
-    card.onclick = () => { hidePreviews(); act({ a: "focuswin", hwnd: w.hwnd }); };
+    card.onclick = () => { hidePreviews(); actFocus({ a: "focuswin", hwnd: w.hwnd }); };
     card.querySelector(".phead button").onclick = (e) => { e.stopPropagation(); hidePreviews(); act({ a: "closewin", hwnd: w.hwnd }); setTimeout(poll1, 250); };
     pv.appendChild(card);
   }
@@ -1135,7 +1173,7 @@ function renderSys() {
   dock.style.setProperty("--dscale", st === "integrada" ? 1 : ((D.dockSize || 100) / 100));
   const anyPop = ["#traypop", "#ctx", "#volpop", "#netpop"].some((s) => { const el = $(s); return el && (el.classList.contains("on") || el.classList.contains("out")); });
   const edgeGrace = Date.now() < dockRevealUntil;
-  const hideNow = !!(shouldAutoHide() && !dockHover && !anyPop && !edgeGrace);
+  const hideNow = !!(shouldAutoHide() && !dockHover && !anyPop && !edgeGrace && !shellOpen);
   const wasHidden = dock.classList.contains("autohide");
   dock.classList.toggle("autohide", hideNow);
   if (hideNow !== wasHidden) {
@@ -1249,13 +1287,16 @@ async function poll() {
   if (_pollBusy) return;
   _pollBusy = true;
   /* barra oculta o ventana tapada: no merece la pena sondear a ritmo normal */
-  if (document.hidden) { _pollBusy = false; setTimeout(poll, 10000); return; }
+  /* …salvo si se ha apartado por un juego: tiene que enterarse de que el juego ya no está
+     delante para volver a salir (antes se quedaba escondida hasta pulsar Windows). */
+  if (document.hidden && !fsHidden) { _pollBusy = false; setTimeout(poll, 10000); return; }
   try {
     const txt = await fetch(dockUrl()).then((r) => r.text());
     /* si nada cambió (ventanas, pines, tema…) no se vuelve a construir el DOM */
     if (txt !== _dockSig) { _dockSig = txt; D = JSON.parse(txt); render(); }
     renderSys();
     signalData();
+    syncFsHideAndShape();
   } catch {}
   _pollBusy = false;
   setTimeout(poll, 1700);
@@ -1765,12 +1806,31 @@ async function poll1() {
     if (txt !== _dockSig) { _dockSig = txt; D = JSON.parse(txt); render(); }
     renderSys();
     signalData();
+    syncFsHideAndShape();
   } catch {}
+}
+/* Cambio de ventana delante (Alt+Tab, clic, juego que entra o sale): consulta ligera y la barra
+   aparece o se aparta al momento; se repite un poco después porque Windows tarda en asentar el
+   juego (minimizarlo o devolverlo a pantalla completa). Luego, el sondeo normal. */
+let _fgSeq = 0;
+function checkFsFront(seq) {
+  const q = (_monMx != null && _monMy != null) ? `?mx=${encodeURIComponent(_monMx)}&my=${encodeURIComponent(_monMy)}` : "";
+  return fetch(`/api/local/fs_front${q}`).then((r) => r.json()).then((j) => {
+    if (seq !== _fgSeq) return;
+    D.fgFullFront = !!j.full;
+    syncFsHideAndShape();
+  }).catch(() => {});
+}
+function onFgChange() {
+  const seq = ++_fgSeq;
+  checkFsFront(seq);
+  setTimeout(() => checkFsFront(seq), 250);
+  setTimeout(() => { if (seq === _fgSeq) { checkFsFront(seq); poll1(); } }, 800);
 }
 function connectWs() {
   try {
     const ws = new WebSocket(`ws://${location.host}/api/local/ws`);
-    ws.onmessage = (ev) => { try { const m = JSON.parse(ev.data); if (m.t === "config_changed") poll1(); else if (m.t === "tray_icons") applyTrayDelta(m.items); } catch {} };
+    ws.onmessage = (ev) => { try { const m = JSON.parse(ev.data); if (m.t === "config_changed") poll1(); else if (m.t === "shell") setShellOpen(m.open); else if (m.t === "fg") onFgChange(); else if (m.t === "tray_icons") applyTrayDelta(m.items); } catch {} };
     ws.onclose = () => setTimeout(connectWs, 3000);
     ws.onerror = () => { try { ws.close(); } catch {} };
   } catch { setTimeout(connectWs, 4000); }

@@ -86,4 +86,4 @@ class DockFullscreenEdgeContract(unittest.TestCase):
 
     def test_hidden_dock_takes_no_clicks_over_fullscreen_game(self):
         dock = (ROOT / "web" / "dock" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('classList.contains("autohide") && D.fgFullFront && host.onDockEdge) return { x: 0, y: 0, width: 1, height: 1 }', dock)
+        self.assertIn('classList.contains("autohide") && D.fgFullFront && !shellOpen && host.onDockEdge) return { x: 0, y: 0, width: 1, height: 1 }', dock)

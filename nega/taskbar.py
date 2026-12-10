@@ -1388,6 +1388,31 @@ def _guard_active(now_t):
     return _guard["on"] and (now_t - _guard["beat"]) < BEAT_STALE_S
 
 
+_SHELL_UI_EXES = {"startmenuexperiencehost.exe", "searchhost.exe", "searchapp.exe", "shellexperiencehost.exe", "shellhost.exe"}
+
+
+def _shell_ui_open():
+    """True si el menú Inicio o la búsqueda de Windows tienen el foco.
+
+    Con el menú abierto el usuario quiere su barra: el vigilante no debe esconderla hasta que
+    lo cierre. Antes la escondía al instante y el menú quedaba sin barra debajo."""
+    try:
+        h = u32.GetForegroundWindow()
+        if not h:
+            return False
+        pid = wt.DWORD()
+        u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        exe = Path(_exe(pid.value) or "").name.lower()
+        if exe in _SHELL_UI_EXES:
+            return True
+        # Builds recientes: el menú corre dentro de explorer.exe como isla XAML.
+        cls = ctypes.create_unicode_buffer(64)
+        u32.GetClassNameW(h, cls, 64)
+        return exe == "explorer.exe" and cls.value in ("XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow")
+    except Exception:
+        return False
+
+
 def guard_set(on):
     if on:
         heartbeat()
@@ -1412,6 +1437,42 @@ def _fg_desc():
         return "fg=?"
 
 
+EVENT_SYSTEM_FOREGROUND = 0x0003
+_shell = {"open": False, "listeners": [], "fg_listeners": []}
+
+
+def on_foreground_change(fn):
+    """Avisa cada vez que cambia la ventana de delante (Alt+Tab, clic, juego que entra o sale)."""
+    _shell["fg_listeners"].append(fn)
+
+
+def shell_open():
+    return bool(_shell["open"])
+
+
+def on_shell_change(fn):
+    _shell["listeners"].append(fn)
+
+
+def _set_shell_open(v):
+    v = bool(v)
+    if v == _shell["open"]:
+        return
+    _shell["open"] = v
+    try:
+        _c = ctypes.create_unicode_buffer(64)
+        u32.GetClassNameW(u32.GetForegroundWindow(), _c, 64)
+        _cls = _c.value
+    except Exception:
+        _cls = "?"
+    _log(f"shell_open={int(v)} {_fg_desc()} cls={_cls}")
+    for fn in list(_shell["listeners"]):
+        try:
+            fn(v)
+        except Exception:
+            pass
+
+
 def start_guard():
     import threading
     import time as _t
@@ -1426,7 +1487,11 @@ def start_guard():
         while True:
             try:
                 now_t = _t.time()
+                peeking = False
                 if _guard_active(now_t):
+                    # Menú Inicio o búsqueda abiertos: quien sale es la barra de Nega (aviso
+                    # «shell» al Dock). Enseñar aquí la de Windows ponía las dos a la vez.
+                    _set_shell_open(_shell_ui_open())
                     peeking = now_t < _guard["peek_until"]
                     primary = explorer_tray_wnd() if peeking else None
                     for h in _trays():
@@ -1456,7 +1521,7 @@ def start_guard():
                 # de trabajo entera cada 1,5 s, pero SOLO mientras la barra está oculta por
                 # Nega. Antes se hacía siempre, también con la barra de Windows visible: cada
                 # cambio de área de trabajo movía las ventanas maximizadas (sube y baja).
-                if _guard_active(now_t) and now_t - _guard["wa_last"] >= 1.5:
+                if _guard_active(now_t) and not peeking and now_t - _guard["wa_last"] >= 1.5:
                     _guard["wa_last"] = now_t
                     release_workareas()
                 n += 1
@@ -1515,6 +1580,24 @@ def _hook_loop():
 
     proc = WinEventProc(cb)
     _hook_loop.proc = proc  # que no lo borre el recolector
+
+    # Menú Inicio, buscador o paneles de Windows delante (tecla Windows): se avisa al momento
+    # para que la barra de Nega aparezca aunque haya un juego a pantalla completa o una ventana
+    # maximizada, como hace la de Windows.
+    def fg_cb(hook, event, hwnd, id_obj, id_child, thread, ms):
+        try:
+            _set_shell_open(_shell_ui_open())
+        except Exception:
+            pass
+        for fn in list(_shell["fg_listeners"]):
+            try:
+                fn()
+            except Exception:
+                pass
+
+    fg_proc = WinEventProc(fg_cb)
+    _hook_loop.fg_proc = fg_proc
+    u32.SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, fg_proc, 0, 0, WINEVENT_OUTOFCONTEXT)
     hooks = []
     hooked_pid = [None]
 
@@ -1690,6 +1773,57 @@ def foreground_fullscreen():
         return bool(is_full)
     except Exception:
         return False
+
+
+def foreground_fullscreen_on(mon_pt=None):
+    """Como foreground_fullscreen, pero solo cuenta si el juego está en ese monitor.
+
+    Cada barra pregunta por su pantalla: un juego a pantalla completa en una no debe esconder
+    la barra de la otra."""
+    if not foreground_fullscreen():
+        return False
+    if mon_pt is None:
+        return True
+    try:
+        h = u32.GetForegroundWindow()
+        if not h:
+            return False
+        hmon = u32.MonitorFromPoint(wt.POINT(int(mon_pt[0]), int(mon_pt[1])), 2)
+        return u32.MonitorFromWindow(h, 2) == hmon
+    except Exception:
+        return False
+
+
+def window_on_monitor_of(hwnd, pt):
+    """True si la ventana está en el mismo monitor que el punto (coordenadas de la barra)."""
+    try:
+        hmon = u32.MonitorFromPoint(wt.POINT(int(pt[0]), int(pt[1])), 2)
+        return u32.MonitorFromWindow(wt.HWND(int(hwnd)), 2) == hmon
+    except Exception:
+        return True
+
+
+def is_fullscreen_window(hwnd, wait_s=0.18):
+    """True si ESA ventana ocupa su monitor entero sin bordes.
+
+    Se mira la ventana y no la de delante porque al restaurarla desde la barra el foco y el
+    tamaño tardan unos milisegundos: se reintenta un poco en vez de dar el juego por normal."""
+    import time as _t
+    deadline = _t.monotonic() + max(0.0, wait_s)
+    h = wt.HWND(int(hwnd))
+    while True:
+        try:
+            if not u32.IsWindow(h) or not u32.IsWindowVisible(h):
+                return False
+            if not u32.IsIconic(h):
+                hmon = u32.MonitorFromWindow(h, 2)
+                st, _is_max, is_full, _exe_name = _inspect_window_candidate(h, hmon, _mon_rect(hmon), h)
+                return st == "ok" and is_full
+        except Exception:
+            return False
+        if _t.monotonic() >= deadline:
+            return False
+        _t.sleep(0.03)
 
 
 def game_has_mouse():

@@ -782,6 +782,18 @@ class Server:
             self._perf = {"t0": time.time(), "http": 0, "ws": 0, "paths": {}}
         return web.json_response(out)
 
+    async def local_fs_front(self, req):
+        """Consulta ligera para la barra: ¿hay un juego a pantalla completa delante en su monitor?
+        Se pide en cada cambio de ventana para aparecer o apartarse al instante (Alt+Tab)."""
+        self.local_only(req)
+        pt = None
+        try:
+            pt = (int(float(req.query["mx"])), int(float(req.query["my"])))
+        except (KeyError, ValueError):
+            pt = None
+        full = await asyncio.get_running_loop().run_in_executor(None, taskbar.foreground_fullscreen_on, pt)
+        return web.json_response({"full": bool(full), "shell": taskbar.shell_open()})
+
     async def local_dock_edge(self, req):
         """El ratón ha tocado el borde de la barra: ¿lo tiene atrapado un juego a pantalla completa?"""
         self.local_only(req)
@@ -811,7 +823,7 @@ class Server:
             dock_fg_big = await loop.run_in_executor(None, taskbar.has_maximized_window, dock_mon_pt)
         else:
             dock_fg_big = bool(self.state.get("fgBig", False))
-        fg_full_front = await loop.run_in_executor(None, taskbar.foreground_fullscreen)
+        fg_full_front = await loop.run_in_executor(None, taskbar.foreground_fullscreen_on, dock_mon_pt)
         active = next((w for w in wins if w.get("active")), None)
         if active:
             name = Path(active["exe"]).stem.lower().replace(".root", "")
@@ -849,6 +861,7 @@ class Server:
                                   "fgBig": bool(dock_fg_big),
                                   "fgFull": bool(self.state.get("fgFull", False)),
                                   "fgFullFront": bool(fg_full_front),
+                                  "shellOpen": taskbar.shell_open(),
                                   "timers": self.timers, "activities": self.state.get("activities", []),
                                   "obs": self.state.get("obs", {}),
                                   "callTimer": bool(cfg.get("call_timer", True)),
@@ -2334,9 +2347,29 @@ class Server:
                 self.notify("No se pudo activar el inicio con Windows. Vuelve a instalar Nega y marca «Iniciar Nega con Windows».")
             self._notify_cfg()
         elif a == "focuswin":
-            await asyncio.get_running_loop().run_in_executor(
-                None, taskbar.focus, d["hwnd"], not bool(d.get("notoggle")), bool(d.get("minimize"))
+            # Un juego a pantalla completa nunca se minimiza desde la barra: al pulsarlo, Windows
+            # ya le devuelve el foco al cerrar el menú Inicio o la propia barra, y el «clic en la
+            # app activa = minimizar» lo echaba otra vez al escritorio (entraba y salía).
+            is_full = await asyncio.get_running_loop().run_in_executor(
+                None, taskbar.is_fullscreen_window, d["hwnd"], 0.0
             )
+            toggle = not bool(d.get("notoggle")) and not is_full
+            await asyncio.get_running_loop().run_in_executor(
+                None, taskbar.focus, d["hwnd"], toggle, bool(d.get("minimize")) and not is_full
+            )
+            # La barra de Nega se aparta ya si la ventana traída delante es un juego a pantalla
+            # completa: si espera al sondeo (1,7 s), se queda encima y el juego se minimiza.
+            full = await asyncio.get_running_loop().run_in_executor(
+                None, taskbar.is_fullscreen_window, d["hwnd"]
+            )
+            # Solo se aparta la barra de la pantalla donde está el juego: la del otro monitor
+            # se quedaba escondida al lanzar el juego desde ella.
+            if full and "mx" in d and "my" in d:
+                try:
+                    full = taskbar.window_on_monitor_of(d["hwnd"], (int(float(d["mx"])), int(float(d["my"]))))
+                except (TypeError, ValueError):
+                    pass
+            return web.json_response({"ok": True, "full": bool(full)})
         elif a == "raisedrag":
             # la miniatura del archivo debe quedar por encima de la barra, como en Windows
             await asyncio.get_running_loop().run_in_executor(None, taskbar.raise_drag_image)
@@ -3256,6 +3289,7 @@ class Server:
         r.add_static("/dock-static/", WEB / "dock")
         r.add_get("/api/local/dock", self.local_dock)
         r.add_get("/api/local/dock_edge", self.local_dock_edge)
+        r.add_get("/api/local/fs_front", self.local_fs_front)
         r.add_get("/api/local/visual", self.local_visual)
         r.add_post("/api/local/startup_metric", self.local_startup_metric)
         r.add_get("/api/local/startup_metrics", self.local_startup_metrics)
@@ -3637,6 +3671,13 @@ class Server:
             wol.warm()   # dato de red listo antes de que se abra el QR o conecte el móvil
         except Exception:
             pass
+        # Menú Inicio / buscador de Windows abierto o cerrado: la barra lo sabe al momento.
+        loop_ = self.loop
+        taskbar.on_shell_change(lambda v: loop_.call_soon_threadsafe(
+            lambda: loop_.create_task(self.broadcast({"t": "shell", "open": bool(v)}))))
+        # Cambio de ventana delante: la barra apartada por un juego vuelve a mirar si debe salir.
+        taskbar.on_foreground_change(lambda: loop_.call_soon_threadsafe(
+            lambda: loop_.create_task(self.broadcast({"t": "fg"}))))
         self.loop.create_task(self.ticker())
         self.loop.create_task(self._heartbeat_loop())
         self.loop.create_task(self.notif_loop())
