@@ -216,7 +216,9 @@ public class MainActivity extends Activity {
             if (u == null) return false;
             String sch = u.getScheme();
             if ("nega".equals(sch)) { openApp(handleLink(new Intent(Intent.ACTION_VIEW, u))); return true; }
-            if (u.getHost() != null && baseUrl.contains(u.getHost())) return false;
+            /* Dentro de la app solo se queda lo seguro del PC. La página de descarga va por
+               HTTP (sin aviso de certificado): se abre en el navegador del móvil. */
+            if ("https".equals(sch) && u.getHost() != null && baseUrl.contains(u.getHost())) return false;
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, u));
             } catch (Exception ignored) { }

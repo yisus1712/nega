@@ -23,6 +23,7 @@ const EN = {
   received: "Received on the PC", addBtn: "New button", edit: "Edit", done: "Done",
   power: "Power (press and hold)", lock: "Lock", screenoff: "Screen off", sleep: "Sleep", restart: "Restart",
   shutdown: "Shut down", cancel: "Cancel shutdown", thisPhone: "This phone", sens: "Speed", accel: "Acceleration",
+  androidApp: "Android app",
   trustTitle: "Remove the “not secure” warning", trustGet: "Download certificate",
   trustLead: "Nega is encrypted over your Wi-Fi, but the phone does not know its certificate and warns you. Install it once and both the warning and the “N” icon go away. It only works for addresses in your home, not for websites.",
   wolSetup: "⚡ Turn the PC on from the phone", wakePC: "Turn the PC on",
@@ -51,6 +52,7 @@ const ES = {
   holdIt: "Mantén pulsado para confirmar", download: "Descargar", del: "Borrar", cpu: "CPU", ram: "Memoria", disk: "Disco",
   battery: "Batería", uptime: "Encendido", confirmUnpair: "¿Desvincular este móvil? Necesitarás un código nuevo para volver a conectar.",
   files: "archivos", folder: "carpeta", gotIt: "Entendido", micOff: "Micrófono silenciado", reminder: "Recordatorio",
+  androidApp: "App de Android",
   trustTitle: "Quitar el aviso de seguridad", trustGet: "Descargar certificado",
   trustLead: "Nega va cifrado por tu Wi-Fi, pero el móvil no conoce su certificado y avisa. Instálalo una vez y desaparecen el aviso y el icono de «N». Solo sirve para direcciones de tu casa, no para webs de Internet.",
 };
@@ -1655,6 +1657,13 @@ if ($("#trust-help")) $("#trust-help").onclick = trustSheet;
 /* ---------- arranque ---------- */
 async function start() {
   $("#pair").classList.add("hidden");
+  /* En Android siempre hay un camino a la app: aunque ya esté vinculado, en la pestaña PC. */
+  const apkLink = $("#android-app");
+  if (apkLink) {
+    const boot = (document.querySelector('meta[name="nega-boot-port"]') || {}).content || "";
+    apkLink.style.display = isAndroid && boot ? "" : "none";
+    if (isAndroid && boot) apkLink.href = `http://${location.hostname}:${boot}/android`;
+  }
   if (!ws || ws.readyState !== 1) showSplash();
   try {
     const info = await api("/api/info").then((r) => r.json());

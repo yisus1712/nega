@@ -3539,6 +3539,7 @@ class Server:
         try:
             await self._ensure_lan_listening()
             await self._start_cam_site()
+            await self._start_bootstrap_site()
             self.lan_error = ""
             self.notify("Acceso móvil LAN HTTPS activado")
             self._notify_cfg()
@@ -3565,6 +3566,7 @@ class Server:
             try:
                 await self._ensure_lan_listening()
                 await self._start_cam_site()
+                await self._start_bootstrap_site()
                 self.lan_error = ""
                 self._notify_cfg()
                 self._lan_retry_task = None
