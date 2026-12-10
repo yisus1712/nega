@@ -1102,11 +1102,7 @@ def tap_click(tap: dict, button: str, screen_x: int | None, screen_y: int | None
     else:
         seq = [0x0201, 0x0202]          # WM_LBUTTONDOWN, WM_LBUTTONUP
         tail = 0x0400                   # NIN_SELECT
-    try:
-        if pid:
-            u32.AllowSetForegroundWindow(wt.DWORD(pid))
-    except Exception:
-        pass
+    allow = _grant_foreground(pid)
     ok = True
     if ver >= 4:
         wp = (y << 16) | x
@@ -1115,8 +1111,40 @@ def tap_click(tap: dict, button: str, screen_x: int | None, screen_y: int | None
     else:
         for m in seq:
             ok = bool(u32.PostMessageW(wt.HWND(hwnd), cb, uid, m)) and ok
-    _log(f"tap_click hwnd={hwnd} uid={uid} ver={ver} btn={'right' if right else 'left'} dbl={double} ok={ok}")
+    _log(f"tap_click hwnd={hwnd} uid={uid} ver={ver} btn={'right' if right else 'left'} dbl={double} ok={ok} allow={allow}")
     return ok
+
+
+def _grant_foreground(pid: int) -> str:
+    """Deja que la app de la bandeja ponga su menú o ventana delante, como hace Explorer.
+
+    AllowSetForegroundWindow solo funciona si quien lo llama puede poner ventanas delante, y el
+    proceso de Nega casi nunca es el de delante (lo es la barra, que es otro proceso). Cuando
+    fallaba, la app no podía traer su menú: el clic derecho no hacía nada y al rato sí (cuando
+    Windows relajaba el bloqueo). Se prueba en tres pasos y se apunta cuál funcionó."""
+    if not pid:
+        return "sin-pid"
+    try:
+        if u32.AllowSetForegroundWindow(wt.DWORD(pid)):
+            return "ok"
+        # 1) compartir la entrada con la ventana de delante (la barra de Nega): sin efectos visibles
+        fg = u32.GetForegroundWindow()
+        fg_tid = u32.GetWindowThreadProcessId(fg, None) if fg else 0
+        cur_tid = k32.GetCurrentThreadId()
+        if fg_tid and fg_tid != cur_tid and u32.AttachThreadInput(cur_tid, fg_tid, True):
+            try:
+                if u32.AllowSetForegroundWindow(wt.DWORD(pid)):
+                    return "ok-attach"
+            finally:
+                u32.AttachThreadInput(cur_tid, fg_tid, False)
+        # 2) un pulso de ALT hace a Nega «el último que recibió una tecla», como en focus()
+        from . import taskbar as _tb
+        _tb._unlock_foreground()
+        if u32.AllowSetForegroundWindow(wt.DWORD(pid)):
+            return "ok-alt"
+        return f"fallo-{ctypes.get_last_error() or k32.GetLastError()}"
+    except Exception as exc:
+        return f"err-{exc!r}"[:40]
 
 
 # Último icono real de cada app, guardado en disco: al arrancar Nega el receptor tarda unos
