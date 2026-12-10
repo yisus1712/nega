@@ -1521,7 +1521,9 @@ function closeTrayPop() {
   tp.classList.remove("on");
   tp.classList.add("out");   // mantiene su zona de la ventana mientras se desvanece
   clearTimeout(_trayOutTimer);
-  _trayOutTimer = setTimeout(() => { tp.classList.remove("out"); shape(); }, 170);
+  // la zona de la ventana se conserva un rato: encogerla y agrandarla en cada clic rápido hacía
+  // repintar la ventana entera (parpadeo). Ya invisible, no tapa nada que se vea.
+  _trayOutTimer = setTimeout(() => { tp.classList.remove("out"); shape(); }, 1200);
   shape();
 }
 let _trayPrefetchTimer = null;
@@ -1748,9 +1750,15 @@ function trayHiddenList(apps) {
   const hid = new Set((D.trayHidden || []).map((x) => String(x || "").toLowerCase()));
   return (Array.isArray(apps) ? apps : []).filter((a) => !hid.has(trayBn(a)) && !isTrayPinned(a));
 }
+let _trayGridKey = null;
 function _buildTrayGrid(apps) {
   const list = trayHiddenList(apps);
   const grid = $("#traygrid");
+  /* misma lista que ya está pintada: no se rehace. Rehacerla en cada clic volvía a cargar
+     todos los iconos y el desplegable parpadeaba al pulsar ^ varias veces. */
+  const key = JSON.stringify(list.map((a) => a.id));
+  if (key === _trayGridKey && grid.children.length) { refreshTrayImgs(grid); return; }
+  _trayGridKey = key;
   grid.innerHTML = "";
   if (!list.length) {
     $("#traypop").style.setProperty("--tcols", "5");
