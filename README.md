@@ -47,6 +47,18 @@ Si Windows pregunta por el firewall la primera vez, marca **Redes privadas**.
 - La primera visita en el navegador solo muestra cómo añadirla a inicio.
 - La **cámara** necesita HTTPS: la app abre sola una segunda dirección segura en el puerto siguiente (por defecto `8766`) con un certificado local. En iPhone hay que aceptar el aviso una vez.
 
+## App de Android (opcional)
+
+Nega tiene su propia app para Android, sin tiendas. Escanea el QR del PC, toca **Descargar la app de Android**, instala el APK y vuelve a la página para abrirla ya vinculada. La app trae su propio enlace directo, así que no hace falta instalar el certificado del PC.
+
+La app es una ventana que carga la web que sirve el PC: todo lo que cambie en Nega llega solo, sin volver a instalar el APK. Solo se recompila si cambia la app en sí:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-android.ps1 -VersionCode 2 -VersionName 1.0.1
+```
+
+Necesita JDK 17 y el SDK de Android (platforms;android-34 y build-tools;34.0.0). La clave de firma se crea sola en `datos\nega-android.jks` y no se sube: sin ella no se pueden publicar actualizaciones de la app.
+
 ## Compilar el instalador
 
 ```powershell

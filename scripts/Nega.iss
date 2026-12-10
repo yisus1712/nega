@@ -83,6 +83,9 @@ Source: "{#SourceRoot}\isla\*"; DestDir: "{app}\isla"; Excludes: "node_modules\*
 Source: "{#SourceRoot}\isla\node_modules\*"; DestDir: "{app}\isla\node_modules"; Flags: recursesubdirs createallsubdirs restartreplace
 ; Runtime Python autonomo: el instalador es autosuficiente (sin .venv, sin Python del sistema)
 Source: "{#SourceRoot}\runtime\*"; DestDir: "{app}\runtime"; Excludes: "__pycache__\*,*.pyc"; Flags: ignoreversion recursesubdirs createallsubdirs
+; App de Android: se sirve desde el PC para instalarla sin tiendas
+Source: "{#SourceRoot}\android\Nega-Android.apk"; DestDir: "{app}\android"; Flags: ignoreversion
+Source: "{#SourceRoot}\android\latest.json"; DestDir: "{app}\android"; Flags: ignoreversion
 ; La migracion se ejecuta desde {tmp}: no se instala en {app}
 Source: "{#SourceRoot}\scripts\migrate-legacy.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 

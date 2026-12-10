@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B0D10">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<title>Nega para Android</title>
+<style>
+  :root { --bg:#0B0D10; --card:#15181d; --line:rgba(255,255,255,.12); --text:#f2f5f8; --muted:#a7afb9; --accent:#3ddc97; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--text);
+    font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    padding:max(26px,env(safe-area-inset-top)) 20px max(30px,env(safe-area-inset-bottom)); }
+  main { max-width:520px; margin:0 auto; text-align:center; }
+  img.logo { width:118px; height:118px; border-radius:28px; margin:8px 0 10px; }
+  h1 { font-size:30px; letter-spacing:-.02em; margin:0 0 4px; }
+  .ver { color:var(--muted); font-size:13px; margin:0 0 22px; }
+  .lead { color:var(--muted); margin:0 0 22px; }
+  a.btn, button.btn { display:flex; align-items:center; justify-content:center; gap:10px;
+    min-height:58px; border-radius:999px; text-decoration:none; font:inherit; font-weight:700; font-size:17px;
+    border:1px solid var(--line); cursor:pointer; -webkit-tap-highlight-color:transparent; }
+  a.primary { background:var(--accent); color:#07110c; border-color:var(--accent); }
+  a.ghost { background:#22262d; color:var(--text); margin-top:12px; }
+  a:active { transform:scale(.985); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:20px; padding:16px; margin:20px 0; text-align:left; }
+  .card h2 { font-size:16px; margin:0 0 10px; }
+  .step { display:flex; gap:12px; align-items:flex-start; font-size:14px; color:var(--muted); margin:10px 0; }
+  .step b.n { width:26px; height:26px; border-radius:50%; background:var(--accent); color:#062417;
+    display:grid; place-items:center; flex:none; font-size:14px; }
+  .step b { color:var(--text); }
+  .code { font:700 30px/1 Consolas,monospace; letter-spacing:.3em; text-align:center; margin:10px 0 4px; color:var(--text); }
+  .url { font-family:Consolas,monospace; font-size:13px; word-break:break-all; color:var(--accent); text-align:center; }
+  .foot { color:var(--muted); font-size:12px; margin-top:22px; }
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="/static/icon-192.png" alt="Nega">
+  <h1>Nega para Android</h1>
+  <p class="ver">Versión __VERSION__</p>
+  <p class="lead">La app para el móvil. Es la misma Nega que ves en el navegador, sin barra de direcciones y a pantalla completa.</p>
+
+  <a class="btn primary" href="/android/Nega-Android.apk" download="Nega-Android.apk">Descargar la app</a>
+  <a class="btn ghost" id="open-app" href="nega://open?u=__APP_URL__&t=__PAIR_CODE__">Ya la tengo: abrir y vincular</a>
+
+  <section class="card">
+    <h2>Instalar y vincular (una vez)</h2>
+    <div class="step"><b class="n">1</b><span>Toca <b>Descargar la app</b> y espera a que se baje el archivo <b>Nega-Android.apk</b>.</span></div>
+    <div class="step"><b class="n">2</b><span>Abre la descarga. Si Android avisa, permite <b>instalar apps de esta fuente</b> y toca <b>Instalar</b>.</span></div>
+    <div class="step"><b class="n">3</b><span>Vuelve a esta página y toca <b>«Ya la tengo: abrir y vincular»</b>. La app se abre ya emparejada.</span></div>
+  </section>
+
+  <p class="url">__APP_URL__</p>
+  <p class="code">__PAIR_CODE__</p>
+  <p class="foot">Solo la primera vez. Si te pide la dirección o el código, son los que ves aquí. La app carga la web de tu PC: lo que cambie en Nega llega solo, sin volver a instalar nada.</p>
+</main>
+<script>
+  /* Si la app ya está instalada, el botón nega:// la abre. Si el móvil no tiene la app,
+     el navegador no hace nada: por eso lleva el texto de «Ya la tengo». */
+  const code = "__PAIR_CODE__";
+  document.querySelectorAll(".code").forEach(function (el) {
+    if (code.length === 6) el.textContent = code.slice(0, 3) + " " + code.slice(3);
+  });
+</script>
+</body>
+</html>

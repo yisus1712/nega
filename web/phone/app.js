@@ -82,7 +82,9 @@ let bootCam = /[#&]cam=1/.test(location.hash);   /* hay que leerlo antes de limp
   if (m) { token = m[1]; LS.set("token", token); history.replaceState(null, "", "/"); }
 })();
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+/* La app de Android carga la web con ?app=1: dentro de ella ya es una app, no un navegador. */
+const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches
+  || /[?&]app=1(&|$)/.test(location.search);
 const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 /* En el móvil la app no se usa hasta estar en la pantalla de inicio (como app).
    En un PC se deja pasar: ahí es solo una vista previa. */
@@ -327,6 +329,16 @@ function showInstall() {
   const trustBtn = $("#install-trust"), retryBtn = $("#install-retry");
   if (trustBtn) trustBtn.style.display = "none";
   if (retryBtn) retryBtn.style.display = "none";
+  /* App de Android: se descarga por HTTP (sin aviso de certificado) desde la página del APK. */
+  const apkBtn = $("#install-apk");
+  if (apkBtn) {
+    const boot = (document.querySelector('meta[name="nega-boot-port"]') || {}).content || "";
+    apkBtn.style.display = isAndroid && boot ? "" : "none";
+    if (isAndroid && boot) {
+      apkBtn.href = `http://${location.hostname}:${boot}/android`;
+      $("#install-apk-txt").textContent = en ? "Get the Android app" : "Descargar la app de Android";
+    }
+  }
   if (isAndroid && trustBtn && secureUrl() && !installPrompt) {
     const onHttps = location.protocol === "https:";
     trustBtn.style.display = "";

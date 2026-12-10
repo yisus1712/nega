@@ -23,6 +23,9 @@ from .store import SAFE_MACRO_PRESETS, Store
 from . import __version__ as VERSION
 
 WEB = Path(__file__).resolve().parent.parent / "web"
+ROOT = WEB.parent
+ANDROID_APK = ROOT / "android" / "Nega-Android.apk"
+ANDROID_META = ROOT / "android" / "latest.json"
 CODE_TTL = 300
 _LOCAL_CSP = (
     "default-src 'self'; "
@@ -327,11 +330,56 @@ class Server:
 
     # ---------- páginas ----------
     async def page_phone(self, req):
-        """Página del móvil. Lleva dentro el puerto seguro para poder ofrecer la dirección HTTPS."""
+        """Página del móvil. Lleva dentro los puertos para ofrecer la dirección segura y el APK."""
         html = (WEB / "phone" / "index.html").read_text(encoding="utf-8")
-        html = html.replace("__LAN_PORT__", str(self.lan_port))
+        html = (html.replace("__LAN_PORT__", str(self.lan_port))
+                    .replace("__BOOT_PORT__", str(self.bootstrap_port)))
         return web.Response(text=html, content_type="text/html", headers={
             "Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
+
+    def android_version(self):
+        """Versión del APK que hay en android\\."""
+        try:
+            return str(json.loads(ANDROID_META.read_text(encoding="utf-8-sig")).get("versionName") or "1.0.0")
+        except Exception:
+            return "1.0.0"
+
+    async def page_android(self, req):
+        """Página para bajar la app de Android. Se abre desde la pantalla de instalar del móvil."""
+        page = WEB / "phone" / "android.html"
+        if not page.is_file():
+            raise web.HTTPNotFound()
+        host = self.ips[0] if self.ips else req.host
+        html = (page.read_text(encoding="utf-8")
+                .replace("__PAIR_CODE__", self.current_code())
+                .replace("__APP_URL__", f"https://{host}:{self.lan_port}/")
+                .replace("__VERSION__", self.android_version()))
+        return web.Response(text=html, content_type="text/html", headers={
+            "Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+    async def page_android_apk(self, req):
+        if not ANDROID_APK.is_file():
+            raise web.HTTPNotFound(text="Todavía no hay app de Android compilada")
+        return web.FileResponse(ANDROID_APK, headers={
+            "Content-Type": "application/vnd.android.package-archive",
+            "Content-Disposition": 'attachment; filename="Nega-Android.apk"',
+            "Cache-Control": "no-store"})
+
+    async def api_android_latest(self, req):
+        """La app mira aquí si hay una versión nueva del APK."""
+        if not ANDROID_APK.is_file():
+            return web.json_response({"versionCode": 0, "versionName": "", "apk": ""},
+                                     headers={"Cache-Control": "no-store"})
+        meta = {}
+        try:
+            meta = json.loads(ANDROID_META.read_text(encoding="utf-8-sig"))
+        except Exception:
+            meta = {}
+        meta.setdefault("versionCode", 1)
+        meta.setdefault("versionName", "1.0.0")
+        meta["apk"] = "/android/Nega-Android.apk"
+        meta["version"] = VERSION
+        return web.json_response(meta, headers={"Cache-Control": "no-store"})
 
     async def page_ca_profile(self, req):
         """Perfil de iPhone con la autoridad local (quita el aviso de sitio no seguro)."""
@@ -3289,6 +3337,9 @@ class Server:
         r.add_static("/static/", WEB / "phone")
         r.add_get("/nega.mobileconfig", self.page_ca_profile)
         r.add_get("/nega-ca.crt", self.page_ca_cert)
+        r.add_get("/android", self.page_android)
+        r.add_get("/android/Nega-Android.apk", self.page_android_apk)
+        r.add_get("/api/android/latest", self.api_android_latest)
         r.add_get("/panel", self.page_panel)
         r.add_get("/island", self.page_island)
         r.add_get("/dock", self.page_dock)
@@ -3386,6 +3437,9 @@ class Server:
         r.add_get("/nega.mobileconfig", self.page_ca_profile)
         r.add_get("/nega-ca.crt", self.page_ca_cert)
         r.add_get("/ca-fingerprint", self.page_ca_fingerprint)
+        r.add_get("/android", self.page_android)
+        r.add_get("/android/Nega-Android.apk", self.page_android_apk)
+        r.add_static("/static/", WEB / "phone")
         return app
 
     def lan_app(self):
@@ -3413,6 +3467,9 @@ class Server:
         r.add_static("/static/", WEB / "phone")
         r.add_get("/nega.mobileconfig", self.page_ca_profile)
         r.add_get("/nega-ca.crt", self.page_ca_cert)
+        r.add_get("/android", self.page_android)
+        r.add_get("/android/Nega-Android.apk", self.page_android_apk)
+        r.add_get("/api/android/latest", self.api_android_latest)
         r.add_post("/api/pair", self.api_pair)
         r.add_get("/api/info", self.api_info)
         r.add_get("/ws", self.api_ws)
