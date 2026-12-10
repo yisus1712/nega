@@ -185,8 +185,12 @@
   .sys.trayic .ph { border-radius: 5px; background: #2a2d33; display: grid; place-items: center; font-weight: 700; font-size: 10px; }
   .sys.trayic .tbadge { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: #ff453a; }
   .traypop { --tcols: 5; width: calc(var(--tcols) * 36px + (var(--tcols) - 1) * 4px + 16px); padding: 8px; border-radius: 12px; }
-  .traypop.on  { animation: popin .18s cubic-bezier(.22, 1, .36, 1); }
-  .traypop.out { animation: popout .14s ease-in both; pointer-events: none; }
+  /* Con transiciones (no animaciones de entrada/salida): si se pulsa ^ dos veces seguidas, el
+     desplegable da la vuelta desde donde está en vez de saltar y parpadear. */
+  .pop.traypop { display: flex; opacity: 0; transform: translateY(6px); visibility: hidden; pointer-events: none;
+    transition: opacity .14s ease-in, transform .14s ease-in, visibility 0s linear .14s; }
+  .pop.traypop.on { opacity: 1; transform: none; visibility: visible; pointer-events: auto; animation: none;
+    transition: opacity .18s cubic-bezier(.22, 1, .36, 1), transform .18s cubic-bezier(.22, 1, .36, 1), visibility 0s; }
   @keyframes popout { to { opacity: 0; transform: translateY(6px); } }
   .traygrid { display: grid; grid-template-columns: repeat(var(--tcols), 36px); grid-auto-rows: 36px; gap: 4px; max-height: calc(4 * 36px + 3 * 4px); overflow-y: auto; scrollbar-width: none; }
   .traygrid::-webkit-scrollbar { display: none; }
@@ -1510,14 +1514,14 @@ $("#vol").onauxclick = (e) => { if (e.button === 1) act({ a: "mute" }).then(poll
 $("#vol").addEventListener("wheel", (e) => { e.preventDefault(); const v = Math.max(0, Math.min(100, ((D.audio || {}).volume || 0) + (e.deltaY < 0 ? 4 : -4))); D.audio = { ...(D.audio || {}), volume: v }; act({ a: "volume", v }); tip($("#vol"), volText()); }, { passive: false });
 
 /* ---------- iconos ocultos (^): espejo nativo de Windows 11 ---------- */
+let _trayOutTimer = 0;
 function closeTrayPop() {
   const tp = $("#traypop");
   if (!tp.classList.contains("on")) return;
   tp.classList.remove("on");
-  tp.classList.add("out");
-  const done = () => { tp.classList.remove("out"); tp.style.display = ""; shape(); };
-  tp.addEventListener("animationend", done, { once: true });
-  setTimeout(done, 180); // fallback
+  tp.classList.add("out");   // mantiene su zona de la ventana mientras se desvanece
+  clearTimeout(_trayOutTimer);
+  _trayOutTimer = setTimeout(() => { tp.classList.remove("out"); shape(); }, 170);
   shape();
 }
 let _trayPrefetchTimer = null;
@@ -1781,6 +1785,7 @@ function positionTrayPop() {
     tp.style.bottom = Math.max(64, Math.round(innerHeight - tr.top + 8)) + "px";
   }
   if (!wasOn) {
+    clearTimeout(_trayOutTimer);
     tp.classList.remove("out");
     tp.classList.add("on");
   }
