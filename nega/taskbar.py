@@ -1765,6 +1765,11 @@ def foreground_fullscreen():
         h = u32.GetForegroundWindow()
         if not h:
             return _still_fullscreen()
+        # La barra o la isla de Nega delante = el usuario la está usando (clic en un icono tras la
+        # tecla Windows): el vídeo/juego de detrás ya no está delante. Antes contaba como «de paso»
+        # y la barra se apartaba en mitad del clic, así que el clic no cambiaba de aplicación.
+        if _is_nega_window(h):
+            return False
         hmon = u32.MonitorFromWindow(h, 2)
         st, _is_max, is_full, _exe_name = _inspect_window_candidate(h, hmon, _mon_rect(hmon), h)
         if st != "ok":
@@ -1786,6 +1791,11 @@ def foreground_fullscreen_on(mon_pt=None):
         return True
     try:
         h = u32.GetForegroundWindow()
+        # Si lo de delante es algo de paso (el buscador, la barra de otro monitor), el monitor
+        # que cuenta es el de la ventana a pantalla completa, no el de lo de paso: si no, un
+        # vídeo en el monitor 1 escondía la barra del monitor 2 al pulsarla.
+        if _last_full_fg[0] and h != _last_full_fg[0]:
+            h = _last_full_fg[0]
         if not h:
             return False
         hmon = u32.MonitorFromPoint(wt.POINT(int(mon_pt[0]), int(mon_pt[1])), 2)
@@ -1931,6 +1941,18 @@ def foreground_info(mon_pt=None):
 # juego sigue ahí: se mantiene «pantalla completa» en vez de enseñar la isla un instante y volver
 # a ocultarla, que es lo que la hacía parpadear encima del juego.
 _last_full_fg = [0]
+
+
+def _is_nega_window(h):
+    """True si la ventana es de Nega (barra, isla, Inicio: el Electron se llama Nega.exe)."""
+    try:
+        pid = wt.DWORD()
+        u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        if pid.value == os.getpid():
+            return True
+        return Path(_exe(pid.value) or "").name.lower() == "nega.exe"
+    except Exception:
+        return False
 
 
 def _still_fullscreen():

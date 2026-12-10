@@ -583,10 +583,19 @@ let fsHidden = false;
    la barra se queda encima hasta el siguiente sondeo (1,7 s) y el juego pierde el foco y se
    minimiza: había que insistir dos o tres veces. */
 let fsHideUntil = 0;
+/* Mientras se pulsa en la barra no se aparta: al hacer clic tras la tecla Windows con un vídeo a
+   pantalla completa, el menú Inicio se cierra en el mismo instante y la barra se escondía entre
+   el pulsar y el soltar, así que el clic no llegaba a cambiar de aplicación. */
+let dockPressUntil = 0;
+document.addEventListener("pointerdown", () => {
+  dockPressUntil = Date.now() + 1200;
+  setTimeout(() => { if (Date.now() >= dockPressUntil) syncFsHideAndShape(); }, 1250);
+}, true);
 function syncFsHide() {
   /* Un juego a pantalla completa pierde el foco si la barra se queda encima, aunque el usuario
      tenga la barra fija: en ese caso también se aparta. */
-  const want = Date.now() < fsHideUntil || !!(D.fgFullFront && !shellOpen && host.onDockEdge);
+  const pressing = Date.now() < dockPressUntil;
+  const want = Date.now() < fsHideUntil || !!(D.fgFullFront && !shellOpen && host.onDockEdge && !pressing);
   if (want === fsHidden) return false;
   fsHidden = want;
   if (host.visible) host.visible(!want);
