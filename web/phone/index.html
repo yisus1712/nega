@@ -13,6 +13,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Nega</title>
+<meta name="nega-lan-port" content="__LAN_PORT__">
 <link rel="manifest" id="manifest" href="/app.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/static/icon-192.png" sizes="192x192" type="image/png">
@@ -77,6 +78,8 @@ if ("caches" in window) {
   <div id="install-body"></div>
   <div class="pills">
     <button class="pill light" id="install-native"><svg viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span id="install-native-txt">Instalar Nega</span></button>
+    <button class="pill light" id="install-trust" style="display:none"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span id="install-trust-txt">Dejar que Chrome instale Nega</span></button>
+    <button class="pill" id="install-retry" style="display:none"><span id="install-retry-txt">Ya lo he instalado</span></button>
     <button class="pill" id="install-browser" style="display:none"><span id="install-browser-txt">Usar en el navegador</span></button>
   </div>
   <p class="foot" id="install-foot"></p>

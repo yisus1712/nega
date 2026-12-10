@@ -327,7 +327,11 @@ class Server:
 
     # ---------- páginas ----------
     async def page_phone(self, req):
-        return web.FileResponse(WEB / "phone" / "index.html", headers={"Cache-Control": "no-cache"})
+        """Página del móvil. Lleva dentro el puerto seguro para poder ofrecer la dirección HTTPS."""
+        html = (WEB / "phone" / "index.html").read_text(encoding="utf-8")
+        html = html.replace("__LAN_PORT__", str(self.lan_port))
+        return web.Response(text=html, content_type="text/html", headers={
+            "Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
 
     async def page_ca_profile(self, req):
         """Perfil de iPhone con la autoridad local (quita el aviso de sitio no seguro)."""

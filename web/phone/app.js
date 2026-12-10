@@ -87,6 +87,25 @@ const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navig
 /* En el móvil la app no se usa hasta estar en la pantalla de inicio (como app).
    En un PC se deja pasar: ahí es solo una vista previa. */
 const isAndroid = /Android/i.test(navigator.userAgent);
+/* Dirección segura del PC (HTTPS). Chrome solo deja instalar Nega desde ahí. */
+function secureUrl() {
+  const m = document.querySelector('meta[name="nega-lan-port"]');
+  const p = m ? m.getAttribute("content") : "";
+  return p && /^\d+$/.test(p) ? `https://${location.hostname}:${p}/` : "";
+}
+/* ¿El móvil ya se fía del certificado del PC? Se prueba con una imagen: si el
+   certificado no está instalado, la imagen no llega. */
+function certTrusted(cb) {
+  const url = secureUrl();
+  if (!url) { cb(false); return; }
+  let done = false;
+  const finish = (ok) => { if (!done) { done = true; cb(ok); } };
+  const img = new Image();
+  img.onload = () => finish(true);
+  img.onerror = () => finish(false);
+  img.src = url + "static/icon-192.png?trust=" + Date.now();
+  setTimeout(() => finish(false), 2600);
+}
 /* En Android, Chrome solo deja «Instalar» si el móvil se fía del certificado del PC. Si no, solo
    ofrece un acceso directo que se abre en Chrome… y volvía a esta misma pantalla para siempre.
    En Android se puede elegir usarla en el navegador, y se recuerda (el acceso directo comparte
@@ -263,7 +282,11 @@ $("#pair-scan").onclick = () => sheet(lang === "en"
      <div class="step"><b class="n">3</b>Toca el enlace amarillo. Nega se abre ya vinculado.</div></div>`);
 /* Primera vez: solo la pantalla de añadir a inicio. El código va después, ya abierta como app. */
 let installPrompt = null;
-addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; });
+addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault(); installPrompt = e;
+  /* si el aviso llega con la pantalla de instalar abierta, se repinta con «Instalar» */
+  if ($("#install") && !$("#install").classList.contains("hidden")) showInstall();
+});
 
 function showInstall() {
   hideSplash();
@@ -282,9 +305,12 @@ function showInstall() {
   const codeHtml = codeTxt
     ? `<div class="codebox"><b>${codeTxt}</b><span>${en ? "Type this code the first time you open Nega from its icon." : "Escribe este código la primera vez que abras Nega desde su icono."}</span></div>`
     : "";
+  /* En Android por HTTP los pasos del menú no sirven: primero hay que entrar por la
+     dirección segura. Ahí solo se enseña el botón que lleva a ella. */
+  const httpAndroid = isAndroid && location.protocol !== "https:";
   $("#install-body").innerHTML =
     `<p class="sub">${en ? "To use Nega on your phone you have to add it to the Home Screen first. Then open it from its icon: full screen, like an app." : "Para usar Nega en el móvil hay que ponerla antes en la pantalla de inicio. Después ábrela desde su icono: a pantalla completa, como una app."}</p>` +
-    `<div class="steps">${steps.map((s, i) => `<div class="step"><b class="n">${i + 1}</b>${s}</div>`).join("")}</div>` +
+    (httpAndroid ? "" : `<div class="steps">${steps.map((s, i) => `<div class="step"><b class="n">${i + 1}</b>${s}</div>`).join("")}</div>`) +
     codeHtml;
   $("#install-native-txt").textContent = en ? "Install Nega" : "Instalar Nega";
   $("#install-foot").textContent = en
@@ -296,13 +322,35 @@ function showInstall() {
     br.style.display = isAndroid ? "" : "none";
     $("#install-browser-txt").textContent = en ? "Use it in the browser" : "Usar en el navegador";
   }
-  if (isAndroid) {
-    /* el certificado del PC se sirve también aquí: tras instalarlo (Ajustes → Seguridad →
-       Cifrado y credenciales → Instalar un certificado → Certificado de CA) Chrome ya deja instalar */
-    const trustUrl = location.protocol === "https:" ? "/nega-ca.crt" : "";
-    $("#install-foot").innerHTML = "<span>" + (en
-      ? `If Chrome says <b>"This app can't be installed"</b>, your phone doesn't trust this PC yet. You can use Nega in the browser (it works the same, and the shortcut opens it directly)${trustUrl ? `, or <a href="${trustUrl}">download the PC's certificate</a> and install it in Settings → Security → Encryption & credentials → Install a certificate → CA certificate to have it as an app` : ""}.`
-      : `Si Chrome dice <b>«Esta aplicación no se puede instalar»</b>, es que tu móvil aún no se fía de este PC. Puedes usar Nega en el navegador (funciona igual, y el acceso directo ya entra directo)${trustUrl ? ` o <a href="${trustUrl}">descargar el certificado del PC</a> e instalarlo en Ajustes → Seguridad → Cifrado y credenciales → Instalar un certificado → Certificado de CA para tenerla como app` : ""}.`) + "</span>";
+  /* Android: Chrome solo instala si el móvil se fía del certificado del PC. Un solo
+     botón lleva al arreglo; si ya se fía, se dice qué falta (menú ⋮ → Instalar). */
+  const trustBtn = $("#install-trust"), retryBtn = $("#install-retry");
+  if (trustBtn) trustBtn.style.display = "none";
+  if (retryBtn) retryBtn.style.display = "none";
+  if (isAndroid && trustBtn && secureUrl() && !installPrompt) {
+    const onHttps = location.protocol === "https:";
+    trustBtn.style.display = "";
+    trustBtn.dataset.action = onHttps ? "trust" : "secure";
+    $("#install-trust-txt").textContent = onHttps
+      ? (en ? "Let Chrome install Nega" : "Dejar que Chrome instale Nega")
+      : (en ? "Open the secure address" : "Abrir la dirección segura");
+    if (onHttps) retryBtn.style.display = "";
+    /* el pie es una fila flex: el texto y las negritas van dentro de un solo span */
+    $("#install-foot").innerHTML = "<span>" + (onHttps
+      ? (en
+        ? "Chrome says <b>“This app can’t be installed”</b>? Your phone does not trust this PC yet. Tap the button: it takes a minute and you only do it once."
+        : "¿Chrome dice <b>«Esta aplicación no se puede instalar»</b>? Tu móvil aún no se fía de este PC. Toca el botón: es un minuto y solo se hace una vez.")
+      : (en
+        ? "You are on the unencrypted address. Chrome only installs Nega from the secure address of your PC."
+        : "Estás en la dirección sin cifrar. Chrome solo instala Nega desde la dirección segura de tu PC.")) + "</span>";
+    if (onHttps) certTrusted((ok) => {
+      if (!ok || installPrompt) return;
+      trustBtn.style.display = "none";
+      retryBtn.style.display = "none";
+      $("#install-foot").innerHTML = "<span>" + (en
+        ? "Your phone trusts this PC now. Open the browser menu <b>⋮</b> and tap <b>Install app</b>."
+        : "Tu móvil ya se fía de este PC. Abre el menú del navegador <b>⋮</b> y toca <b>Instalar aplicación</b>.") + "</span>";
+    });
   }
 }
 $("#install-browser").onclick = () => {
@@ -310,6 +358,11 @@ $("#install-browser").onclick = () => {
   /* con el código del QR, en Android ya se vinculó al abrir: recargar entra con la sesión */
   location.replace("/");
 };
+if ($("#install-trust")) $("#install-trust").onclick = () => {
+  if ($("#install-trust").dataset.action === "secure") location.href = secureUrl();
+  else trustSheet();
+};
+if ($("#install-retry")) $("#install-retry").onclick = () => location.reload();
 
 function showPair() {
   hideSplash();
@@ -1562,21 +1615,28 @@ const TRUST_STEPS = {
       "If Nega is already on your home screen, remove it and add it again to get the logo."],
   },
   android: {
-    es: ["Toca «Descargar certificado».",
-      "Ajustes → Seguridad → Más ajustes → Cifrado y credenciales → Instalar un certificado → Certificado de CA → elige «Nega.crt».",
-      "Vuelve a abrir Nega."],
-    en: ["Tap “Download certificate”.",
-      "Settings → Security → More settings → Encryption & credentials → Install a certificate → CA certificate → pick “Nega.crt”.",
-      "Open Nega again."],
+    es: ["Toca «Descargar certificado» y espera a que acabe la descarga.",
+      "Abre Ajustes → Seguridad → Cifrado y credenciales. En Samsung: Biometría y seguridad.",
+      "Toca Instalar un certificado → Certificado de CA y elige «Nega.crt».",
+      "Toca «Instalar de todas formas» y pon tu PIN o patrón.",
+      "Vuelve a Nega, toca «Ya lo he instalado» y luego menú ⋮ → Instalar aplicación."],
+    en: ["Tap “Download certificate” and wait for the download to finish.",
+      "Open Settings → Security → Encryption & credentials. On Samsung: Biometrics and security.",
+      "Tap Install a certificate → CA certificate and pick “Nega.crt”.",
+      "Tap “Install anyway” and enter your PIN or pattern.",
+      "Go back to Nega, tap “I already installed it”, then menu ⋮ → Install app."],
   },
 };
 function trustSheet() {
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const en = lang === "en";
   const steps = TRUST_STEPS[ios ? "ios" : "android"][en ? "en" : "es"];
-  sheet(`<h3>${esc(t("trustTitle"))}</h3><p>${esc(t("trustLead"))}</p>` +
-    `<div class="steps">${steps.map((x, i) => `<div class="step"><b class="n">${i + 1}</b>${esc(x)}</div>`).join("")}</div>` +
-    `<a class="btnlink" href="${ios ? "/nega.mobileconfig" : "/nega-ca.crt"}" target="_blank" rel="noopener" style="margin:12px 0">${esc(t("trustGet"))}</a>`);
+  const lead = ios ? t("trustLead") : (en
+    ? "Chrome installs Nega only if your phone trusts the certificate of your PC. Install it once: it only works for your home network, never for websites."
+    : "Chrome solo instala Nega si tu móvil se fía del certificado de tu PC. Instálalo una vez: solo sirve para tu red de casa, nunca para webs de Internet.");
+  sheet(`<h3>${esc(ios ? t("trustTitle") : (en ? "Let Chrome install Nega" : "Dejar que Chrome instale Nega"))}</h3><p>${esc(lead)}</p>` +
+    `<a class="btnlink" href="${ios ? "/nega.mobileconfig" : "/nega-ca.crt"}" target="_blank" rel="noopener" style="margin:2px 0 16px">${esc(t("trustGet"))}</a>` +
+    `<div class="steps">${steps.map((x, i) => `<div class="step"><b class="n">${i + 1}</b>${esc(x)}</div>`).join("")}</div>`);
 }
 if ($("#trust-help")) $("#trust-help").onclick = trustSheet;
 
