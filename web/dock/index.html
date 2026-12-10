@@ -751,8 +751,13 @@ function holdForNativeMenu() {
 }
 window.addEventListener("focus", () => releaseNativeMenu(false));
 
+/* Leer los iconos ocultos obliga a NEGA a despertar un instante el desplegable de Windows, que
+   se lleva el foco y lo devuelve enseguida. Esa pérdida de foco es nuestra: no debe cerrar el
+   menú recién abierto (se cerraba y la respuesta de la lectura lo volvía a abrir: parpadeo). */
+let _trayReadUntil = 0;
 window.addEventListener("blur", () => {
   if (nativeMenuHold) return;
+  if (Date.now() < _trayReadUntil) return;
   // al traer la app de destino al frente, la barra pierde el foco: no debe esconderse
   // mientras haya un archivo en la mano
   if (fileDragActive()) return;
@@ -1532,9 +1537,11 @@ $("#tray").onmouseenter = () => {
   // Prefetch en background cuando el usuario apunta al botón, para que el click sea instantáneo
   clearTimeout(_trayPrefetchTimer);
   _trayPrefetchTimer = setTimeout(() => {
+    _trayReadUntil = Date.now() + 4000;
     fetch("/api/local/trayapps").then((x) => x.json()).then((apps) => {
+      _trayReadUntil = Date.now() + 300;
       if (Array.isArray(apps)) _trayCache = apps;
-    }).catch(() => {});
+    }).catch(() => { _trayReadUntil = Date.now() + 300; });
   }, 80); // esperar 80ms para no disparar con hover rápidos de paso
 };
 $("#tray").onmouseleave = () => { tip(null); clearTimeout(_trayPrefetchTimer); };
@@ -1713,12 +1720,16 @@ async function renderTrayPop() {
 
   // Con caché: mostrar de inmediato sin esperar al fetch. Si la caché no trae ningún oculto,
   // se espera a la lectura real en vez de enseñar «No hay iconos ocultos» que puede ser falso.
+  let opened = false;
   if (_trayCache && !wasAlreadyVisible && trayHiddenList(_trayCache).length) {
     _buildTrayGrid(_trayCache);
     positionTrayPop();
+    opened = true;
   }
 
+  _trayReadUntil = Date.now() + 4000;
   const apps = await fetch("/api/local/trayapps").then((x) => x.json()).catch(() => null);
+  _trayReadUntil = Date.now() + 300;   // margen para que Windows devuelva el foco
   if (reqId !== trayReqId) return; // petición cancelada
   if (apps === null) {             // error de red: lo último conocido, si no se abrió ya
     if (!tp.classList.contains("on") && _trayCache) { _buildTrayGrid(_trayCache); positionTrayPop(); }
@@ -1739,8 +1750,8 @@ async function renderTrayPop() {
     if (newKey !== oldKey) {
       setTimeout(() => { if (tp.classList.contains("on")) _buildTrayGrid(apps); }, 190);
     }
-  } else {
-    // Primera vez sin caché: mostrar ahora
+  } else if (!opened) {
+    // Primera vez sin caché: mostrar ahora (si se abrió con la caché y luego se cerró, no se reabre)
     _buildTrayGrid(apps);
     positionTrayPop();
   }
