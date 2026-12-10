@@ -1050,6 +1050,7 @@ def _apply_tap(items: list[dict], remember: bool = True) -> list[dict]:
         if m and m["png"]:
             with _CACHE_LOCK:
                 _ICON_PNG_CACHE[iid] = m["png"]
+            _remember_icon(it.get("bn") or "", m["png"])
             it["hasLiveIcon"] = True
             it["iconRev"] = m["irev"]
             if m["tip"]:
@@ -1116,6 +1117,50 @@ def tap_click(tap: dict, button: str, screen_x: int | None, screen_y: int | None
             ok = bool(u32.PostMessageW(wt.HWND(hwnd), cb, uid, m)) and ok
     _log(f"tap_click hwnd={hwnd} uid={uid} ver={ver} btn={'right' if right else 'left'} dbl={double} ok={ok}")
     return ok
+
+
+# Último icono real de cada app, guardado en disco: al arrancar Nega el receptor tarda unos
+# segundos en recibir los iconos y mientras tanto se veía el icono del programa (EarTrumpet
+# salía con su trompeta amarilla en vez del altavoz). Así se enseña el último que tuvo.
+_LAST_ICON_DIR = DATA_DIR / "iconos-bandeja"
+_LAST_ICON_SAVED: dict[str, tuple[int, float]] = {}
+
+
+def _last_icon_path(bn: str):
+    import re as _re
+    safe = _re.sub(r"[^a-z0-9._-]", "_", str(bn or "").lower())[:80]
+    return _LAST_ICON_DIR / f"{safe}.png" if safe else None
+
+
+def _remember_icon(bn: str, png: bytes) -> None:
+    if not bn or not png:
+        return
+    h = hash(png)
+    now = time.monotonic()
+    prev = _LAST_ICON_SAVED.get(bn)
+    if prev and (prev[0] == h or now - prev[1] < 20.0):
+        return
+    _LAST_ICON_SAVED[bn] = (h, now)
+    try:
+        path = _last_icon_path(bn)
+        if path is None:
+            return
+        _LAST_ICON_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(png)
+        tmp.replace(path)
+    except Exception:
+        pass
+
+
+def get_last_icon_png(bn: str) -> bytes | None:
+    try:
+        path = _last_icon_path(bn)
+        if path is not None and path.is_file():
+            return path.read_bytes()
+    except Exception:
+        pass
+    return None
 
 
 def get_tray_icon_png(item_id: str) -> bytes | None:

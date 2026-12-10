@@ -1194,6 +1194,10 @@ class Server:
                 return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "no-store"})
         bn = req.query.get("bn", "").lower()
         sys_tgt = req.query.get("sys", "").lower()
+        if bn and bn != "nega.exe" and not sys_tgt:
+            png = tray_native.get_last_icon_png(bn)
+            if png:
+                return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "no-store"})
         if sys_tgt == "nega" or bn == "nega.exe":
             ic_path = WEB / "phone" / "icon-192.png"
             if ic_path.is_file():
