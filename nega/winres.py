@@ -184,9 +184,28 @@ def _marca(exe):
     return Path(exe).parent / MARCA
 
 
+def _firma(exe):
+    """Tamaño y fecha del exe: si cambian, hay que volver a mirarlo."""
+    st = Path(exe).stat()
+    return f"{st.st_size}:{st.st_mtime_ns}"
+
+
+def listo(exe, ico=None):
+    """¿Este mismo archivo ya está preparado? No abre el exe (200 MB al arrancar)."""
+    try:
+        if ico and not Path(ico).is_file():
+            return False
+        marca = _marca(exe)
+        if not marca.exists():
+            return False
+        return marca.read_text(encoding="utf-8").strip() == _firma(exe)
+    except Exception:
+        return False
+
+
 def necesita(exe, ico=None):
     """¿Hay que tocar todavía este ejecutable?"""
-    return has_version(exe) or (bool(ico) and not _marca(exe).exists())
+    return has_version(exe) or (bool(ico) and not listo(exe, ico))
 
 
 def preparar(exe, ico=None):
@@ -195,11 +214,13 @@ def preparar(exe, ico=None):
     try:
         if has_version(exe):
             hecho = strip(exe) or hecho
-        if ico and not _marca(exe).exists():
+        if ico:
+            # Se llama solo cuando la firma no cuadra: el exe es nuevo o es el primer
+            # arranque. El icono se vuelve a poner y se apunta la firma nueva.
             if set_icon(exe, ico):
                 hecho = True
                 try:
-                    _marca(exe).write_text("1", encoding="utf-8")
+                    _marca(exe).write_text(_firma(exe), encoding="utf-8")
                 except Exception:
                     pass
     except Exception:

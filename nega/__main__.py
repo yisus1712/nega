@@ -27,16 +27,41 @@ def _electron_bin(root):
     alias = dist / "Nega.exe"
     try:
         if exe.is_file():
-            if alias.exists():
-                alias.unlink()
-            os.link(exe, alias)
             # sin la descripción que trae electron.exe («Electron»), el Administrador de
             # tareas usa el nombre del archivo: Nega.exe
             try:
                 from . import winres
                 ico = alias.parents[4] / "nega.ico"
-                if ico.is_file() and winres.necesita(alias, ico):
+            except Exception:
+                winres, ico = None, None
+            # Copia ya preparada y más nueva que electron.exe: no se toca.
+            # Cambiarle el icono separa Nega.exe de electron.exe (Windows reescribe el archivo),
+            # así que recrear el enlace en cada arranque obligaba a reescribir 250 MB en frío:
+            # eso eran los 30 s de antes de la isla.
+            try:
+                if (winres and ico and ico.is_file() and alias.is_file()
+                        and alias.stat().st_mtime_ns >= exe.stat().st_mtime_ns
+                        and winres.listo(alias, ico)):
+                    _boot_log("exe isla listo (ya estaba)")
+                    return alias
+            except Exception:
+                pass
+            # Enlace duro para que la isla salga como Nega.exe y no como electron.exe.
+            mismo = False
+            try:
+                mismo = alias.exists() and os.path.samefile(alias, exe)
+            except Exception:
+                mismo = False
+            if not mismo:
+                if alias.exists():
+                    alias.unlink()
+                os.link(exe, alias)
+            _boot_log("exe isla: enlace")
+            try:
+                # listo() mira una firma pequeña: no abre el exe de 200 MB en cada arranque.
+                if winres and ico and ico.is_file() and not winres.listo(alias, ico) and winres.necesita(alias, ico):
                     winres.preparar(alias, ico)
+                    _boot_log("exe isla: recursos")
             except Exception:
                 pass
             return alias
@@ -217,6 +242,7 @@ def main():
         _boot_cfg = _BootStore().config or {}
     except Exception:
         _boot_cfg = {}
+    _boot_log("ajustes leídos")
     try:
         _port_boot = int(args.puerto or _boot_cfg.get("port") or 8765)
     except Exception:
@@ -245,12 +271,15 @@ def main():
         print("Nega ya está abierto.")
         return
 
+    _boot_log("mutex listo")
+
     # Abrir la isla AQUÍ: es lo último que se ve al entrar a Windows y lo primero que hay que
     # tener listo. Antes se abría después de cargar el servidor y de registrar los atajos.
     _isla_proc = None
     _exe_boot = None
     if not args.isla_clasica:
         _exe_boot = _electron_bin(root)
+        _boot_log("exe isla listo")
         if _exe_boot.exists():
             try:
                 _isla_proc = _spawn_island(_exe_boot, root, _port_boot, _boot_cfg, args)
