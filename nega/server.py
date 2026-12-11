@@ -843,8 +843,10 @@ class Server:
             pt = (int(float(req.query["mx"])), int(float(req.query["my"])))
         except (KeyError, ValueError):
             pt = None
-        full = await asyncio.get_running_loop().run_in_executor(None, taskbar.foreground_fullscreen_on, pt)
-        return web.json_response({"full": bool(full), "shell": taskbar.shell_open()})
+        loop = asyncio.get_running_loop()
+        full = await loop.run_in_executor(None, taskbar.foreground_fullscreen_on, pt)
+        big = await loop.run_in_executor(None, taskbar.has_maximized_window, pt)
+        return web.json_response({"full": bool(full), "big": bool(big), "shell": taskbar.shell_open()})
 
     async def local_dock_edge(self, req):
         """El ratón ha tocado el borde de la barra: ¿lo tiene atrapado un juego a pantalla completa?"""
@@ -884,6 +886,7 @@ class Server:
         else:
             dock_fg_big = bool(self.state.get("fgBig", False))
         fg_full_front = await loop.run_in_executor(None, taskbar.foreground_fullscreen_on, dock_mon_pt)
+        fg_full_video = await loop.run_in_executor(None, taskbar.foreground_video_full, dock_mon_pt)
         active = next((w for w in wins if w.get("active")), None)
         if active:
             name = Path(active["exe"]).stem.lower().replace(".root", "")
@@ -921,6 +924,7 @@ class Server:
                                   "fgBig": bool(dock_fg_big),
                                   "fgFull": bool(self.state.get("fgFull", False)),
                                   "fgFullFront": bool(fg_full_front),
+                                  "fgFullVideo": bool(fg_full_video),
                                   "shellOpen": taskbar.shell_open(),
                                   "timers": self.timers, "activities": self.state.get("activities", []),
                                   "obs": self.state.get("obs", {}),
@@ -3183,6 +3187,12 @@ class Server:
                 self.state["fgBig"] = big
                 self.state["fgFull"] = full
                 self.state["fgExe"] = fg_exe
+                # Aviso inmediato: maximizar o restaurar una ventana no cambia la ventana de
+                # delante, así que sin esto la isla y la barra esperaban al siguiente sondeo.
+                _fgsig = (bool(big), bool(full), fg_exe)
+                if _fgsig != getattr(self, "_fg_sig", None):
+                    self._fg_sig = _fgsig
+                    await self.broadcast({"t": "fg", "big": bool(big), "full": bool(full), "exe": fg_exe})
                 if cfg.get("nightlight_warn", True) and fg_exe.lower() in (
                     "photoshop.exe", "lightroom.exe", "afterfx.exe", "premiere.exe",
                     "adobe premiere pro.exe", "resolve.exe", "blender.exe", "krita.exe", "gimp-2.10.exe"

@@ -527,7 +527,24 @@ function setShellOpen(v) {
   } else if (!hasDockHoverOrPopup()) scheduleDockHide(260);
   shape();
 }
-const shouldAutoHide = () => D.dockAutohideMode === "always" || (D.dockAutohideMode !== "off" && !!(D.dockAutohide && D.fgBig));
+/* Vídeo a pantalla completa (navegador o reproductor): se aparta igual que una ventana
+   maximizada, con la animación de CSS. Un juego a pantalla completa sigue el camino rápido. */
+const softFull = () => !!(D.fgFullFront && D.fgFullVideo);
+const shouldAutoHide = () => D.dockAutohideMode === "always" || (D.dockAutohideMode !== "off" && !!(D.dockAutohide && (D.fgBig || softFull())));
+/* Aplica el apartado con la clase (animación de 0,26 s), no ocultando la ventana de golpe.
+   Solo actúa cuando el estado cambia (maximizar o restaurar): si el usuario saca la barra
+   con el borde, el sondeo no se la vuelve a esconder a los 0,42 s. */
+let _autoSig = null;
+function syncAutoHide() {
+  const want = shouldAutoHide();
+  if (want === _autoSig) return false;
+  _autoSig = want;
+  const el = $("#dock");
+  if (!want) { el.classList.remove("autohide"); return true; }
+  if (dockHover || hasDockHoverOrPopup()) return false;
+  el.classList.add("autohide");
+  return true;
+}
 const edgeRect = () => {
   const dp = _qs.get("pos") || D.dockPos || "abajo";
   if (dp === "izquierda") return { x: 0, y: 0, width: 8, height: innerHeight };
@@ -540,7 +557,7 @@ function dockRect() {
   /* barra escondida con un juego a pantalla completa delante: la franja del borde no recoge
      clics. Si la recogía, al disparar con el ratón en el borde el clic iba a la barra, la barra
      pasaba al frente y el juego soltaba el ratón. El borde se sigue vigilando desde la app. */
-  if (dock.classList.contains("autohide") && D.fgFullFront && !shellOpen && host.onDockEdge) return { x: 0, y: 0, width: 1, height: 1 };
+  if (dock.classList.contains("autohide") && D.fgFullFront && !softFull() && !shellOpen && host.onDockEdge) return { x: 0, y: 0, width: 1, height: 1 };
   if (dock.classList.contains("autohide")) return edgeRect();
   const dp = _qs.get("pos") || D.dockPos || "abajo";
   if (dp === "izquierda" || dp === "derecha") {
@@ -595,7 +612,7 @@ function syncFsHide() {
   /* Un juego a pantalla completa pierde el foco si la barra se queda encima, aunque el usuario
      tenga la barra fija: en ese caso también se aparta. */
   const pressing = Date.now() < dockPressUntil;
-  const want = Date.now() < fsHideUntil || !!(D.fgFullFront && !shellOpen && host.onDockEdge && !pressing);
+  const want = (Date.now() < fsHideUntil && !softFull()) || !!(D.fgFullFront && !softFull() && !shellOpen && host.onDockEdge && !pressing);
   if (want === fsHidden) return false;
   fsHidden = want;
   if (host.visible) host.visible(!want);
@@ -604,9 +621,11 @@ function syncFsHide() {
 /* Aplica el cambio y rehace la zona pintable de la ventana: si solo se enseñaba la ventana,
    se quedaba con la zona de 1×1 px de cuando el juego estaba delante y no se veía nada. */
 function syncFsHideAndShape() {
-  if (!syncFsHide()) return;
+  const fs = syncFsHide();
+  const ah = syncAutoHide();
+  if (!fs && !ah) return;
   shape();
-  if (!fsHidden) poll1();   // datos al día (ventana maximizada o no) para salir ya, no al siguiente sondeo
+  if (fs && !fsHidden) poll1();   // datos al día (ventana maximizada o no) para salir ya, no al siguiente sondeo
 }
 function actFocus(b) {
   if (_qs.get("mx") != null) { b.mx = _qs.get("mx"); b.my = _qs.get("my"); }
@@ -655,7 +674,14 @@ function hasDockHoverOrPopup() {
   return $("#dock").matches(":hover") || $("#dock-edge").matches(":hover") || overPop;
 }
 function revealDock() {
+  /* Si alguien vuelve a sacar la barra justo después de esconderla, se apunta quién: es
+     la medida que dice si el rebote viene del borde, del ratón o de otro aviso. */
+  if (_lastHideAt && Date.now() - _lastHideAt < 600 && Date.now() - _lastTraceAt > 300) {
+    _lastTraceAt = Date.now();
+    try { act({ a: "diag", msg: "reveal_after_hide " + (new Error().stack || "").split("\n").slice(1, 4).join(" | ").slice(0, 200) }); } catch {}
+  }
   clearTimeout(dockHideTimer);
+  _lastRevealAt = Date.now();
   dockRevealUntil = Math.max(dockRevealUntil, Date.now() + 420);
   const was = !dockHover;
   dockHover = true;
@@ -668,9 +694,15 @@ function scheduleDockHide(delayMs = 340) {
   clearTimeout(dockHideTimer);
   const wait = Math.max(delayMs, dockRevealUntil - Date.now());
   dockHideTimer = setTimeout(() => {
-    if (hasDockHoverOrPopup()) return;
+    /* El borde sigue avisando mientras el ratón está en la franja de abajo: no se esconde
+       hasta que deja de avisar, aunque el cursor no toque la barra. */
+    if (hasDockHoverOrPopup() || Date.now() < dockRevealUntil) {
+      if (Date.now() < dockRevealUntil) scheduleDockHide(120);
+      return;
+    }
     dockHover = false;
     if (shouldAutoHide()) {
+      _lastHideAt = Date.now();
       $("#dock").classList.add("autohide");
       setTimeout(shape, 280);
     }
@@ -683,12 +715,16 @@ $("#dock").addEventListener("mousemove", (e) => {
   archTargetMix = 1;
   wakeMag();
 });
-$("#dock").addEventListener("mouseenter", () => edgeReveal());
+
 /* Con un juego a pantalla completa delante que tiene el ratón atrapado (moviendo la cámara) el
    borde no despliega la barra: al mirar hacia abajo el ratón llegaba al borde y la barra saltaba
    encima de la partida. Si el juego suelta el ratón (menús, al morir) sí se despliega. Se
    pregunta en el momento, porque el estado cambia al instante. */
 let edgeAsking = false;
+let _lastRevealAt = 0;
+let _lastAsk = "-";
+let _lastHideAt = 0;
+let _lastTraceAt = 0;
 /* Apunta en taskbar.log (como mucho una vez cada 5 s) el estado de la barra cuando el borde no
    la saca, para poder ver la causa si vuelve a pasar. */
 let _edgeLogAt = 0;
@@ -696,15 +732,19 @@ function logEdgeStuck(why) {
   if (Date.now() - _edgeLogAt < 5000) return;
   _edgeLogAt = Date.now();
   try {
-    act({ a: "diag", msg: `dock ${why} fsHidden=${fsHidden} fgFullFront=${!!D.fgFullFront} fgBig=${!!D.fgBig} autohide=${$("#dock").classList.contains("autohide")} shell=${shellOpen} hideUntil=${Math.max(0, fsHideUntil - Date.now())} pollAge=${Date.now() - _pollOkAt} busy=${_pollBusy} hidden=${document.hidden}` });
+    act({ a: "diag", msg: `dock ${why} fsHidden=${fsHidden} fgFullFront=${!!D.fgFullFront} fgBig=${!!D.fgBig} autohide=${$("#dock").classList.contains("autohide")} shell=${shellOpen} hideUntil=${Math.max(0, fsHideUntil - Date.now())} pollAge=${Date.now() - _pollOkAt} busy=${_pollBusy} hidden=${document.hidden} hover=${dockHover} ask=${edgeAsking} block=${_lastAsk} revAgo=${_lastRevealAt ? Date.now() - _lastRevealAt : -1}` });
   } catch {}
 }
 const edgeReveal = () => {
   if (!$("#dock").classList.contains("autohide")) { revealDock(); return; }
   if (edgeAsking) return;
   edgeAsking = true;
+  /* Si la petición se queda colgada, la marca no puede quedarse puesta: antes, una sola
+     respuesta que no llegaba dejaba el borde muerto hasta recargar la barra. */
+  const tmo = setTimeout(() => { edgeAsking = false; }, 2000);
   fetch("/api/local/dock_edge").then((r) => r.json())
     .then((j) => {
+      _lastAsk = String(!!(j && j.block));
       if (!j || !j.block) {
         /* El servidor acaba de mirar en vivo y no hay nada a pantalla completa en esta pantalla
            con el ratón: manda esa respuesta, no la última que trajo el sondeo. Si el dato guardado
@@ -716,11 +756,10 @@ const edgeReveal = () => {
         revealDock();
       }
     })
-    .catch(() => { if (fsHidden && host.visible) { fsHidden = false; host.visible(true); } revealDock(); })
-    .finally(() => setTimeout(() => { edgeAsking = false; }, 120));
+    .catch(() => { _lastAsk = "err"; if (fsHidden && host.visible) { fsHidden = false; host.visible(true); } revealDock(); })
+    .finally(() => { clearTimeout(tmo); setTimeout(() => { edgeAsking = false; }, 120); });
 };
-$("#dock-edge").addEventListener("mouseenter", edgeReveal);
-$("#dock-edge").addEventListener("pointerenter", edgeReveal);
+
 /* Al arrastrar un archivo no llegan los eventos del ratón: sin esto la barra no se desplegaba
    y no se podía llegar a los iconos con el archivo en la mano. */
 $("#dock").addEventListener("dragleave", (e) => {
@@ -739,13 +778,15 @@ $("#dock-edge").addEventListener("dragover", (e) => {
   if ($("#dock").classList.contains("autohide")) revealDock();
   else dockRevealUntil = Math.max(dockRevealUntil, Date.now() + 600);
 });
-$("#dock-edge").addEventListener("mousemove", edgeReveal);
 $("#dock-edge").addEventListener("mouseleave", () => scheduleDockHide(360));
 if (host.onDockEdge) host.onDockEdge((inside) => {
   if (inside) {
     edgeReveal();
     // medio segundo después la barra debería estar fuera: si no, se apunta por qué
-    setTimeout(() => { if (fsHidden || $("#dock").classList.contains("autohide")) logEdgeStuck("borde_sin_barra"); }, 700);
+    setTimeout(() => {
+      if (!(fsHidden || $("#dock").classList.contains("autohide"))) return;
+      logEdgeStuck("borde_sin_barra");
+    }, 700);
   }
   else if (!hasDockHoverOrPopup()) scheduleDockHide(200);
 });
@@ -1901,6 +1942,7 @@ function checkFsFront(seq) {
   return fetch(`/api/local/fs_front${q}`).then((r) => r.json()).then((j) => {
     if (seq !== _fgSeq) return;
     D.fgFullFront = !!j.full;
+    if (typeof j.big === "boolean") D.fgBig = j.big;
     syncFsHideAndShape();
   }).catch(() => {});
 }

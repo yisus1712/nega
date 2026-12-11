@@ -1836,6 +1836,16 @@ def is_fullscreen_window(hwnd, wait_s=0.18):
         _t.sleep(0.03)
 
 
+# Navegadores y reproductores: en un vídeo a pantalla completa no encierran el ratón, así que
+# el borde debe sacar la barra como con cualquier ventana maximizada. Un juego a pantalla
+# completa sí puede encerrarlo y ahí el borde no debe saltar encima de la partida.
+_VIDEO_FULL_EXES = {
+    "brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "vivaldi.exe",
+    "iexplore.exe", "vlc.exe", "mpc-hc64.exe", "mpc-hc.exe", "mpv.exe", "wmplayer.exe",
+    "spotify.exe",
+}
+
+
 def game_has_mouse():
     """True si un juego (o vídeo) a pantalla completa delante tiene el ratón «atrapado»: la
     ventana de delante ocupa su monitor entero y el puntero está encerrado en él (ClipCursor,
@@ -1845,6 +1855,17 @@ def game_has_mouse():
     try:
         if not foreground_fullscreen():
             return False
+        # Un vídeo a pantalla completa (YouTube, VLC…) no atrapa el ratón: el borde debe
+        # desplegar la barra. Antes se bloqueaba solo porque el puntero estaba en el mismo
+        # monitor y la barra no salía nunca mientras durase el vídeo.
+        try:
+            _h = u32.GetForegroundWindow()
+            _p = wt.DWORD()
+            u32.GetWindowThreadProcessId(_h, ctypes.byref(_p))
+            if Path(_exe(_p.value) or "").name.lower() in _VIDEO_FULL_EXES:
+                return False
+        except Exception:
+            pass
         # Como hace Windows con su barra: con un juego o vídeo a pantalla completa delante, el
         # borde de ESE monitor no saca la barra nunca. Muchos juegos en pantalla completa
         # exclusiva no encierran el ratón (ClipCursor) y, con dos monitores, la barra salía
@@ -1863,6 +1884,23 @@ def game_has_mouse():
             return True
         mon = _mon_rect(u32.MonitorFromWindow(u32.GetForegroundWindow(), 2))
         return mon == (vx, vy, vr, vb)
+    except Exception:
+        return False
+
+
+def foreground_video_full(mon_pt=None):
+    """True si lo que hay a pantalla completa delante es un navegador o un reproductor de
+    vídeo, no un juego. En ese caso la barra se aparta con la animación normal, como una
+    ventana maximizada, y el borde sigue pudiendo sacarla."""
+    try:
+        if not foreground_fullscreen_on(mon_pt):
+            return False
+        h = u32.GetForegroundWindow()
+        if _last_full_fg[0] and h != _last_full_fg[0]:
+            h = _last_full_fg[0]
+        p = wt.DWORD()
+        u32.GetWindowThreadProcessId(h, ctypes.byref(p))
+        return Path(_exe(p.value) or "").name.lower() in _VIDEO_FULL_EXES
     except Exception:
         return False
 

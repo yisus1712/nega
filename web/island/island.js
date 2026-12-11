@@ -686,6 +686,12 @@ function connectWs() {
       try {
         const msg = JSON.parse(ev.data);
         if (msg.t === "config_changed" || msg.t === "notif") poll1();
+        else if (msg.t === "fg") {
+          if (typeof msg.big === "boolean") S.fgBig = msg.big;
+          if (typeof msg.full === "boolean") S.fgFull = msg.full;
+          if (typeof msg.exe === "string") S.fgExe = msg.exe;
+          apply();
+        }
       } catch {}
     };
     ws.onclose = () => setTimeout(connectWs, 3000);
@@ -717,6 +723,23 @@ function clockStr(d) {
   const o = { hour: "2-digit", minute: "2-digit" };
   if (S.clock24 === "12") o.hour12 = true; else if (S.clock24 === "24") o.hour12 = false;
   return d.toLocaleTimeString([], o);
+}
+/* Al maximizar (o con un vídeo a pantalla completa) la isla se apaga con la misma animación
+   que la barra, no de golpe. En un juego a pantalla completa se oculta al instante, como antes. */
+let _islandHideTimer = null;
+function setIslandWinVisible(v, soft) {
+  if (v) {
+    if (_islandHideTimer) { clearTimeout(_islandHideTimer); _islandHideTimer = null; }
+    host.visible(true);
+    return;
+  }
+  if (!soft) {
+    if (_islandHideTimer) { clearTimeout(_islandHideTimer); _islandHideTimer = null; }
+    host.visible(false);
+    return;
+  }
+  if (_islandHideTimer) return;
+  _islandHideTimer = setTimeout(() => { _islandHideTimer = null; host.visible(false); }, 200);
 }
 function apply() {
   if (Date.now() < lyricsLockUntil && lyricsLockVal !== null) S.lyrics = lyricsLockVal;
@@ -825,7 +848,9 @@ function apply() {
   const fsNow = S.hideInFullscreen !== false && !!S.fgFull;
   const toastOk = toastLiveEarly && !fsNow;
   if (hideFs && !toastOk && open) setOpen(false);
-  host.visible(S.island !== false && (!hideFs || toastOk) && (!sh.hideMax || toastOk || open));
+  const videoFs = !!(S.fgFull && /^(brave|chrome|msedge|firefox|opera|vivaldi|iexplore|vlc|mpc-hc|mpv|wmplayer|spotify)(\.exe)?$/i.test(String(S.fgExe || "")));
+  const softHide = !!((S.fgBig && !S.fgFull) || videoFs);
+  setIslandWinVisible(S.island !== false && (!hideFs || toastOk) && (!sh.hideMax || toastOk || open), softHide);
   island.classList.toggle("hud-acc-dark", S.hudBgStyle === "acento" && isBrightRgb(hexToRgb(S.accent || "#eef3f8")));
   const hid = new Set(S.tabsHidden || []);
   $$("#tabs button[data-tab]").forEach((b) => { if (b.dataset.tab !== "settings") b.style.display = hid.has(b.dataset.tab) ? "none" : ""; });

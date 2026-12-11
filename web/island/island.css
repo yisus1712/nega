@@ -25,7 +25,7 @@ input:focus { border-color: rgba(var(--lg-rgb), .52); }
   width: 210px; height: 34px; background: var(--bg);
   border-radius: 0 0 18px 18px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0), inset 0 0 0 1px var(--edge);
-  transition: width .5s var(--spring), height .5s var(--spring), border-radius .45s var(--spring), box-shadow .3s, top .4s var(--spring);
+  transition: width .5s var(--spring), height .5s var(--spring), border-radius .45s var(--spring), box-shadow .3s, top .4s var(--spring), opacity .2s ease;
   overflow: visible;
 }
 body.pos-izquierda #island { left: 14px; transform: none; }

@@ -15,6 +15,9 @@ const arg = (name, def) => {
 const rawPort = Number.parseInt(arg("port", "8765"), 10);
 const PORT = String(Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535 ? rawPort : 8765);
 const BASE = `http://127.0.0.1:${PORT}`;
+// Sello de arranque: cambia la URL de la isla y de la barra para que Electron no sirva
+// la página vieja de su caché después de instalar una versión nueva.
+const BOOT_V = Date.now();
 const ALLOW_DEVTOOLS = process.argv.includes("--devtools");
 const ALLOWED_POS = new Set(["centro", "izquierda", "derecha", "centro-izq", "centro-der", "borde_izq", "borde_der"]);
 const ALLOWED_TABS = new Set(["notifs", "music", "media", "shelf", "clip", "widgets", "controls", "phone", "activity", "calls", "launcher", "remind", "settings", "last"]);
@@ -209,13 +212,13 @@ function makeIslandWindow(disp) {
   w._label = "isla";
   postMetric(w._wid, w._label, "created");
   placeWinOn(w, disp);
-  w.loadURL(`${BASE}/island?mx=${scPt.x}&my=${scPt.y}&wid=${encodeURIComponent(w._wid)}`);
+  w.loadURL(`${BASE}/island?mx=${scPt.x}&my=${scPt.y}&wid=${encodeURIComponent(w._wid)}&v=${BOOT_V}`);
   // No se muestra aqui: se muestra cuando la pagina avisa de que tiene datos ("data").
   w.webContents.on("did-finish-load", () => markReady(w, "dom"));
   w.webContents.on("did-fail-load", () => setTimeout(() => {
     try {
       const [mx, my] = String(w._monKey || "").split(",");
-      const qs = mx && my ? `?mx=${encodeURIComponent(mx)}&my=${encodeURIComponent(my)}` : "";
+      const qs = mx && my ? `?mx=${encodeURIComponent(mx)}&my=${encodeURIComponent(my)}&v=${BOOT_V}` : `?v=${BOOT_V}`;
       w.loadURL(`${BASE}/island${qs}`);
     } catch {}
   }, 150));
@@ -314,7 +317,7 @@ function createDocks() {
     d.setAlwaysOnTop(!dockBelow, dockBelow ? "normal" : "screen-saver");
     if (contentProt) d.setContentProtection(true);
     d.setShape([{ x: 0, y: 0, width: 1, height: 1 }]);
-    const dockUrl = `${BASE}/dock?mx=${scPt.x}&my=${scPt.y}&pos=${encodeURIComponent(dockPos)}&wid=${encodeURIComponent(d._wid)}`;
+    const dockUrl = `${BASE}/dock?mx=${scPt.x}&my=${scPt.y}&pos=${encodeURIComponent(dockPos)}&wid=${encodeURIComponent(d._wid)}&v=${BOOT_V}`;
     d.loadURL(dockUrl);
     // No se muestra aqui: se muestra cuando el renderer avisa de que tiene datos ("data").
     d.webContents.on("did-finish-load", () => markReady(d, "dom"));
@@ -772,6 +775,8 @@ app.whenReady().then(async () => {
             d.webContents.send("dock-edge", true);
           }
         } else if (inBand) {
+          /* Dentro de la franja pero sin tocar el borde: no se fuerza la barra. Si el ratón
+             sube desde la barra, debe quedarse escondida sin volver a salir. */
           dockRevealed.set(d, true);
         } else if (dockRevealed.get(d)) {
           dockRevealed.set(d, false);
