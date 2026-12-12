@@ -3,6 +3,11 @@ const { app, BrowserWindow, ipcMain, screen, nativeImage, Tray, Menu, session } 
 const fs = require("fs");
 const path = require("path");
 
+// Una sola página de Nega (isla, barras, ajustes) comparte un único proceso de renderer: mismo
+// origen, mismo sitio. Sin esto Electron abre un renderer por ventana y cada uno cuesta su propia
+// memoria. Medido con 3 ventanas del mismo origen: 3 renderers de 75+76+77 MB contra 1 de 85 MB.
+app.commandLine.appendSwitch("process-per-site");
+
 // Perfil de Electron aparte para una copia de pruebas (NEGA_ISLA_USERDATA).
 try {
   if (process.env.NEGA_ISLA_USERDATA) app.setPath("userData", process.env.NEGA_ISLA_USERDATA);
