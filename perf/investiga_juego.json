@@ -1,0 +1,204 @@
+{
+  "label": "investiga_juego",
+  "note": "juego jaxe a pantalla completa, isla y barras ocultas",
+  "seconds": 61.6,
+  "interval": 2.0,
+  "started": "2026-12-12 12:05:29",
+  "per_cat": {
+    "TOTAL": {
+      "cpu_mean": 20.388,
+      "cpu_median": 11.805,
+      "cpu_max": 59.36,
+      "cpu_p95": 41.85,
+      "uss_mean": 254.2,
+      "uss_max": 256.5,
+      "rss_mean": 492.8,
+      "priv_mean": 904.9,
+      "pids": [
+        0
+      ]
+    },
+    "backend": {
+      "cpu_mean": 3.679,
+      "cpu_median": 2.285,
+      "cpu_max": 11.42,
+      "cpu_p95": 9.13,
+      "uss_mean": 29.7,
+      "uss_max": 43.7,
+      "rss_mean": 48.5,
+      "priv_mean": 231.2,
+      "pids": [
+        8596,
+        14712
+      ]
+    },
+    "electron_gpu": {
+      "cpu_mean": 3.811,
+      "cpu_median": 0.0,
+      "cpu_max": 34.98,
+      "cpu_p95": 16.4,
+      "uss_mean": 52.6,
+      "uss_max": 53.3,
+      "rss_mean": 79.4,
+      "priv_mean": 183.2,
+      "pids": [
+        4856
+      ]
+    },
+    "electron_main": {
+      "cpu_mean": 0.557,
+      "cpu_median": 0.0,
+      "cpu_max": 3.04,
+      "cpu_p95": 2.28,
+      "uss_mean": 28.9,
+      "uss_max": 29.4,
+      "rss_mean": 75.8,
+      "priv_mean": 51.0,
+      "pids": [
+        12172
+      ]
+    },
+    "electron_renderer": {
+      "cpu_mean": 2.794,
+      "cpu_median": 0.0,
+      "cpu_max": 28.03,
+      "cpu_p95": 20.55,
+      "uss_mean": 35.0,
+      "uss_max": 40.1,
+      "rss_mean": 72.5,
+      "priv_mean": 59.6,
+      "pids": [
+        7604,
+        17484,
+        17692
+      ]
+    },
+    "electron_utility": {
+      "cpu_mean": 0.253,
+      "cpu_median": 0.0,
+      "cpu_max": 1.52,
+      "cpu_p95": 0.76,
+      "uss_mean": 3.5,
+      "uss_max": 3.5,
+      "rss_mean": 14.6,
+      "priv_mean": 14.3,
+      "pids": [
+        4268
+      ]
+    },
+    "watchdog": {
+      "cpu_mean": 0.025,
+      "cpu_median": 0.0,
+      "cpu_max": 0.76,
+      "cpu_p95": 0.0,
+      "uss_mean": 4.9,
+      "uss_max": 4.9,
+      "rss_mean": 8.5,
+      "priv_mean": 15.3,
+      "pids": [
+        12400
+      ]
+    }
+  },
+  "per_proc": {
+    "4268 electron_utility": {
+      "cpu_mean": 0.253,
+      "cpu_max": 1.52,
+      "uss_mean": 3.5
+    },
+    "4856 electron_gpu": {
+      "cpu_mean": 3.811,
+      "cpu_max": 34.98,
+      "uss_mean": 52.6
+    },
+    "7604 electron_renderer": {
+      "cpu_mean": 1.201,
+      "cpu_max": 14.06,
+      "uss_mean": 34.1
+    },
+    "8596 backend": {
+      "cpu_mean": 7.206,
+      "cpu_max": 11.42,
+      "uss_mean": 43.5
+    },
+    "12172 electron_main": {
+      "cpu_mean": 0.557,
+      "cpu_max": 3.04,
+      "uss_mean": 28.9
+    },
+    "12400 watchdog": {
+      "cpu_mean": 0.025,
+      "cpu_max": 0.76,
+      "uss_mean": 4.9
+    },
+    "14712 backend": {
+      "cpu_mean": 0.152,
+      "cpu_max": 0.76,
+      "uss_mean": 16.0
+    },
+    "17484 electron_renderer": {
+      "cpu_mean": 7.156,
+      "cpu_max": 28.03,
+      "uss_mean": 37.8
+    },
+    "17692 electron_renderer": {
+      "cpu_mean": 0.025,
+      "cpu_max": 0.76,
+      "uss_mean": 33.0
+    }
+  },
+  "http_requests": -1645,
+  "http_per_min": -1601.5,
+  "ws_messages": -132,
+  "ws_per_min": -128.5,
+  "top_paths": [
+    {
+      "p": "GET /api/local/dock",
+      "n": 72
+    },
+    {
+      "p": "GET /api/local/state",
+      "n": 29
+    },
+    {
+      "p": "GET /api/local/trayapps",
+      "n": 14
+    },
+    {
+      "p": "POST /api/local/traytap",
+      "n": 12
+    }
+  ],
+  "ram_samples_total": [
+    256.5,
+    254.5,
+    254.0,
+    254.8,
+    253.3,
+    253.8,
+    253.3,
+    253.7,
+    253.1,
+    253.5,
+    252.6,
+    252.6,
+    252.7,
+    253.8,
+    253.7,
+    256.3,
+    254.2,
+    253.9,
+    254.1,
+    254.1,
+    254.2,
+    254.4,
+    254.2,
+    254.6,
+    254.4,
+    254.5,
+    254.8,
+    255.2,
+    255.2,
+    255.3
+  ]
+}
