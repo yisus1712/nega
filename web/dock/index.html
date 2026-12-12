@@ -596,6 +596,9 @@ function addBox(rects, el, pad = 12) {
    pantalla completa lo hace parpadear. El borde se sigue vigilando desde la app y, si el juego
    suelta el ratón, la barra vuelve a mostrarse. */
 let fsHidden = false;
+/* Un momento después de que el borde saque la barra no se vuelve a esconder: la respuesta del
+   borde se mira en vivo y manda sobre el dato guardado del sondeo. */
+let edgeGraceUntil = 0;
 /* Al traer delante un juego a pantalla completa desde la barra, se aparta al instante. Si no,
    la barra se queda encima hasta el siguiente sondeo (1,7 s) y el juego pierde el foco y se
    minimiza: había que insistir dos o tres veces. */
@@ -612,7 +615,7 @@ function syncFsHide() {
   /* Un juego a pantalla completa pierde el foco si la barra se queda encima, aunque el usuario
      tenga la barra fija: en ese caso también se aparta. */
   const pressing = Date.now() < dockPressUntil;
-  const want = (Date.now() < fsHideUntil && !softFull()) || !!(D.fgFullFront && !softFull() && !shellOpen && host.onDockEdge && !pressing);
+  const want = (Date.now() < fsHideUntil && !softFull()) || !!(D.fgFullFront && !softFull() && !shellOpen && host.onDockEdge && !pressing && Date.now() >= edgeGraceUntil);
   if (want === fsHidden) return false;
   fsHidden = want;
   if (host.visible) host.visible(!want);
@@ -736,7 +739,10 @@ function logEdgeStuck(why) {
   } catch {}
 }
 const edgeReveal = () => {
-  if (!$("#dock").classList.contains("autohide")) { revealDock(); return; }
+  /* Ventana escondida por un juego o un vídeo (fsHidden): la clase autohide puede no estar
+     puesta y esta salida temprana dejaba el borde muerto. Con la ventana oculta se pregunta
+     siempre, que el servidor mira en vivo si de verdad hay pantalla completa delante. */
+  if (!$("#dock").classList.contains("autohide") && !fsHidden) { revealDock(); return; }
   if (edgeAsking) return;
   edgeAsking = true;
   /* Si la petición se queda colgada, la marca no puede quedarse puesta: antes, una sola
@@ -751,7 +757,7 @@ const edgeReveal = () => {
            se había quedado viejo (al salir de un vídeo con Esc no cambia la ventana de delante),
            la barra salía y se volvía a esconder al instante. */
         if (D.fgFullFront || fsHidden) logEdgeStuck("edge_ok_pero_oculta");
-        D.fgFullFront = false; fsHideUntil = 0;
+        D.fgFullFront = false; fsHideUntil = 0; edgeGraceUntil = Date.now() + 1500;
         if (fsHidden && host.visible) { fsHidden = false; host.visible(true); }
         revealDock();
       }

@@ -2001,6 +2001,14 @@ def _still_fullscreen():
         if not u32.IsWindow(h) or not u32.IsWindowVisible(h) or u32.IsIconic(h):
             _last_full_fg[0] = 0
             return False
+        # Una ventana oculta por el compositor (DWM) sigue siendo «visible» para Windows y puede
+        # conservar el rectángulo de cuando estaba a pantalla completa. Si no se descarta, una
+        # ventana vieja (el vídeo que ya se cerró) seguía contando como pantalla completa mientras
+        # el foco estaba en algo de paso (menú Inicio, buscador, la barra) y la barra no salía.
+        cloaked = wt.DWORD()
+        if dwm.DwmGetWindowAttribute(h, DWMWA_CLOAKED, ctypes.byref(cloaked), 4) == 0 and cloaked.value:
+            _last_full_fg[0] = 0
+            return False
         r = wt.RECT()
         u32.GetWindowRect(h, ctypes.byref(r))
         mr = _mon_rect(u32.MonitorFromWindow(h, 2))
