@@ -1,0 +1,18 @@
+[package]
+name = "nega-overlay-proto"
+version = "0.1.0"
+edition = "2021"
+description = "Prototipo: ventana overlay (transparente, click-through, siempre arriba) para medir arranque y RAM"
+
+# Solo declaraciones de las APIs de Windows (texto con DirectWrite, red con WinInet): no añade
+# nada al proceso en marcha. El resto de la ventana sigue llamando a Win32 a mano.
+[dependencies]
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_DirectWrite", "Win32_Graphics_Direct2D", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Direct2D_Common", "Win32_Networking_WinInet", "Win32_System_Com"] }
+windows-numerics = "0.101"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

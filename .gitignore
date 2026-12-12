@@ -25,3 +25,6 @@ orca-paste-*.txt
 # notas internas de auditoría y experimentos (no forman parte del producto)
 AUDITORIA_INTEGRAL/
 replica/
+
+# binarios de Rust
+proto/overlay/target/
