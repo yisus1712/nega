@@ -685,6 +685,9 @@ def _read_win11_overflow_uia(notify_entries: list[dict], wake: bool = True) -> l
             # Sin recortes de la ventana de Windows: el icono real lo aporta el receptor de bandeja
             # (nega.traytap, ver _apply_tap); si no lo hay, el del programa.
             for idx, (_el, name, aid, brc) in enumerate(btns):
+                # Hay iconos (BlueStacks, por ejemplo) cuyo botón de UIA no trae nombre. No se puede
+                # adivinar aquí: se marcan y `_apply_tap` los empareja con el icono que el receptor
+                # vio y que ningún otro elemento ha reclamado.
                 m = _match_exe_for_label(name, notify_entries)
                 exe = m["exe"] if m else ""
                 bn = m["bn"] if m else f"uia:{re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_') or idx}"
@@ -1062,10 +1065,51 @@ def _apply_tap(items: list[dict], remember: bool = True) -> list[dict]:
             it["hasLiveIcon"] = False
             it.pop("tap", None)
         out.append(it)
+
+    # Botones de la bandeja sin nombre (BlueStacks es uno): Windows no da su texto, así que el
+    # elemento llegaba como «App» sin icono y al pulsarlo se abría el menú de otra app. El icono real
+    # que el receptor vio y que ningún otro elemento reclamó es suyo, y con él llegan nombre y icono.
+    sin_nombre = [x for x in out if x.get("native") and not x.get("hasLiveIcon")
+                  and (x.get("name") or "").strip().lower() in ("", "app")]
+    if sin_nombre:
+        usados = {(x["tap"]["hwnd"], x["tap"]["uid"]) for x in out if x.get("tap")}
+        activo = tap_active()   # antes de tomar el cerrojo: tap_active lo toma también
+        with _TAP_LOCK:
+            sobrantes = [i for i in _TAP["items"] if i.get("png") and not i.get("hidden")] if activo else []
+        sobrantes = [i for i in sobrantes if (i["hwnd"], i["uid"]) not in usados]
+        for x in sin_nombre:
+            if not sobrantes:
+                break
+            i = sobrantes.pop(0)
+            tip1 = (i.get("tip") or "").replace("\r", "").splitlines()[0].strip()
+            nombre = tip1 or (Path(i["exe"]).stem if i.get("exe") else "")
+            x["hasLiveIcon"] = True
+            x["iconRev"] = i["irev"]
+            if nombre:
+                x["name"] = nombre[:60]
+            if i.get("exe"):
+                x["exe"] = i["exe"]
+                x["bn"] = i["bn"]
+            if tip1:
+                x["tip"] = i["tip"][:120]
+            x["tap"] = {"hwnd": i["hwnd"], "uid": i["uid"], "cb": i["cb"], "version": i["version"], "pid": i["pid"]}
+            with _CACHE_LOCK:
+                _ICON_PNG_CACHE[str(x.get("id") or "")] = i["png"]
+            _remember_icon(x.get("bn") or "", i["png"])
+
+    # Ficha sin nada que enseñar: sin programa, sin icono y sin nombre de verdad. Antes salía una
+    # ficha «App» con la letra A y al pulsarla se abría el menú de una app al azar de la bandeja.
+    out = [x for x in out if not _ficha_vacia(x)]
     if remember:
         with _CACHE_LOCK:
             _LAST_LIST[:] = out
     return out
+
+
+def _ficha_vacia(it: dict) -> bool:
+    if not it.get("native") or it.get("exe") or it.get("hasLiveIcon"):
+        return False
+    return (it.get("name") or "").strip().lower() in ("", "app")
 
 
 def tap_click(tap: dict, button: str, screen_x: int | None, screen_y: int | None, double: bool = False) -> bool:

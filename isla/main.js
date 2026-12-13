@@ -594,7 +594,9 @@ function scheduleStartCleanup() {
 }
 function createStart() {
   start = new BrowserWindow({
-    width: 660, height: 700, transparent: true, frame: false, resizable: true, maximizable: false, movable: false, skipTaskbar: true,
+    // thickFrame: false quita el marco de Windows (WS_THICKFRAME). Con él, Windows 11 pintaba su
+    // borde claro alrededor de la ventana y el menú salía con una franja blanca de 8-12 px.
+    width: 660, height: 700, transparent: true, frame: false, thickFrame: false, resizable: true, maximizable: false, movable: false, skipTaskbar: true,
     alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · Inicio", hasShadow: false, icon: ICON_EXE,
     webPreferences: baseWebPrefs({ spellcheck: false }),
   });
