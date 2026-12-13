@@ -1,0 +1,111 @@
+{
+  "cuando": "2026-12-13 12:14:06",
+  "interruptor_antes": false,
+  "python": {
+    "total": 17,
+    "con_icono_vivo": 9,
+    "hora": "12:13:55"
+  },
+  "rust": {
+    "total": 17,
+    "con_icono_vivo": 9,
+    "hora": "12:14:06"
+  },
+  "iguales": 9,
+  "distintos": [],
+  "solo_en_python": [],
+  "solo_en_rust": [],
+  "filas": [
+    {
+      "bn": "amdinstallmanager.exe",
+      "tip": "AMD Install Manager",
+      "icono_igual": true,
+      "tip_igual": true,
+      "lado_python": 16,
+      "lado_rust": 16,
+      "png_python": 233,
+      "png_rust": 1108
+    },
+    {
+      "bn": "bluestacksservices.exe",
+      "tip": "",
+      "icono_igual": true,
+      "tip_igual": true,
+      "lado_python": 16,
+      "lado_rust": 16,
+      "png_python": 927,
+      "png_rust": 1108
+    },
+    {
+      "bn": "discord.exe",
+      "tip": "Discord",
+      "icono_igual": true,
+      "tip_igual": true,
+      "lado_python": 16,
+      "lado_rust": 16,
+      "png_python": 563,
+      "png_rust": 1108
+    },
+    {
+      "bn": "lghub_system_tray.exe",
+      "tip": "Logitech G HUB",
+      "icono_igual": true,
+      "tip_igual": true,
+      "lado_python": 16,
+      "lado_rust": 16,
+      "png_python": 678,
+      "png_rust": 1108
+    },
+    {
+      "bn": "nega.exe",
+      "tip": "Nega",
+      "icono_igual": true,
+      "tip_igual": true,
+      "lado_python": 16,
+      "lado_rust": 16,
+      "png_python": 458,
+      "png_rust": 1108
+    },
+    {
+      "bn": "radeonsoftware.exe",
+      "tip": "AMD Software: Adrenalin Edition",
+      "icono_igual": true,
+      "tip_igual": true,
+      "lado_python": 32,
+      "lado_rust": 32,
+      "png_python": 629,
+      "png_rust": 4196
+    },
+    {
+      "bn": "securityhealthsystray.exe",
+      "tip": "Seguridad de Windows - No se requieren acciones.",
+      "icono_igual": true,
+      "tip_igual": true,
+      "lado_python": 16,
+      "lado_rust": 16,
+      "png_python": 787,
+      "png_rust": 1108
+    },
+    {
+      "bn": "translucenttb.exe",
+      "tip": "TranslucentTB",
+      "icono_igual": true,
+      "tip_igual": true,
+      "lado_python": 16,
+      "lado_rust": 16,
+      "png_python": 404,
+      "png_rust": 1108
+    },
+    {
+      "bn": "wallpaper64.exe",
+      "tip": "Wallpaper Engine",
+      "icono_igual": true,
+      "tip_igual": true,
+      "lado_python": 16,
+      "lado_rust": 16,
+      "png_python": 827,
+      "png_rust": 1108
+    }
+  ],
+  "interruptor_final": true
+}

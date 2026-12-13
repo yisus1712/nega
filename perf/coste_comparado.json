@@ -1,0 +1,29 @@
+{
+  "cuando": "2026-12-13 12:12:15",
+  "segundos": 30.0,
+  "rust": {
+    "receptor": "rust",
+    "pid": 9604,
+    "segundos": 30.0,
+    "cpu_ms": 46.9,
+    "cpu_pct_de_un_nucleo": 0.16,
+    "mem_privada_mb": 3.2,
+    "hilos": 11,
+    "handles": 287,
+    "iconos_vivos": 10,
+    "items": 17
+  },
+  "python": {
+    "receptor": "python",
+    "pid": 5520,
+    "segundos": 30.0,
+    "cpu_ms": 0.0,
+    "cpu_pct_de_un_nucleo": 0.0,
+    "mem_privada_mb": 1.1,
+    "hilos": 1,
+    "handles": 56,
+    "iconos_vivos": 11,
+    "items": 17
+  },
+  "interruptor_final": true
+}

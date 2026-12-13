@@ -1,0 +1,136 @@
+[
+  {
+    "vuelta": 1,
+    "ventana": 1835182,
+    "msg_taskbar_created": 49262,
+    "copydata": 116,
+    "reenvios": 116,
+    "iconos": 10,
+    "detalle": [
+      {
+        "tips": "Discord",
+        "clave": "g:3d429e69da73ba42b94e881ff8672467",
+        "oculto": false
+      },
+      {
+        "tips": "Audífono de los auriculares con micrófono (USB): 100%",
+        "clave": "g:73ae2078e323294282c1e41cb67d5b9c",
+        "oculto": false
+      },
+      {
+        "tips": "Radeon Settings: Host Service está usando el micrófono",
+        "clave": "g:82ae2078e323294282c1e41cb67d5b9c",
+        "oculto": false
+      },
+      {
+        "tips": "TranslucentTB",
+        "clave": "g:afb7e6a789dfbd418d7860e58f833e00",
+        "oculto": false
+      },
+      {
+        "tips": "AMD Software: Adrenalin Edition",
+        "clave": "g:c61aad800c36594aa644b10371cb3cf7",
+        "oculto": false
+      },
+      {
+        "tips": "Seguridad de Windows - No se requieren acciones.",
+        "clave": "g:dce282ba05f4ad47b032cf0faa0e3933",
+        "oculto": false
+      },
+      {
+        "tips": "Wallpaper Engine",
+        "clave": "w:1704544:1000",
+        "oculto": false
+      },
+      {
+        "tips": "Logitech G HUB",
+        "clave": "w:197782:532175291",
+        "oculto": false
+      },
+      {
+        "tips": "Skydimo",
+        "clave": "w:66660:2",
+        "oculto": false
+      },
+      {
+        "tips": "",
+        "clave": "w:66814:3",
+        "oculto": false
+      }
+    ],
+    "pixeles": {
+      "ancho": 16,
+      "alto": 16,
+      "alfa_min": 0,
+      "alfa_max": 255,
+      "png_bytes": 563
+    }
+  },
+  {
+    "vuelta": 2,
+    "ventana": 1900718,
+    "msg_taskbar_created": 49262,
+    "copydata": 87,
+    "reenvios": 87,
+    "iconos": 10,
+    "detalle": [
+      {
+        "tips": "Discord",
+        "clave": "g:3d429e69da73ba42b94e881ff8672467",
+        "oculto": false
+      },
+      {
+        "tips": "Audífono de los auriculares con micrófono (USB): 100%",
+        "clave": "g:73ae2078e323294282c1e41cb67d5b9c",
+        "oculto": false
+      },
+      {
+        "tips": "Radeon Settings: Host Service está usando el micrófono",
+        "clave": "g:82ae2078e323294282c1e41cb67d5b9c",
+        "oculto": false
+      },
+      {
+        "tips": "TranslucentTB",
+        "clave": "g:afb7e6a789dfbd418d7860e58f833e00",
+        "oculto": false
+      },
+      {
+        "tips": "AMD Software: Adrenalin Edition",
+        "clave": "g:c61aad800c36594aa644b10371cb3cf7",
+        "oculto": false
+      },
+      {
+        "tips": "Seguridad de Windows - No se requieren acciones.",
+        "clave": "g:dce282ba05f4ad47b032cf0faa0e3933",
+        "oculto": false
+      },
+      {
+        "tips": "Wallpaper Engine",
+        "clave": "w:1966688:1000",
+        "oculto": false
+      },
+      {
+        "tips": "Logitech G HUB",
+        "clave": "w:197782:532175291",
+        "oculto": false
+      },
+      {
+        "tips": "Skydimo",
+        "clave": "w:66660:2",
+        "oculto": false
+      },
+      {
+        "tips": "",
+        "clave": "w:66814:3",
+        "oculto": false
+      }
+    ],
+    "pixeles": {
+      "ancho": 16,
+      "alto": 16,
+      "alfa_min": 0,
+      "alfa_max": 255,
+      "png_bytes": 563
+    }
+  }
+]

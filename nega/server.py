@@ -929,8 +929,9 @@ class Server:
                                   "timers": self.timers, "activities": self.state.get("activities", []),
                                   "obs": self.state.get("obs", {}),
                                   "callTimer": bool(cfg.get("call_timer", True)),
-                                  "dockTrayAll": bool(cfg.get("dock_tray_all", False)),
-                                  "trayHidden": cfg.get("tray_hidden", []),
+                                                                     "dockTrayAll": bool(cfg.get("dock_tray_all", False)),
+                                   "bandejaRust": bool(cfg.get("bandeja_rust", False)),
+                                   "trayHidden": cfg.get("tray_hidden", []),
                                   "trayPinned": cfg.get("tray_pinned", []),
                                   "trayUnpinned": cfg.get("tray_unpinned", []),
                                   "dockBadges": cfg.get("dock_badges", True),
@@ -1173,17 +1174,42 @@ class Server:
             return True
         import subprocess
         self._traytap_token = secrets.token_hex(24)
-        exe_p = Path(sys.executable)
-        pyw = exe_p.with_name("pythonw.exe")
         env = dict(os.environ, NEGA_TAP_TOKEN=self._traytap_token)
-        try:
-            self._traytap_proc = subprocess.Popen(
-                [str(pyw if pyw.is_file() else exe_p), "-m", "nega.traytap", "--port", str(self.port), "--parent", str(os.getpid())],
-                cwd=str(Path(__file__).resolve().parent.parent), env=env, close_fds=True,
-                creationflags=0x08000000 | 0x00000200)  # CREATE_NO_WINDOW | NEW_PROCESS_GROUP
-        except OSError as exc:
-            print("Receptor de bandeja:", exc)
-            return False
+        raiz = str(Path(__file__).resolve().parent.parent)
+        creado = False
+        if cfg.get("bandeja_rust"):
+            # Receptor nuevo, en Rust: manda el mismo retrato y con el mismo formato que el de
+            # Python, así el Dock no nota la diferencia salvo que va más fino.
+            try:
+                from . import nucleo
+                exe_rust = nucleo.ruta_exe()
+            except Exception:
+                exe_rust = None
+            if exe_rust is not None:
+                from .paths import DATA_DIR as _DATOS
+                try:
+                    self._traytap_proc = subprocess.Popen(
+                        [str(exe_rust), "--bandeja", "--port", str(self.port),
+                         "--padre", str(os.getpid()), "--forzar",
+                         "--log", str(_DATOS / "bandeja_rust.log")],
+                        cwd=raiz, env=env, close_fds=True,
+                        creationflags=0x08000000 | 0x00000200)
+                    creado = True
+                except OSError as exc:
+                    print("Receptor de bandeja (Rust):", exc)
+            else:
+                print("Receptor de bandeja: el núcleo en Rust no está compilado; uso el de Python.")
+        if not creado:
+            exe_p = Path(sys.executable)
+            pyw = exe_p.with_name("pythonw.exe")
+            try:
+                self._traytap_proc = subprocess.Popen(
+                    [str(pyw if pyw.is_file() else exe_p), "-m", "nega.traytap", "--port", str(self.port), "--parent", str(os.getpid())],
+                    cwd=raiz, env=env, close_fds=True,
+                    creationflags=0x08000000 | 0x00000200)  # CREATE_NO_WINDOW | NEW_PROCESS_GROUP
+            except OSError as exc:
+                print("Receptor de bandeja:", exc)
+                return False
         self._traytap_stopping = False
         threading.Thread(target=self._traytap_watch, args=(self._traytap_proc,), daemon=True).start()
         return True
@@ -1193,6 +1219,10 @@ class Server:
         receptor desaparece con el proceso). Aquí se relanza, como mucho 5 veces por hora, para que el
         Dock recupere los iconos reales; si sigue cayendo se queda con los iconos de cada programa."""
         rc = proc.wait()
+        # Si este proceso ya no es el receptor actual (se cambió al de Rust o al de Python), no se
+        # relanza: se quedarían dos receptores peleando por la primera ventana de la bandeja.
+        if proc is not getattr(self, "_traytap_proc", None):
+            return
         if getattr(self, "_traytap_stopping", False) or self.quit_requested:
             return
         now = time.monotonic()
@@ -1997,6 +2027,7 @@ class Server:
             "hasObsPw": bool(cfg.get("obs_pw", "")),
             "obs": self.state.get("obs", {}),
             "dockTrayAll": bool(cfg.get("dock_tray_all", False)),
+            "bandejaRust": bool(cfg.get("bandeja_rust", False)),
             "trayHidden": cfg.get("tray_hidden", []),
             "notifExactTime": bool(cfg.get("notif_exact_time", False)),
             "notifDnd": bool(cfg.get("notif_dnd", False)),
@@ -2151,6 +2182,11 @@ class Server:
                 self.store.config[k] = v
             elif k == "auto_update":
                 self.store.config[k] = bool(v)
+            elif k == "bandeja_rust":
+                # Interruptor del receptor de iconos: Rust (nuevo) o Python (el de siempre).
+                self.store.config[k] = bool(v)
+                self.stop_traytap()
+                self.start_traytap()
             elif k in ("slim_when_max", "live_downloads", "live_agents", "live_music",
                        "island_cpu", "high_contrast", "reduce_motion", "hide_until_hover",
                        "hud_volume", "hide_in_capture", "agent_notify", "dock_magnify",

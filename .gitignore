@@ -28,3 +28,4 @@ replica/
 
 # binarios de Rust
 proto/overlay/target/
+nucleo/target/

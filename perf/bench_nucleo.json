@@ -1,0 +1,26 @@
+{
+  "hz": 25,
+  "segundos": 8.0,
+  "rust": {
+    "muestras": 200,
+    "segundos": 8.0,
+    "cpu_ms": 47,
+    "cpu_pct_de_un_nucleo": 0.59,
+    "ms_por_muestra": 0.235,
+    "mem_mb": 1.1
+  },
+  "python": {
+    "muestras": 200,
+    "segundos": 8.0,
+    "cpu_ms": 62.5,
+    "cpu_pct_de_un_nucleo": 0.78,
+    "ms_por_muestra": 0.312
+  },
+  "cliente": {
+    "proceso_vivo_ms": 0.45,
+    "uno_por_consulta_ms": 55.93,
+    "factor": 123.7
+  },
+  "cuando": "2026-12-13 11:42:12",
+  "factor": 1.3
+}

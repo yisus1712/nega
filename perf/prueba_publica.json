@@ -1,0 +1,121 @@
+{
+  "puerto": 58111,
+  "veces": 1,
+  "token_ok": 1,
+  "errores": [],
+  "rev": 12,
+  "tap": 263992,
+  "iconos": 11,
+  "detalle": [
+    {
+      "key": "g:c61aad800c36594aa644b10371cb3cf7",
+      "tip": "AMD Software: Adrenalin Edition",
+      "bn": "radeonsoftware.exe",
+      "irev": 1,
+      "png_bytes": 4196,
+      "lado": 32,
+      "abrible": true,
+      "hidden": false
+    },
+    {
+      "key": "w:197782:532175291",
+      "tip": "Logitech G HUB",
+      "bn": "lghub_system_tray.exe",
+      "irev": 1,
+      "png_bytes": 1108,
+      "lado": 16,
+      "abrible": true,
+      "hidden": false
+    },
+    {
+      "key": "w:329048:3",
+      "tip": "Nega",
+      "bn": "nega.exe",
+      "irev": 1,
+      "png_bytes": 1108,
+      "lado": 16,
+      "abrible": true,
+      "hidden": false
+    },
+    {
+      "key": "g:dce282ba05f4ad47b032cf0faa0e3933",
+      "tip": "Seguridad de Windows - No se requieren acciones.",
+      "bn": "securityhealthsystray.exe",
+      "irev": 1,
+      "png_bytes": 1108,
+      "lado": 16,
+      "abrible": true,
+      "hidden": false
+    },
+    {
+      "key": "w:66660:2",
+      "tip": "Skydimo",
+      "bn": "skydimo-core.exe",
+      "irev": 1,
+      "png_bytes": 4196,
+      "lado": 32,
+      "abrible": true,
+      "hidden": false
+    },
+    {
+      "key": "w:131992:0",
+      "tip": "AMD Install Manager",
+      "bn": "amdinstallmanager.exe",
+      "irev": 2,
+      "png_bytes": 1108,
+      "lado": 16,
+      "abrible": true,
+      "hidden": false
+    },
+    {
+      "key": "g:73ae2078e323294282c1e41cb67d5b9c",
+      "tip": "Audífono de los auriculares con micrófono (USB): 100%",
+      "bn": "explorer.exe",
+      "irev": 1,
+      "png_bytes": 1108,
+      "lado": 16,
+      "abrible": true,
+      "hidden": false
+    },
+    {
+      "key": "g:82ae2078e323294282c1e41cb67d5b9c",
+      "tip": "Radeon Settings: Host Service está usando el micrófono",
+      "bn": "explorer.exe",
+      "irev": 1,
+      "png_bytes": 1108,
+      "lado": 16,
+      "abrible": true,
+      "hidden": false
+    },
+    {
+      "key": "w:66814:3",
+      "tip": "",
+      "bn": "bluestacksservices.exe",
+      "irev": 1,
+      "png_bytes": 1108,
+      "lado": 16,
+      "abrible": true,
+      "hidden": false
+    },
+    {
+      "key": "g:3d429e69da73ba42b94e881ff8672467",
+      "tip": "Discord",
+      "bn": "discord.exe",
+      "irev": 1,
+      "png_bytes": 1108,
+      "lado": 16,
+      "abrible": true,
+      "hidden": false
+    },
+    {
+      "key": "g:afb7e6a789dfbd418d7860e58f833e00",
+      "tip": "TranslucentTB",
+      "bn": "translucenttb.exe",
+      "irev": 1,
+      "png_bytes": 1108,
+      "lado": 16,
+      "abrible": true,
+      "hidden": false
+    }
+  ]
+}

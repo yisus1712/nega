@@ -380,6 +380,7 @@
       <div class="row"><div><b>Contadores de avisos</b><p>Insignias rojas en apps con notificaciones.</p></div><button class="sw" data-k="dock_badges"></button></div>
       <div class="kicker">Área de notificación (^)</div>
       <div class="row"><div><b>Mostrar todos los iconos de bandeja</b><p>Incluye apps secundarias en el desplegable ^.</p></div><button class="sw" data-k="dock_tray_all"></button></div>
+      <div class="row"><div><b>Receptor de iconos en Rust</b><p>Lee los iconos y sus nombres con el núcleo nuevo (más ligero). Apágalo para volver al receptor anterior.</p></div><button class="sw" data-k="bandeja_rust"></button></div>
       <div class="row"><div><b>Iconos que ocultaste manualmente</b><p id="trayhidp">Ninguno oculto.</p></div><button class="btn" id="trayrestore">Restaurar ocultos</button></div>
       <div class="row"><div><b>Iconos individuales de la bandeja</b><p>Elige cuáles quieres ocultar o mostrar en ^.</p></div></div>
       <div class="list" id="traylist"></div>
@@ -1011,7 +1012,8 @@ async function load() {
     dock_style: S.dockStyle || "isla", dock_pos: S.dockPos || "abajo", dock_autohide: S.dockAutohide, dock_autohide_mode: S.dockAutohideMode || (S.dockAutohide ? "max" : "off"), dock_magnify: S.dockMagnify !== false, dock_wave_all: S.dockWaveAll !== false,
     dock_all_screens: S.dockAllScreens !== false, apps_per_screen: !!S.appsPerScreen, hide_taskbar_only: !!S.hideTaskbarOnly,
     dock_previews: S.dockPreviews !== false, dock_media: S.dockMedia !== false, dock_media_style: S.dockMediaStyle || "vinilo", dock_media_title: S.dockMediaTitle !== false, dock_badges: S.dockBadges !== false,
-    dock_tray_all: !!S.dockTrayAll, notif_exact_time: !!S.notifExactTime, notif_dnd: !!S.notifDnd, notify_locks: !!S.notifyLocks,
+    dock_tray_all: !!S.dockTrayAll, bandeja_rust: !!S.bandejaRust,
+    notif_exact_time: !!S.notifExactTime, notif_dnd: !!S.notifDnd, notify_locks: !!S.notifyLocks,
     idle_align: S.idleAlign || "centro", anim_idle: S.animIdle !== false, music_tint: S.musicTint !== false,
     island_monitor: S.islandMonitor || "primary", dock_below: !!S.dockBelow, taskbar_trace: !!S.taskbarTrace, hud_brightness: S.hudBrightness !== false,
     win_num_keys: !!S.winNumKeys, hide_taskbar_side: !!S.hideTaskbarSide, shelf_screenshots: !!S.shelfScreenshots,
