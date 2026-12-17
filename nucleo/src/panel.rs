@@ -150,6 +150,7 @@ fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF,
 }
 
 static ARCHIVOS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
+static RECIBIDOS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
 static PUERTO_PANEL: Mutex<u16> = Mutex::new(8765);
@@ -173,6 +174,20 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             }
             if archivos.is_empty() {
                 texto(hdc, "Sin archivos en el Estante.", win::RECT { left: 20, top: 60, right: ancho_v - 20, bottom: 84 }, 13, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
+            // recibidos
+            let recibidos = RECIBIDOS.lock().unwrap().clone();
+            if !recibidos.is_empty() {
+                let ry = y + 8;
+                texto(hdc, "Recibidos del móvil:", win::RECT { left: 20, top: ry, right: ancho_v - 20, bottom: ry + 20 }, 13, 600, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let mut ry2 = ry + 22;
+                for (name, size) in &recibidos {
+                    let label = format!("{}  ({} bytes)", name, size);
+                    texto(hdc, &label, win::RECT { left: 20, top: ry2, right: ancho_v - 20, bottom: ry2 + 20 }, 12, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    ry2 += 20;
+                    if ry2 > alto_v - 120 { break; }
+                }
+                y = ry2;
             }
             // portapapeles
             let clip = CLIPBOARD.lock().unwrap().clone();
@@ -232,6 +247,18 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
         }
     }
     *ARCHIVOS.lock().unwrap() = archivos;
+    // recibidos
+    let received = format!("{}\\Nega\\received", home);
+    let mut recibidos = Vec::new();
+    if let Ok(entries) = fs::read_dir(&received) {
+        for e in entries.flatten() {
+            if e.path().is_file() {
+                let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                recibidos.push((e.file_name().to_string_lossy().to_string(), size));
+            }
+        }
+    }
+    *RECIBIDOS.lock().unwrap() = recibidos;
     *CLIPBOARD.lock().unwrap() = leer_portapapeles();
     *NOTAS.lock().unwrap() = cargar_notas();
 
