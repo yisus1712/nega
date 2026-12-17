@@ -383,6 +383,7 @@ static CONEXION: Mutex<String> = Mutex::new(String::new());
 static WINDOWS: Mutex<String> = Mutex::new(String::new());
 static IP_LOCAL: Mutex<String> = Mutex::new(String::new());
 static EQUIPO_PANEL: Mutex<String> = Mutex::new(String::new());
+static USUARIO: Mutex<String> = Mutex::new(String::new());
 static MODO_BUSQUEDA: Mutex<bool> = Mutex::new(false);
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
@@ -483,6 +484,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             let eq = EQUIPO_PANEL.lock().unwrap().clone();
             if !eq.is_empty() {
                 texto(hdc, &format!("Equipo: {}", eq), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += 28;
+            }
+            // usuario
+            let usr = USUARIO.lock().unwrap().clone();
+            if !usr.is_empty() {
+                texto(hdc, &format!("Usuario: {}", usr), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 28;
             }
             // ventanas abiertas
@@ -672,6 +679,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     *WINDOWS.lock().unwrap() = leer_windows();
     *IP_LOCAL.lock().unwrap() = leer_ip();
     *EQUIPO_PANEL.lock().unwrap() = leer_equipo_panel();
+    *USUARIO.lock().unwrap() = std::env::var("USERNAME").unwrap_or_default();
     // leer tema del backend
     let puerto = *PUERTO_PANEL.lock().unwrap();
     if let Some(mut sesion) = http::Sesion::nueva(puerto) {
