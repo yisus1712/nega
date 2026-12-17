@@ -205,6 +205,25 @@ fn leer_windows() -> String {
     }
 }
 
+fn leer_ip() -> String {
+    let salida = std::process::Command::new("ipconfig").output();
+    match salida {
+        Ok(o) => {
+            let texto = String::from_utf8_lossy(&o.stdout);
+            for linea in texto.lines() {
+                if linea.contains("IPv4") {
+                    if let Some(idx) = linea.find(':') {
+                        let ip = linea[idx+1..].trim();
+                        if !ip.is_empty() { return ip.to_string(); }
+                    }
+                }
+            }
+            String::new()
+        }
+        Err(_) => String::new(),
+    }
+}
+
 fn leer_conexion() -> String {
     // ping simple a 8.8.8.8
     let salida = std::process::Command::new("ping").args(["-n", "1", "-w", "1000", "8.8.8.8"]).output();
@@ -349,6 +368,7 @@ static ULTIMO_GUARDADO: Mutex<String> = Mutex::new(String::new());
 static ORDEN: Mutex<u8> = Mutex::new(0); // 0=nombre, 1=fecha
 static CONEXION: Mutex<String> = Mutex::new(String::new());
 static WINDOWS: Mutex<String> = Mutex::new(String::new());
+static IP_LOCAL: Mutex<String> = Mutex::new(String::new());
 static MODO_BUSQUEDA: Mutex<bool> = Mutex::new(false);
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
@@ -427,10 +447,16 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 texto(hdc, &format!("CPU: {} ({})", cpu, uso), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 28;
             }
-            // conexión
+                        // conexión
             let con = CONEXION.lock().unwrap().clone();
             if !con.is_empty() {
                 texto(hdc, &format!("Red: {}", con), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += 28;
+            }
+            // ip local
+            let ip = IP_LOCAL.lock().unwrap().clone();
+            if !ip.is_empty() {
+                texto(hdc, &format!("IP: {}", ip), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 28;
             }
             // windows
@@ -624,6 +650,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     *CONEXION.lock().unwrap() = leer_conexion();
     *CONEXION.lock().unwrap() = leer_conexion();
     *WINDOWS.lock().unwrap() = leer_windows();
+    *IP_LOCAL.lock().unwrap() = leer_ip();
     // leer tema del backend
     let puerto = *PUERTO_PANEL.lock().unwrap();
     if let Some(mut sesion) = http::Sesion::nueva(puerto) {
