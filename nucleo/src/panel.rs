@@ -444,7 +444,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             let recibidos = RECIBIDOS.lock().unwrap().clone();
             if !recibidos.is_empty() {
                 let ry = y + 8;
-                texto(hdc, "Recibidos del móvil:", win::RECT { left: 20, top: ry, right: ancho_v - 20, bottom: ry + 20 }, 13, 600, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                texto(hdc, &format!("Recibidos del móvil ({}):", recibidos.len()), win::RECT { left: 20, top: ry, right: ancho_v - 20, bottom: ry + 20 }, 13, 600, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 let mut ry2 = ry + 22;
                 for (name, size, _mtime) in &recibidos {
                     let label = format!("{}  ({} bytes)", name, size);
