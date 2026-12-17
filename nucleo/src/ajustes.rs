@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::bandeja::{Msg, WNDCLASSW};
+use crate::http;
 use crate::win;
 
 pub type HWND = isize;
@@ -28,6 +29,8 @@ const WM_CLOSE: u32 = 0x0010;
 const WM_PAINT: u32 = 0x000F;
 const WM_ERASEBKGND: u32 = 0x0014;
 const WM_LBUTTONUP: u32 = 0x0202;
+const WM_KEYDOWN: u32 = 0x0100;
+const VK_T: usize = 0x54;
 const PM_REMOVE: u32 = 0x0001;
 const PS_SOLID: i32 = 0;
 const TRANSPARENT: i32 = 1;
@@ -69,6 +72,7 @@ extern "system" {
     fn EndPaint(h: HWND, ps: *const PAINTSTRUCT) -> i32;
     fn InvalidateRect(h: HWND, r: *const win::RECT, borrar: i32) -> i32;
     fn LoadCursorW(inst: isize, nombre: *const u16) -> isize;
+    fn GetAsyncKeyState(vkey: i32) -> i16;
 }
 
 #[link(name = "gdi32")]
@@ -104,6 +108,8 @@ fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF,
 static SECCIONES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static SEL: Mutex<usize> = Mutex::new(0);
 static PUERTO_AJ: Mutex<u16> = Mutex::new(8765);
+static TEMA: Mutex<String> = Mutex::new(String::new());
+static ACENTO: Mutex<String> = Mutex::new(String::new());
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
@@ -128,7 +134,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             // título
             if sel < secs.len() {
                 texto(hdc, &secs[sel], win::RECT { left: nav_w + 20, top: 20, right: ancho_v - 20, bottom: 50 }, 20, 700, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                texto(hdc, "Configuración leída del backend. Edición completa en el panel web.", win::RECT { left: nav_w + 20, top: 50, right: ancho_v - 20, bottom: 80 }, 12, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let t = TEMA.lock().unwrap().clone();
+                let a = ACENTO.lock().unwrap().clone();
+                texto(hdc, &format!("Tema: {}  (T para alternar)", t), win::RECT { left: nav_w + 20, top: 50, right: ancho_v - 20, bottom: 75 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                texto(hdc, &format!("Acento: {}", a), win::RECT { left: nav_w + 20, top: 75, right: ancho_v - 20, bottom: 100 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
             EndPaint(h, &ps);
             0
@@ -144,6 +153,19 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                     unsafe { InvalidateRect(h, std::ptr::null(), 0); }
                 }
             }
+            0
+        }
+        WM_KEYDOWN if w == VK_T => {
+            let mut t = TEMA.lock().unwrap();
+            *t = if *t == "negro" { "blanco".to_string() } else { "negro".to_string() };
+            drop(t);
+            let puerto = *PUERTO_AJ.lock().unwrap();
+            if let Some(mut sesion) = http::Sesion::nueva(puerto) {
+                let nuevo = TEMA.lock().unwrap().clone();
+                let cuerpo = format!("{{\"a\":\"set\",\"k\":\"theme\",\"v\":\"{}\"}}", nuevo);
+                let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
+            }
+            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
             0
         }
         WM_ERASEBKGND => 1,
@@ -162,6 +184,19 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
         "Llamadas", "Streaming", "Juegos", "Agentes", "Herramientas", "Móvil", "Atajos",
     ].into_iter().map(|s| s.to_string()).collect();
     *SECCIONES.lock().unwrap() = secs;
+    // leer tema/acento del backend
+    let puerto = *PUERTO_AJ.lock().unwrap();
+    if let Some(mut sesion) = http::Sesion::nueva(puerto) {
+        let (code, body) = sesion.get("/api/local/startapps");
+        if code == 200 {
+            let t = crate::menu::extraer_cadena_objeto(&body, "theme");
+            let a = crate::menu::extraer_cadena_objeto(&body, "accent");
+            if !t.is_empty() { *TEMA.lock().unwrap() = t; }
+            if !a.is_empty() { *ACENTO.lock().unwrap() = a; }
+        }
+    }
+    if TEMA.lock().unwrap().is_empty() { *TEMA.lock().unwrap() = "negro".to_string(); }
+    if ACENTO.lock().unwrap().is_empty() { *ACENTO.lock().unwrap() = "#eef3f8".to_string(); }
 
     let clase = ancho("NegaAjustesProto");
     let titulo = ancho("Nega · Ajustes (Rust)");
