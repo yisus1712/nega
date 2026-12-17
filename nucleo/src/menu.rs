@@ -746,10 +746,14 @@ fn pintar_real(hdc: HDC, w: i32, h: i32) {
     // reset rect caches
     ITEM_RECTS.lock().unwrap().clear();
     BTN_RECTS.lock().unwrap().clear();
+    let claro = *THEME.lock().unwrap() == "blanco";
+    let (fr, fg, fb) = if claro { (240u8, 242u8, 246u8) } else { (14u8, 17u8, 23u8) };
+    let (pr, pg, pb) = if claro { (248u8, 250u8, 252u8) } else { (16u8, 19u8, 25u8) };
+    let (br, bg, bb) = if claro { (200u8, 205u8, 212u8) } else { (44u8, 50u8, 60u8) };
     let fondo = win::RECT { left: 0, top: 0, right: w, bottom: h };
-    unsafe { let br = CreateSolidBrush(rgb(14, 17, 23)); FillRect(hdc, &fondo, br); DeleteObject(br); }
+    unsafe { let br = CreateSolidBrush(rgb(fr, fg, fb)); FillRect(hdc, &fondo, br); DeleteObject(br); }
     let panel = win::RECT { left: 1, top: 1, right: w - 1, bottom: h - 1 };
-    caja(hdc, panel, 44, rgb(16, 19, 25), Some(rgb(44, 50, 60)));
+    caja(hdc, panel, 44, rgb(pr, pg, pb), Some(rgb(br, bg, bb)));
     caja(hdc, win::RECT { left: 28, top: 28, right: w - 28, bottom: 68 }, 40, rgb(28, 32, 40), Some(rgb(52, 58, 68)));
     let q = BUSQUEDA.lock().unwrap().clone();
     if q.is_empty() {

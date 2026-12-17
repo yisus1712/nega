@@ -110,6 +110,8 @@ extern "system" {
     fn GetWindowLongW(h: HWND, idx: i32) -> i32;
     fn SetForegroundWindow(h: HWND) -> i32;
     fn GetForegroundWindow() -> HWND;
+    fn GetAsyncKeyState(vkey: i32) -> i16;
+    fn PostMessageW(h: HWND, msg: u32, w: usize, l: isize) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -270,6 +272,31 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 }
                 cx += icon_size + gap;
                 let _ = hwnd;
+            }
+            0
+        }
+        WM_RBUTTONUP => {
+            let x = (l as i32) & 0xFFFF;
+            let apps = APPS_DOCK.lock().unwrap().clone();
+            let running = RUNNING.lock().unwrap().clone();
+            let icon_size = 36i32;
+            let gap = 12i32;
+            let start_x = 16i32;
+            let mut cx = start_x;
+            for _ in &apps { cx += icon_size + gap; }
+            if !apps.is_empty() && !running.is_empty() { cx += gap + 4; }
+            for (hwnd, _, _) in &running {
+                if x >= cx && x < cx + icon_size {
+                    // clic derecho: minimizar; con Ctrl: cerrar
+                    let ctrl = unsafe { GetAsyncKeyState(0x11) } < 0; // VK_CONTROL
+                    if ctrl {
+                        unsafe { PostMessageW(*hwnd, 0x0010, 0, 0); } // WM_CLOSE
+                    } else {
+                        unsafe { ShowWindow(*hwnd, SW_MINIMIZE); }
+                    }
+                    return 0;
+                }
+                cx += icon_size + gap;
             }
             0
         }
