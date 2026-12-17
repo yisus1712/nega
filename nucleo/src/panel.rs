@@ -499,6 +499,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             // ventanas abiertas
             let vents = VENTANAS.lock().unwrap().clone();
             if !vents.is_empty() {
+                texto(hdc, &format!("{} ventanas abiertas", vents.len()), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 24 }, 12, 600, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += 24;
                 let vy = y + 8;
                 texto(hdc, "Ventanas abiertas:", win::RECT { left: 20, top: vy, right: ancho_v - 20, bottom: vy + 20 }, 13, 600, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 let mut vy2 = vy + 22;
