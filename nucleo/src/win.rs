@@ -389,3 +389,75 @@ pub fn ventana_de_clase(clase_nombre: &str) -> HWND {
 pub fn visible(hwnd: HWND) -> bool {
     hwnd != 0 && unsafe { IsWindowVisible(hwnd) != 0 }
 }
+
+// ---------- carpetas de datos de Nega ----------
+// Las mismas que usa el backend: `NEGA_DATA_DIR` si está, si no `<raíz>\datos`, donde la raíz es la
+// carpeta que contiene `nega\__init__.py` subiendo desde el exe (sirve para
+// `nucleo\target\release\` y para `runtime\`). Estante y Recibidos salen de `datos\config.json`
+// (`shelf_dir`, `received_dir`) porque el usuario puede cambiarlos.
+
+pub fn dir_datos() -> String {
+    if let Ok(v) = std::env::var("NEGA_DATA_DIR") {
+        let v = v.trim().trim_matches('"').to_string();
+        if !v.is_empty() {
+            return v;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for d in exe.ancestors().skip(1) {
+            if d.join("nega").join("__init__.py").is_file() {
+                return d.join("datos").to_string_lossy().into_owned();
+            }
+        }
+    }
+    std::env::current_dir()
+        .map(|d| d.join("datos").to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "datos".to_string())
+}
+
+/// Valor de una clave de texto de primer nivel en `datos\config.json`, ya sin escapes JSON.
+pub fn config_texto(clave: &str) -> Option<String> {
+    let json = std::fs::read_to_string(format!("{}\\config.json", dir_datos())).ok()?;
+    let patron = format!("\"{}\"", clave);
+    let i = json.find(&patron)? + patron.len();
+    let resto = json[i..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    let mut out = String::new();
+    let mut it = resto.chars();
+    while let Some(c) = it.next() {
+        match c {
+            '"' => return Some(out),
+            '\\' => match it.next()? {
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                'u' => {
+                    let hex: String = it.by_ref().take(4).collect();
+                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?).unwrap_or('?'));
+                }
+                o => out.push(o),
+            },
+            o => out.push(o),
+        }
+    }
+    None
+}
+
+pub fn dir_estante() -> String {
+    config_texto("shelf_dir").filter(|s| !s.is_empty()).unwrap_or_else(|| format!("{}\\Estante", dir_datos()))
+}
+
+pub fn dir_recibidos() -> String {
+    config_texto("received_dir").filter(|s| !s.is_empty()).unwrap_or_else(|| format!("{}\\Recibidos", dir_datos()))
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn MsgWaitForMultipleObjects(n: u32, handles: *const HANDLE, todos: BOOL, ms: u32, mascara: u32) -> u32;
+}
+
+/// Espera hasta `ms` milisegundos, pero vuelve en cuanto llega un mensaje (ratón, teclado,
+/// repintado). Sustituye al `sleep` fijo de los bucles de las ventanas: antes se atendía un solo
+/// mensaje por vuelta y lo demás esperaba 8-16 ms en cola, de ahí el teclado y el ratón a saltos.
+pub fn esperar_mensajes(ms: u32) {
+    const QS_ALLINPUT: u32 = 0x04FF;
+    unsafe { MsgWaitForMultipleObjects(0, std::ptr::null(), 0, ms, QS_ALLINPUT); }
+}

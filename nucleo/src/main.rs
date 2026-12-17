@@ -15,6 +15,7 @@ mod bandeja;
 mod panel;
 mod dock;
 mod estado;
+mod gdi;
 mod isla;
 mod http;
 mod menu;

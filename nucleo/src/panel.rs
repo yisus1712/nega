@@ -37,6 +37,11 @@ const VK_C: usize = 0x43;
 const VK_V: usize = 0x56;
 const VK_S: usize = 0x53;
 const VK_CONTROL: usize = 0x11;
+const VK_F: usize = 0x46;
+const VK_O: usize = 0x4F;
+const VK_R: usize = 0x52;
+
+fn ctrl_pulsado() -> bool { let estado = unsafe { GetAsyncKeyState(VK_CONTROL as i32) }; estado < 0 }
 const PM_REMOVE: u32 = 0x0001;
 const PS_SOLID: i32 = 0;
 const TRANSPARENT: i32 = 1;
@@ -146,7 +151,6 @@ extern "system" {
     fn LoadCursorW(inst: isize, nombre: *const u16) -> isize;
     fn GetAsyncKeyState(vkey: i32) -> i16;
     fn OpenClipboard(h: HWND) -> i32;
-    fn EnumWindows(cb: extern "system" fn(HWND, isize) -> i32, lparam: isize) -> i32;
     fn IsWindowVisible(h: HWND) -> i32;
     fn GetWindowTextW(h: HWND, buf: *mut u16, max: i32) -> i32;
     fn CloseClipboard() -> i32;
@@ -174,7 +178,7 @@ fn ancho(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).colle
 pub fn ancho_pub(s: &str) -> Vec<u16> { ancho(s) }
 static VENTANAS_TMP: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-extern "system" fn enum_cb(h: HWND, _l: isize) -> i32 {
+unsafe extern "system" fn enum_cb(h: HWND, _l: isize) -> i32 {
     unsafe {
         if IsWindowVisible(h) != 0 {
             let mut buf = [0u16; 256];
@@ -192,7 +196,7 @@ extern "system" fn enum_cb(h: HWND, _l: isize) -> i32 {
 
 fn enumerar_ventanas() -> Vec<String> {
     VENTANAS_TMP.lock().unwrap().clear();
-    unsafe { EnumWindows(enum_cb, 0); }
+    unsafe { win::EnumWindows(enum_cb, 0); }
     VENTANAS_TMP.lock().unwrap().clone()
 }
 
@@ -315,8 +319,7 @@ fn leer_bateria() -> String {
 }
 
 fn ruta_notas() -> String {
-    let home = std::env::var("USERPROFILE").unwrap_or_default();
-    format!("{}\\Nega\\notas.txt", home)
+    format!("{}\\notas-panel.txt", crate::win::dir_datos())
 }
 
 fn mtime_notas() -> String {
@@ -362,19 +365,7 @@ fn leer_portapapeles() -> String {
     }
 }
 
-fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF, flags: u32) {
-    unsafe {
-        let t = ancho(s);
-        let fuente = CreateFontW(alto, 0, 0, 0, peso, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FF_DONTCARE, ancho("Segoe UI").as_ptr());
-        let vieja = SelectObject(hdc, fuente);
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, color);
-        let mut rr = r;
-        DrawTextW(hdc, t.as_ptr(), -1, &mut rr, flags);
-        SelectObject(hdc, vieja);
-        DeleteObject(fuente);
-    }
-}
+use crate::gdi::texto;
 
 static ARCHIVOS: Mutex<Vec<(String, u64, u64)>> = Mutex::new(Vec::new());
 static RECIBIDOS: Mutex<Vec<(String, u64, u64)>> = Mutex::new(Vec::new());
@@ -416,8 +407,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             texto(hdc, &format!("Panel · Estante ({} arch, {} vent, {} rec)", narch, nvent, nrec), win::RECT { left: 20, top: 16, right: ancho_v - 140, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             let hora = HORA.lock().unwrap().clone();
             texto(hdc, &hora, win::RECT { left: ancho_v - 120, top: 16, right: ancho_v - 20, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-            let home = std::env::var("USERPROFILE").unwrap_or_default();
-            let shelf = format!("{}\\Nega\\shelf", home);
+            let shelf = crate::win::dir_estante();
             let mut y = 60i32;
             texto(hdc, &shelf, win::RECT { left: 20, top: y, right: ancho_v - 20, bottom: y + 18 }, 11, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             y += 20;
@@ -534,7 +524,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             texto(hdc, &preview, win::RECT { left: 20, top: cy + 22, right: ancho_v - 20, bottom: cy + 60 }, 12, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             // notas
             let ny = cy + 70;
-            texto(hdc, "Notas (escribe; Ctrl+S guarda):", win::RECT { left: 20, top: ny, right: ancho_v - 20, bottom: ny + 20 }, 13, 600, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            texto(hdc, "Notas (escribe; Ctrl+S guarda · Ctrl+F busca · Ctrl+O abre el Estante · Ctrl+R ordena):", win::RECT { left: 20, top: ny, right: ancho_v - 20, bottom: ny + 20 }, 13, 600, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             let notas = NOTAS.lock().unwrap().clone();
             let preview_n = if notas.len() > 200 { format!("{}…", &notas[..200]) } else { notas };
             texto(hdc, &preview_n, win::RECT { left: 20, top: ny + 22, right: ancho_v - 20, bottom: alto_v - 40 }, 12, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -552,21 +542,51 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             0
         }
         WM_CHAR => {
+            // Un solo manejador de teclas escritas: si la búsqueda está activa (Ctrl+F) el texto va
+            // al filtro; si no, a las notas. Antes había dos ramas WM_CHAR y la segunda (búsqueda,
+            // abrir Estante, ordenar) nunca se ejecutaba.
             let ch = w as u32;
-            if ch == 8 {
+            let mut modo = MODO_BUSQUEDA.lock().unwrap();
+            if *modo {
+                if ch == 8 { BUSQUEDA.lock().unwrap().pop(); }
+                else if ch == 13 || ch == 27 { *modo = false; }
+                else if ch >= 32 { if let Some(c) = char::from_u32(ch) { BUSQUEDA.lock().unwrap().push(c); } }
+            } else if ch == 8 {
                 NOTAS.lock().unwrap().pop();
+            } else if ch == 13 {
+                NOTAS.lock().unwrap().push('\n');
             } else if ch >= 32 {
                 if let Some(c) = char::from_u32(ch) {
                     NOTAS.lock().unwrap().push(c);
                 }
             }
+            drop(modo);
             unsafe { InvalidateRect(h, std::ptr::null(), 0); }
             0
         }
-        WM_KEYDOWN if w == 0x53 && unsafe { GetAsyncKeyState(VK_CONTROL as i32) } >= 0 => {
-            // S sin Ctrl: alternar orden
+        WM_KEYDOWN if w == VK_F && ctrl_pulsado() => {
+            let mut modo = MODO_BUSQUEDA.lock().unwrap();
+            *modo = !*modo;
+            if *modo { BUSQUEDA.lock().unwrap().clear(); }
+            drop(modo);
+            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+            0
+        }
+        WM_KEYDOWN if w == VK_O && ctrl_pulsado() => {
+            let shelf = crate::win::dir_estante();
+            unsafe {
+                let op = ancho("open");
+                let file = ancho(&shelf);
+                ShellExecuteW(0, op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1);
+            }
+            0
+        }
+        WM_KEYDOWN if w == VK_R && ctrl_pulsado() => {
+            // Ctrl+R: ordenar por nombre o por fecha (antes era «S» suelta y chocaba con escribir notas)
             let mut o = ORDEN.lock().unwrap();
             *o = if *o == 0 { 1 } else { 0 };
+            drop(o);
+            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
             0
         }
         WM_KEYDOWN if w == VK_S => {
@@ -624,29 +644,6 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             }
             0
         }
-        WM_CHAR => {
-            let ch = w as u32;
-            let mut modo = MODO_BUSQUEDA.lock().unwrap();
-            if *modo {
-                if ch == 8 { BUSQUEDA.lock().unwrap().pop(); }
-                else if ch == 13 { *modo = false; }
-                else if ch >= 32 { if let Some(c) = char::from_u32(ch) { BUSQUEDA.lock().unwrap().push(c); } }
-            } else {
-                if ch == 47 { *modo = true; BUSQUEDA.lock().unwrap().clear(); } // /
-                if ch == 111 || ch == 79 { // O
-                    let home = std::env::var("USERPROFILE").unwrap_or_default();
-                    let shelf = format!("{}\\Nega\\shelf", home);
-                    unsafe {
-                        let op = crate::panel::ancho_pub("open");
-                        let file = crate::panel::ancho_pub(&shelf);
-                        ShellExecuteW(0, op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1);
-                    }
-                }
-            }
-            drop(modo);
-            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
-            0
-        }
         WM_ERASEBKGND => 1,
         WM_CLOSE => { DestroyWindow(h); 0 }
         WM_DESTROY => { PostQuitMessage(0); 0 }
@@ -657,10 +654,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
 pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     let puerto = if puerto == 0 { 8765 } else { puerto };
     *PUERTO_PANEL.lock().unwrap() = puerto;
-    // listar archivos de la carpeta shelf (no tenemos la ruta; usamos la del backend por HTTP no disponible)
-    // Intentar leer de la carpeta por defecto
-    let home = std::env::var("USERPROFILE").unwrap_or_default();
-    let shelf = format!("{}\\Nega\\shelf", home);
+    // Estante y Recibidos: las mismas carpetas que usa el backend (datos\\config.json)
+    let shelf = crate::win::dir_estante();
     let mut archivos = Vec::new();
     if let Ok(entries) = fs::read_dir(&shelf) {
         for e in entries.flatten() {
@@ -674,7 +669,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     }
     *ARCHIVOS.lock().unwrap() = archivos;
     // recibidos
-    let received = format!("{}\\Nega\\received", home);
+    let received = crate::win::dir_recibidos();
     let mut recibidos = Vec::new();
     if let Ok(entries) = fs::read_dir(&received) {
         for e in entries.flatten() {
@@ -693,15 +688,11 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
                 *BATERIA.lock().unwrap() = leer_bateria();
             *VENTANAS.lock().unwrap() = enumerar_ventanas();
             *MEMORIA.lock().unwrap() = leer_memoria();
-    *CPU.lock().unwrap() = leer_cpu();
-    *CPU_USO.lock().unwrap() = leer_cpu_uso();
-    *HORA.lock().unwrap() = leer_hora();
-    *CONEXION.lock().unwrap() = leer_conexion();
-    *MEMORIA.lock().unwrap() = leer_memoria();
-    *CPU.lock().unwrap() = leer_cpu();
-    *CPU_USO.lock().unwrap() = leer_cpu_uso();
-    *HORA.lock().unwrap() = leer_hora();
-    *CONEXION.lock().unwrap() = leer_conexion();
+            *CPU.lock().unwrap() = leer_cpu();
+            // una sola lectura por segundo: leerla dos veces seguidas dejaba el uso de CPU en ~0 %
+            *CPU_USO.lock().unwrap() = leer_cpu_uso();
+            *HORA.lock().unwrap() = leer_hora();
+            *CONEXION.lock().unwrap() = leer_conexion();
     *CONEXION.lock().unwrap() = leer_conexion();
     *WINDOWS.lock().unwrap() = leer_windows();
     *IP_LOCAL.lock().unwrap() = leer_ip();
@@ -741,7 +732,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     let mut save_counter = 0u32;
     let mut msg: Msg = unsafe { std::mem::zeroed() };
     loop {
-        if unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
+        while unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
             if msg.mensaje == 0x0012 { terminar(hh); }
             unsafe { TranslateMessage(&msg); DispatchMessageW(&msg); }
         }
@@ -749,18 +740,14 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
         if ultimo_aviso.elapsed() >= Duration::from_secs(1) {
             ultimo_aviso = Instant::now();
             *CLIPBOARD.lock().unwrap() = leer_portapapeles();
-                        *BATERIA.lock().unwrap() = leer_bateria();
+            *BATERIA.lock().unwrap() = leer_bateria();
             *VENTANAS.lock().unwrap() = enumerar_ventanas();
             *MEMORIA.lock().unwrap() = leer_memoria();
-    *CPU.lock().unwrap() = leer_cpu();
-    *CPU_USO.lock().unwrap() = leer_cpu_uso();
-    *HORA.lock().unwrap() = leer_hora();
-    *CONEXION.lock().unwrap() = leer_conexion();
-    *MEMORIA.lock().unwrap() = leer_memoria();
-    *CPU.lock().unwrap() = leer_cpu();
-    *CPU_USO.lock().unwrap() = leer_cpu_uso();
-    *HORA.lock().unwrap() = leer_hora();
-    *CONEXION.lock().unwrap() = leer_conexion();
+            *CPU.lock().unwrap() = leer_cpu();
+            // una sola lectura por segundo: leerla dos veces seguidas dejaba el uso de CPU en ~0 %
+            *CPU_USO.lock().unwrap() = leer_cpu_uso();
+            *HORA.lock().unwrap() = leer_hora();
+            *CONEXION.lock().unwrap() = leer_conexion();
             refresh_counter += 1;
             save_counter += 1;
             if save_counter >= 10 {
@@ -772,8 +759,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
             if refresh_counter >= 5 {
                 refresh_counter = 0;
                 // releer archivos
-                let home = std::env::var("USERPROFILE").unwrap_or_default();
-                let shelf = format!("{}\\Nega\\shelf", home);
+                let shelf = crate::win::dir_estante();
                 let mut archivos = Vec::new();
                 if let Ok(entries) = fs::read_dir(&shelf) {
                     for e in entries.flatten() {
@@ -786,7 +772,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
                     }
                 }
                 *ARCHIVOS.lock().unwrap() = archivos;
-                let received = format!("{}\\Nega\\received", home);
+                let received = crate::win::dir_recibidos();
                 let mut recibidos = Vec::new();
                 if let Ok(entries) = fs::read_dir(&received) {
                     for e in entries.flatten() {
@@ -803,7 +789,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
             unsafe { InvalidateRect(hh, std::ptr::null(), 0); }
             println!("{{\"t\":\"panel\",\"momento\":\"vivo\",\"memoria_mb\":{:.1}}}", win::mem_mb_propia());
         }
-        std::thread::sleep(Duration::from_millis(16));
+        crate::win::esperar_mensajes(16);
     }
     terminar(hh)
 }

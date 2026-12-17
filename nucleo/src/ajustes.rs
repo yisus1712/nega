@@ -148,19 +148,7 @@ fn leer_windows_aj() -> String {
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF { r as u32 | ((g as u32) << 8) | ((b as u32) << 16) }
 fn ancho(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
 pub fn ancho_pub(s: &str) -> Vec<u16> { ancho(s) }
-fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF, flags: u32) {
-    unsafe {
-        let t = ancho(s);
-        let fuente = CreateFontW(alto, 0, 0, 0, peso, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FF_DONTCARE, ancho("Segoe UI").as_ptr());
-        let vieja = SelectObject(hdc, fuente);
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, color);
-        let mut rr = r;
-        DrawTextW(hdc, t.as_ptr(), -1, &mut rr, flags);
-        SelectObject(hdc, vieja);
-        DeleteObject(fuente);
-    }
-}
+use crate::gdi::texto;
 
 static SECCIONES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static SEL: Mutex<usize> = Mutex::new(0);
@@ -240,8 +228,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 texto(hdc, &format!("IP: {}", ip), win::RECT { left: nav_w + 20, top: 230, right: ancho_v - 20, bottom: 255 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 let usr = USUARIO_AJ.lock().unwrap().clone();
                 texto(hdc, &format!("Usuario: {}", usr), win::RECT { left: nav_w + 20, top: 255, right: ancho_v - 20, bottom: 280 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                let home = std::env::var("USERPROFILE").unwrap_or_default();
-                let datos = format!("{}\\Nega", home);
+                let datos = crate::win::dir_datos();
                 texto(hdc, &datos, win::RECT { left: nav_w + 20, top: 280, right: ancho_v - 20, bottom: 305 }, 11, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
             EndPaint(h, &ps);
@@ -339,8 +326,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             0
         }
         WM_KEYDOWN if w == VK_O => {
-            let home = std::env::var("USERPROFILE").unwrap_or_default();
-            let datos = format!("{}\\Nega", home);
+            let datos = crate::win::dir_datos();
             unsafe {
                 let op = crate::ajustes::ancho_pub("open");
                 let file = crate::ajustes::ancho_pub(&datos);
@@ -373,7 +359,9 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     // leer tema/acento del backend
     let puerto = *PUERTO_AJ.lock().unwrap();
     if let Some(mut sesion) = http::Sesion::nueva(puerto) {
-        let (code, body) = sesion.get("/api/local/startapps");
+        // el estado ligero trae tema, acento y fuente; antes se pedía la lista entera de apps
+        // (40 KB), que no trae ni la fuente ni el cristal
+        let (code, body) = sesion.get("/api/local/state?lite=1");
         if code == 200 {
             let t = crate::menu::extraer_cadena_objeto(&body, "theme");
             let a = crate::menu::extraer_cadena_objeto(&body, "accent");
@@ -411,7 +399,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     let mut ultimo_aviso = Instant::now();
     let mut msg: Msg = unsafe { std::mem::zeroed() };
     loop {
-        if unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
+        while unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
             if msg.mensaje == 0x0012 { terminar(hh); }
             unsafe { TranslateMessage(&msg); DispatchMessageW(&msg); }
         }
@@ -420,7 +408,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
             ultimo_aviso = Instant::now();
             println!("{{\"t\":\"ajustes\",\"momento\":\"vivo\",\"memoria_mb\":{:.1}}}", win::mem_mb_propia());
         }
-        std::thread::sleep(Duration::from_millis(16));
+        crate::win::esperar_mensajes(16);
     }
     terminar(hh)
 }

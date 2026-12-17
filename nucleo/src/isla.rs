@@ -204,7 +204,7 @@ pub fn prototipo(segundos: f64) -> ! {
     let mut ultimo_aviso = std::time::Instant::now();
     let mut msg: Msg = unsafe { std::mem::zeroed() };
     loop {
-        if unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
+        while unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
             if msg.mensaje == 0x0012 { terminar(h); }
             unsafe { TranslateMessage(&msg); DispatchMessageW(&msg); }
         }
@@ -214,7 +214,7 @@ pub fn prototipo(segundos: f64) -> ! {
             unsafe { InvalidateRect(h, std::ptr::null(), 0); }
             println!("{{\"t\":\"isla\",\"momento\":\"vivo\",\"memoria_mb\":{:.1}}}", win::mem_mb_propia());
         }
-        std::thread::sleep(std::time::Duration::from_millis(8));
+        crate::win::esperar_mensajes(8);
     }
     terminar(h)
 }

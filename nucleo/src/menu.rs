@@ -490,7 +490,7 @@ pub fn prototipo(segundos: f64) -> ! {
                 win::mem_mb_propia()
             );
         }
-        std::thread::sleep(Duration::from_millis(16));
+        crate::win::esperar_mensajes(16);
     }
     terminar(h)
 }
@@ -536,6 +536,24 @@ pub fn extraer_cadena_objeto(obj: &str, clave: &str) -> String {
                         Some('"') => out.push('"'),
                         Some(x) if x == barra => out.push(barra),
                         Some('/') => out.push('/'),
+                        // aiohttp manda el JSON con ensure_ascii: «Música» llega como M\u00fasica
+                        Some('u') => {
+                            let hex: String = chars.by_ref().take(4).collect();
+                            let mut cp = u32::from_str_radix(&hex, 16).unwrap_or(0xFFFD);
+                            if (0xD800..0xDC00).contains(&cp) {
+                                // par sustituto (emoji y similares): \uD83D\uDE00
+                                let resto: String = chars.clone().take(6).collect();
+                                if resto.starts_with("\\u") {
+                                    if let Ok(bajo) = u32::from_str_radix(&resto[2..6], 16) {
+                                        if (0xDC00..0xE000).contains(&bajo) {
+                                            for _ in 0..6 { chars.next(); }
+                                            cp = 0x10000 + ((cp - 0xD800) << 10) + (bajo - 0xDC00);
+                                        }
+                                    }
+                                }
+                            }
+                            out.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
+                        }
                         Some(other) => out.push(other),
                         None => break,
                     }
@@ -1165,7 +1183,20 @@ pub fn real(segundos: f64, puerto: u16) -> ! {
             ultimo_aviso = Instant::now();
             println!("{{\"t\":\"menu\",\"momento\":\"vivo\",\"memoria_mb\":{:.1}}}", win::mem_mb_propia());
         }
-        std::thread::sleep(Duration::from_millis(16));
+        crate::win::esperar_mensajes(16);
     }
     terminar(h)
+}
+
+#[cfg(test)]
+mod pruebas_json {
+    use super::extraer_cadena_objeto;
+
+    #[test]
+    fn decodifica_escapes_unicode() {
+        let j = r#"{"name":"M\u00fasica \ud83c\udfb5","icon":"C:\\Apps\\a.png"}"#;
+        assert_eq!(extraer_cadena_objeto(j, "name"), "Música 🎵");
+        assert_eq!(extraer_cadena_objeto(j, "icon"), r"C:\Apps\a.png");
+        assert_eq!(extraer_cadena_objeto(j, "falta"), "");
+    }
 }

@@ -139,19 +139,7 @@ fn ancho(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF, flags: u32) {
-    unsafe {
-        let t = ancho(s);
-        let fuente = CreateFontW(alto, 0, 0, 0, peso, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FF_DONTCARE, ancho("Segoe UI").as_ptr());
-        let vieja = SelectObject(hdc, fuente);
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, color);
-        let mut rr = r;
-        DrawTextW(hdc, t.as_ptr(), -1, &mut rr, flags);
-        SelectObject(hdc, vieja);
-        DeleteObject(fuente);
-    }
-}
+use crate::gdi::texto;
 
 // Estado de animación
 static ANIMANDO: Mutex<bool> = Mutex::new(false);
@@ -455,7 +443,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     let mut iter = 0u32;
     let mut msg: Msg = unsafe { std::mem::zeroed() };
     loop {
-        if unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
+        while unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
             if msg.mensaje == 0x0012 { terminar(h); }
             unsafe { TranslateMessage(&msg); DispatchMessageW(&msg); }
         }
@@ -492,7 +480,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
             ultimo_aviso = Instant::now();
             println!("{{\"t\":\"dock\",\"momento\":\"vivo\",\"memoria_mb\":{:.1}}}", win::mem_mb_propia());
         }
-        std::thread::sleep(Duration::from_millis(8));
+        crate::win::esperar_mensajes(8);
     }
     terminar(h)
 }
