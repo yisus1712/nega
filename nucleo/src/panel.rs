@@ -412,7 +412,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             unsafe { let br = CreateSolidBrush(bg); let rr = win::RECT { left: 0, top: 0, right: ancho_v, bottom: alto_v }; FillRect(hdc, &rr, br); DeleteObject(br); }
             let narch = ARCHIVOS.lock().unwrap().len();
             let nvent = VENTANAS.lock().unwrap().len();
-            texto(hdc, &format!("Panel · Estante ({} archivos, {} ventanas)", narch, nvent), win::RECT { left: 20, top: 16, right: ancho_v - 140, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            let nrec = RECIBIDOS.lock().unwrap().len();
+            texto(hdc, &format!("Panel · Estante ({} arch, {} vent, {} rec)", narch, nvent, nrec), win::RECT { left: 20, top: 16, right: ancho_v - 140, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             let hora = HORA.lock().unwrap().clone();
             texto(hdc, &hora, win::RECT { left: ancho_v - 120, top: 16, right: ancho_v - 20, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             let home = std::env::var("USERPROFILE").unwrap_or_default();
