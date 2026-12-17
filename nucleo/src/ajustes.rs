@@ -126,10 +126,13 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             let hdc = BeginPaint(h, &mut ps);
             let r = win::rect(h).unwrap_or(win::RECT { left: 0, top: 0, right: 900, bottom: 600 });
             let ancho_v = r.right - r.left; let alto_v = r.bottom - r.top;
-            unsafe { let br = CreateSolidBrush(rgb(24, 27, 33)); let rr = win::RECT { left: 0, top: 0, right: ancho_v, bottom: alto_v }; FillRect(hdc, &rr, br); DeleteObject(br); }
+            let (bg, navbg) = if TEMA.lock().unwrap().clone() == "blanco" { (rgb(245, 245, 245), rgb(230, 230, 230)) } else { (rgb(24, 27, 33), rgb(30, 34, 42)) };
+            unsafe { let br = CreateSolidBrush(bg); let rr = win::RECT { left: 0, top: 0, right: ancho_v, bottom: alto_v }; FillRect(hdc, &rr, br); DeleteObject(br); }
+            let _ = navbg;
             // nav lateral
             let nav_w = 220i32;
-            unsafe { let br = CreateSolidBrush(rgb(30, 34, 42)); let rr = win::RECT { left: 0, top: 0, right: nav_w, bottom: alto_v }; FillRect(hdc, &rr, br); DeleteObject(br); }
+            let navbg = if TEMA.lock().unwrap().clone() == "blanco" { rgb(230, 230, 230) } else { rgb(30, 34, 42) };
+            unsafe { let br = CreateSolidBrush(navbg); let rr = win::RECT { left: 0, top: 0, right: nav_w, bottom: alto_v }; FillRect(hdc, &rr, br); DeleteObject(br); }
             let secs = SECCIONES.lock().unwrap().clone();
             let sel = *SEL.lock().unwrap();
             let busq = BUSQUEDA_AJ.lock().unwrap().clone();
