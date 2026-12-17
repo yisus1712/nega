@@ -33,6 +33,7 @@ const WM_KEYDOWN: u32 = 0x0100;
 const VK_T: usize = 0x54;
 const VK_A: usize = 0x41;
 const VK_F: usize = 0x46;
+const VK_C: usize = 0x43;
 const PM_REMOVE: u32 = 0x0001;
 const PS_SOLID: i32 = 0;
 const TRANSPARENT: i32 = 1;
@@ -113,6 +114,7 @@ static PUERTO_AJ: Mutex<u16> = Mutex::new(8765);
 static TEMA: Mutex<String> = Mutex::new(String::new());
 static ACENTO: Mutex<String> = Mutex::new(String::new());
 static FUENTE: Mutex<String> = Mutex::new(String::new());
+static CRISTAL: Mutex<String> = Mutex::new(String::new());
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
@@ -143,6 +145,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 texto(hdc, &format!("Acento: {}", a), win::RECT { left: nav_w + 20, top: 75, right: ancho_v - 20, bottom: 100 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 let f = FUENTE.lock().unwrap().clone();
                 texto(hdc, &format!("Fuente: {}  (F para alternar)", f), win::RECT { left: nav_w + 20, top: 100, right: ancho_v - 20, bottom: 125 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let c = CRISTAL.lock().unwrap().clone();
+                texto(hdc, &format!("Cristal: {}  (C para alternar)", c), win::RECT { left: nav_w + 20, top: 125, right: ancho_v - 20, bottom: 150 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
             EndPaint(h, &ps);
             0
@@ -207,6 +211,23 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             unsafe { InvalidateRect(h, std::ptr::null(), 0); }
             0
         }
+        WM_KEYDOWN if w == VK_C => {
+            let cristales = ["bajo", "medio", "alto"];
+            let actual = CRISTAL.lock().unwrap().clone();
+            let mut idx = 0usize;
+            for (i, c) in cristales.iter().enumerate() {
+                if *c == actual { idx = (i + 1) % cristales.len(); break; }
+            }
+            let nuevo = cristales[idx].to_string();
+            *CRISTAL.lock().unwrap() = nuevo.clone();
+            let puerto = *PUERTO_AJ.lock().unwrap();
+            if let Some(mut sesion) = http::Sesion::nueva(puerto) {
+                let cuerpo = format!("{{\"a\":\"set\",\"k\":\"glass\",\"v\":\"{}\"}}", nuevo);
+                let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
+            }
+            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+            0
+        }
         WM_ERASEBKGND => 1,
         WM_CLOSE => { DestroyWindow(h); 0 }
         WM_DESTROY => { PostQuitMessage(0); 0 }
@@ -231,14 +252,17 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
             let t = crate::menu::extraer_cadena_objeto(&body, "theme");
             let a = crate::menu::extraer_cadena_objeto(&body, "accent");
             let f = crate::menu::extraer_cadena_objeto(&body, "font");
+            let c = crate::menu::extraer_cadena_objeto(&body, "glass");
             if !t.is_empty() { *TEMA.lock().unwrap() = t; }
             if !a.is_empty() { *ACENTO.lock().unwrap() = a; }
             if !f.is_empty() { *FUENTE.lock().unwrap() = f; }
+            if !c.is_empty() { *CRISTAL.lock().unwrap() = c; }
         }
     }
     if TEMA.lock().unwrap().is_empty() { *TEMA.lock().unwrap() = "negro".to_string(); }
     if ACENTO.lock().unwrap().is_empty() { *ACENTO.lock().unwrap() = "#eef3f8".to_string(); }
     if FUENTE.lock().unwrap().is_empty() { *FUENTE.lock().unwrap() = "Segoe UI".to_string(); }
+    if CRISTAL.lock().unwrap().is_empty() { *CRISTAL.lock().unwrap() = "medio".to_string(); }
 
     let clase = ancho("NegaAjustesProto");
     let titulo = ancho("Nega · Ajustes (Rust)");
