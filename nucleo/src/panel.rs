@@ -402,6 +402,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 }
                 y = ry2;
             }
+            // total
+            let total: u64 = archivos.iter().map(|a| a.1).sum::<u64>() + recibidos.iter().map(|a| a.1).sum::<u64>();
+            if total > 0 {
+                texto(hdc, &format!("Total: {} bytes", total), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 12, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += 28;
+            }
             // batería
             let bat = BATERIA.lock().unwrap().clone();
             if !bat.is_empty() {
