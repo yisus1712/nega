@@ -281,6 +281,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
 
     let limite = if segundos > 0.0 { Some(Instant::now() + Duration::from_secs_f64(segundos)) } else { None };
     let mut ultimo_aviso = Instant::now();
+    let mut refresh_counter = 0u32;
     let mut msg: Msg = unsafe { std::mem::zeroed() };
     loop {
         if unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
@@ -291,6 +292,34 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
         if ultimo_aviso.elapsed() >= Duration::from_secs(1) {
             ultimo_aviso = Instant::now();
             *CLIPBOARD.lock().unwrap() = leer_portapapeles();
+            refresh_counter += 1;
+            if refresh_counter >= 5 {
+                refresh_counter = 0;
+                // releer archivos
+                let home = std::env::var("USERPROFILE").unwrap_or_default();
+                let shelf = format!("{}\\Nega\\shelf", home);
+                let mut archivos = Vec::new();
+                if let Ok(entries) = fs::read_dir(&shelf) {
+                    for e in entries.flatten() {
+                        if e.path().is_file() {
+                            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                            archivos.push((e.file_name().to_string_lossy().to_string(), size));
+                        }
+                    }
+                }
+                *ARCHIVOS.lock().unwrap() = archivos;
+                let received = format!("{}\\Nega\\received", home);
+                let mut recibidos = Vec::new();
+                if let Ok(entries) = fs::read_dir(&received) {
+                    for e in entries.flatten() {
+                        if e.path().is_file() {
+                            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                            recibidos.push((e.file_name().to_string_lossy().to_string(), size));
+                        }
+                    }
+                }
+                *RECIBIDOS.lock().unwrap() = recibidos;
+            }
             unsafe { InvalidateRect(hh, std::ptr::null(), 0); }
             println!("{{\"t\":\"panel\",\"momento\":\"vivo\",\"memoria_mb\":{:.1}}}", win::mem_mb_propia());
         }
