@@ -107,6 +107,25 @@ fn leer_equipo() -> String {
         } else { String::new() }
     }
 }
+fn leer_ip_aj() -> String {
+    let salida = std::process::Command::new("ipconfig").output();
+    match salida {
+        Ok(o) => {
+            let texto = String::from_utf8_lossy(&o.stdout);
+            for linea in texto.lines() {
+                if linea.contains("IPv4") {
+                    if let Some(idx) = linea.find(':') {
+                        let ip = linea[idx+1..].trim();
+                        if !ip.is_empty() { return ip.to_string(); }
+                    }
+                }
+            }
+            String::new()
+        }
+        Err(_) => String::new(),
+    }
+}
+
 fn leer_fecha() -> String {
     use std::time::SystemTime;
     let now = SystemTime::now();
@@ -169,6 +188,8 @@ static BUSQUEDA_AJ: Mutex<String> = Mutex::new(String::new());
 static EQUIPO: Mutex<String> = Mutex::new(String::new());
 static WINDOWS_AJ: Mutex<String> = Mutex::new(String::new());
 static FECHA: Mutex<String> = Mutex::new(String::new());
+static IP_AJ: Mutex<String> = Mutex::new(String::new());
+static USUARIO_AJ: Mutex<String> = Mutex::new(String::new());
 static MODO_BUSQUEDA_AJ: Mutex<bool> = Mutex::new(false);
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize {
@@ -213,6 +234,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 texto(hdc, &wv, win::RECT { left: nav_w + 20, top: 180, right: ancho_v - 20, bottom: 205 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 let fecha = FECHA.lock().unwrap().clone();
                 texto(hdc, &format!("Fecha: {}", fecha), win::RECT { left: nav_w + 20, top: 205, right: ancho_v - 20, bottom: 230 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let ip = IP_AJ.lock().unwrap().clone();
+                texto(hdc, &format!("IP: {}", ip), win::RECT { left: nav_w + 20, top: 230, right: ancho_v - 20, bottom: 255 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let usr = USUARIO_AJ.lock().unwrap().clone();
+                texto(hdc, &format!("Usuario: {}", usr), win::RECT { left: nav_w + 20, top: 255, right: ancho_v - 20, bottom: 280 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
             EndPaint(h, &ps);
             0
@@ -337,6 +362,8 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     *EQUIPO.lock().unwrap() = leer_equipo();
     *WINDOWS_AJ.lock().unwrap() = leer_windows_aj();
     *FECHA.lock().unwrap() = leer_fecha();
+    *IP_AJ.lock().unwrap() = leer_ip_aj();
+    *USUARIO_AJ.lock().unwrap() = std::env::var("USERNAME").unwrap_or_default();
     // leer tema/acento del backend
     let puerto = *PUERTO_AJ.lock().unwrap();
     if let Some(mut sesion) = http::Sesion::nueva(puerto) {
