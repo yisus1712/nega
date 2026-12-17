@@ -259,6 +259,7 @@ static BATERIA: Mutex<String> = Mutex::new(String::new());
 static VENTANAS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static MEMORIA: Mutex<String> = Mutex::new(String::new());
 static CPU: Mutex<String> = Mutex::new(String::new());
+static BUSQUEDA: Mutex<String> = Mutex::new(String::new());
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
 static PUERTO_PANEL: Mutex<u16> = Mutex::new(8765);
