@@ -28,6 +28,12 @@ const WM_DESTROY: u32 = 0x0002;
 const WM_CLOSE: u32 = 0x0010;
 const WM_PAINT: u32 = 0x000F;
 const WM_ERASEBKGND: u32 = 0x0014;
+const WM_CHAR: u32 = 0x0102;
+const WM_KEYDOWN: u32 = 0x0100;
+const VK_BACK: usize = 0x08;
+const VK_RETURN: usize = 0x0D;
+const VK_S: usize = 0x53;
+const VK_CONTROL: usize = 0x11;
 const PM_REMOVE: u32 = 0x0001;
 const PS_SOLID: i32 = 0;
 const TRANSPARENT: i32 = 1;
@@ -68,6 +74,7 @@ extern "system" {
     fn EndPaint(h: HWND, ps: *const PAINTSTRUCT) -> i32;
     fn InvalidateRect(h: HWND, r: *const win::RECT, borrar: i32) -> i32;
     fn LoadCursorW(inst: isize, nombre: *const u16) -> isize;
+    fn GetAsyncKeyState(vkey: i32) -> i16;
     fn OpenClipboard(h: HWND) -> i32;
     fn CloseClipboard() -> i32;
     fn GetClipboardData(format: u32) -> isize;
@@ -91,6 +98,23 @@ extern "system" {
 
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF { r as u32 | ((g as u32) << 8) | ((b as u32) << 16) }
 fn ancho(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
+fn ruta_notas() -> String {
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    format!("{}\\Nega\\notas.txt", home)
+}
+
+fn cargar_notas() -> String {
+    std::fs::read_to_string(ruta_notas()).unwrap_or_default()
+}
+
+fn guardar_notas(s: &str) {
+    let ruta = ruta_notas();
+    if let Some(d) = std::path::Path::new(&ruta).parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(ruta, s);
+}
+
 fn leer_portapapeles() -> String {
     unsafe {
         if OpenClipboard(0) == 0 { return String::new(); }
@@ -127,6 +151,7 @@ fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF,
 
 static ARCHIVOS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
+static NOTAS: Mutex<String> = Mutex::new(String::new());
 static PUERTO_PANEL: Mutex<u16> = Mutex::new(8765);
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize {
@@ -154,7 +179,32 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             texto(hdc, "Portapapeles:", win::RECT { left: 20, top: cy, right: ancho_v - 20, bottom: cy + 20 }, 13, 600, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             let preview = if clip.len() > 120 { format!("{}…", &clip[..120]) } else { clip };
             texto(hdc, &preview, win::RECT { left: 20, top: cy + 22, right: ancho_v - 20, bottom: cy + 60 }, 12, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            // notas
+            let ny = cy + 70;
+            texto(hdc, "Notas (escribe; Ctrl+S guarda):", win::RECT { left: 20, top: ny, right: ancho_v - 20, bottom: ny + 20 }, 13, 600, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            let notas = NOTAS.lock().unwrap().clone();
+            let preview_n = if notas.len() > 200 { format!("{}…", &notas[..200]) } else { notas };
+            texto(hdc, &preview_n, win::RECT { left: 20, top: ny + 22, right: ancho_v - 20, bottom: alto_v - 20 }, 12, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             EndPaint(h, &ps);
+            0
+        }
+        WM_CHAR => {
+            let ch = w as u32;
+            if ch == 8 {
+                NOTAS.lock().unwrap().pop();
+            } else if ch >= 32 {
+                if let Some(c) = char::from_u32(ch) {
+                    NOTAS.lock().unwrap().push(c);
+                }
+            }
+            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+            0
+        }
+        WM_KEYDOWN if w == VK_S => {
+            let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL as i32) } < 0;
+            if ctrl {
+                guardar_notas(&NOTAS.lock().unwrap().clone());
+            }
             0
         }
         WM_ERASEBKGND => 1,
@@ -181,6 +231,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     }
     *ARCHIVOS.lock().unwrap() = archivos;
     *CLIPBOARD.lock().unwrap() = leer_portapapeles();
+    *NOTAS.lock().unwrap() = cargar_notas();
 
     let clase = ancho("NegaPanelProto");
     let titulo = ancho("Nega · Panel (Rust)");
