@@ -460,7 +460,9 @@ class Server:
         usage = cfg.get("start_usage", {})
         recent = [by_id[i] for i, _ in sorted(usage.items(), key=lambda kv: -kv[1]) if i in by_id][:6]
         return web.json_response({"apps": apps, "pinned": pinned, "recent": recent,
-                                  "user": os.environ.get("USERNAME", "")})
+                                  "user": os.environ.get("USERNAME", ""),
+                                  "theme": cfg.get("theme", "negro"),
+                                  "accent": cfg.get("accent", "#eef3f8")})
 
     async def page_ajustes(self, req):
         self.local_only(req)

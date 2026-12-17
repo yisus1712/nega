@@ -131,3 +131,26 @@ propio gasto). La primera versión, sin caché de nombres de exe, costaba 2,37 m
 la lección es que preguntar la clase de una ventana de otro proceso es lo caro.
 
 Resultado del banco en `perf/bench_nucleo.json`.
+
+## Prototipo del menú de Inicio (sin Chromium)
+
+`nega-nucleo.exe --prototipo [--segundos S]` abre el panel del menú de Inicio dibujado con Win32 y
+GDI: buscador, ancladas con sus colores, rejilla de 6 columnas y pie con el usuario. No carga HTML
+ni WebView y no toca Nega.
+
+`nega-nucleo.exe --menu [--port P] [--segundos S]` abre el menú de Inicio **real**: pide la lista de
+apps al backend por HTTP (`GET /api/local/startapps`), las dibuja con Win32 + GDI y mide memoria.
+Medido: 3,8 MB privados con 234 apps cargadas (iconos .exe/.ico via ExtractIconExW e iconos .png via WIC). Sin Chromium, sin reborde blanco. Búsqueda por texto, navegación con flechas, lanzamiento con Enter/clic.
+
+Otros modos nativos:
+- `--dock [--port P] [--segundos S]`: barra de tareas en Rust. Ancladas del backend, iconos, clic para lanzar. Medido 3,1 MB.
+- `--isla [--segundos S]`: isla en Rust. Medido 2,1 MB.
+
+| | Menú en Rust (nativo) | Menú en Electron |
+|---|---|---|
+| Memoria privada | **2,2 MB** | ~100-145 MB (renderer) |
+
+La ventana lleva contorno redondeado por región, así que no hay marco de Windows: el reborde blanco
+que salía con Electron no puede aparecer. Código en `src/menu.rs`; captura en
+`perf/prototipo_menu.png`. Para compilarlo sin pisar el exe que Nega tiene en marcha:
+`CARGO_TARGET_DIR=target/proto cargo build --release`.

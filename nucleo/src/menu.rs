@@ -1,0 +1,1167 @@
+//! Prototipo del menú de Inicio dibujado por Nega, sin Chromium ni WebView.
+//!
+//! Una sola ventana nativa (Win32 + GDI) que pinta el mismo panel oscuro del menú de Inicio de
+//! Nega. Sirve para medir lo único que importa antes de portar nada: cuánta memoria cuesta una
+//! ventana de Nega cuando la dibuja Rust en vez de Electron.
+//!
+//!   nega-nucleo.exe --prototipo [--segundos S]
+//!
+//! Sin dependencias: solo `user32` y `gdi32`. La ventana se dibuja con una región redondeada, así
+//! que no hay marco de Windows que pueda salir blanco.
+
+#![allow(non_snake_case, non_camel_case_types, dead_code)]
+
+use std::ffi::c_void;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::http;
+
+use crate::bandeja::{Msg, WNDCLASSW};
+use crate::win;
+
+pub type HDC = isize;
+pub type HWND = isize;
+pub type HGDIOBJ = isize;
+pub type COLORREF = u32;
+
+const WS_POPUP: u32 = 0x8000_0000;
+const WS_VISIBLE: u32 = 0x1000_0000;
+const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+const WS_EX_TOPMOST: u32 = 0x0000_0008;
+const SW_SHOW: i32 = 5;
+const WM_DESTROY: u32 = 0x0002;
+const WM_CLOSE: u32 = 0x0010;
+const WM_PAINT: u32 = 0x000F;
+const WM_ERASEBKGND: u32 = 0x0014;
+const WM_KEYDOWN: u32 = 0x0100;
+const VK_ESCAPE: usize = 0x1B;
+const VK_BACK: usize = 0x08;
+const VK_RETURN: usize = 0x0D;
+const VK_LEFT: usize = 0x25;
+const VK_UP: usize = 0x26;
+const VK_RIGHT: usize = 0x27;
+const VK_DOWN: usize = 0x28;
+const WM_CHAR: u32 = 0x0102;
+const WM_LBUTTONUP: u32 = 0x0202;
+const WH_MOUSE_LL: i32 = 14;
+const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_RBUTTONUP: u32 = 0x0205;
+const DI_NORMAL: u32 = 0x0003;
+const PM_REMOVE: u32 = 0x0001;
+const PS_SOLID: i32 = 0;
+const TRANSPARENT: i32 = 1;
+const DT_LEFT: u32 = 0x0000;
+const DT_RIGHT: u32 = 0x0002;
+const DT_CENTER: u32 = 0x0001;
+const DT_VCENTER: u32 = 0x0004;
+const DT_SINGLELINE: u32 = 0x0020;
+const DEFAULT_CHARSET: u32 = 1;
+const FF_DONTCARE: u32 = 0;
+const CLEARTYPE_QUALITY: u32 = 5;
+
+#[repr(C)]
+struct PAINTSTRUCT {
+    hdc: HDC,
+    fErase: i32,
+    rcPaint: win::RECT,
+    fRestore: i32,
+    fIncUpdate: i32,
+    rgbReserved: [u8; 32],
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetModuleHandleW(nombre: *const u16) -> isize;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn RegisterClassW(c: *const WNDCLASSW) -> u16;
+    fn CreateWindowExW(
+        ex: u32,
+        clase: *const u16,
+        titulo: *const u16,
+        estilo: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        padre: HWND,
+        menu: isize,
+        inst: isize,
+        param: *mut c_void,
+    ) -> HWND;
+    fn DefWindowProcW(h: HWND, m: u32, w: usize, l: isize) -> isize;
+    fn DestroyWindow(h: HWND) -> i32;
+    fn ShowWindow(h: HWND, cmd: i32) -> i32;
+    fn UpdateWindow(h: HWND) -> i32;
+    fn PeekMessageW(m: *mut Msg, h: HWND, min: u32, max: u32, quit: u32) -> i32;
+    fn TranslateMessage(m: *const Msg) -> i32;
+    fn DispatchMessageW(m: *const Msg) -> isize;
+    fn PostQuitMessage(codigo: i32);
+    fn BeginPaint(h: HWND, ps: *mut PAINTSTRUCT) -> HDC;
+    fn EndPaint(h: HWND, ps: *const PAINTSTRUCT) -> i32;
+    fn InvalidateRect(h: HWND, r: *const win::RECT, borrar: i32) -> i32;
+    fn SetWindowRgn(h: HWND, region: isize, repintar: i32) -> i32;
+    fn LoadCursorW(inst: isize, nombre: *const u16) -> isize;
+    fn DrawIconEx(
+        hdc: HDC,
+        x: i32,
+        y: i32,
+        icono: isize,
+        w: i32,
+        h: i32,
+        paso: u32,
+        pincel: isize,
+        accion: u32,
+    ) -> i32;
+    fn DestroyIcon(icono: isize) -> i32;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn CreateSolidBrush(c: COLORREF) -> HGDIOBJ;
+    fn CreatePen(estilo: i32, grosor: i32, c: COLORREF) -> HGDIOBJ;
+    fn CreateFontW(
+        alto: i32,
+        ancho: i32,
+        escap: i32,
+        orient: i32,
+        peso: i32,
+        cursiva: u32,
+        subrayado: u32,
+        tachado: u32,
+        juego: u32,
+        salida: u32,
+        recorte: u32,
+        calidad: u32,
+        paso: u32,
+        cara: *const u16,
+    ) -> HGDIOBJ;
+    fn SelectObject(hdc: HDC, obj: HGDIOBJ) -> HGDIOBJ;
+    fn DeleteObject(obj: HGDIOBJ) -> i32;
+    fn CreateRoundRectRgn(x1: i32, y1: i32, x2: i32, y2: i32, w: i32, h: i32) -> isize;
+    fn FillRect(hdc: HDC, r: *const win::RECT, pincel: HGDIOBJ) -> i32;
+    fn FrameRect(hdc: HDC, r: *const win::RECT, pincel: HGDIOBJ) -> i32;
+    fn RoundRect(hdc: HDC, x1: i32, y1: i32, x2: i32, y2: i32, w: i32, h: i32) -> i32;
+    fn Ellipse(hdc: HDC, x1: i32, y1: i32, x2: i32, y2: i32) -> i32;
+    fn SetBkMode(hdc: HDC, modo: i32) -> i32;
+    fn SetTextColor(hdc: HDC, c: COLORREF) -> COLORREF;
+    fn DrawTextW(hdc: HDC, texto: *const u16, largo: i32, r: *mut win::RECT, flags: u32) -> i32;
+    fn CreateCompatibleDC(hdc: HDC) -> HDC;
+    fn DeleteDC(hdc: HDC) -> i32;
+    fn GetDC(h: HWND) -> HDC;
+    fn ReleaseDC(h: HWND, hdc: HDC) -> i32;
+    fn BitBlt(hdc_dest: HDC, x: i32, y: i32, w: i32, h: i32, hdc_src: HDC, xsrc: i32, ysrc: i32, rop: u32) -> i32;
+    fn SetDIBitsToDevice(hdc: HDC, xdest: i32, ydest: i32, w: u32, h: u32, xsrc: i32, ysrc: i32, start: u32, lines: u32, bits: *const c_void, bmi: *const c_void, coloruse: u32) -> i32;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn SetWindowsHookExW(id: i32, proc: *const c_void, inst: isize, thread: u32) -> isize;
+    fn UnhookWindowsHookEx(hook: isize) -> i32;
+    fn CallNextHookEx(hook: isize, code: i32, w: usize, l: isize) -> isize;
+    fn GetWindowRect(h: HWND, r: *mut win::RECT) -> i32;
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    fn ExtractIconExW(
+        fichero: *const u16,
+        indice: i32,
+        iconos_grandes: *mut isize,
+        iconos_pequenos: *mut isize,
+        cantidad: u32,
+    ) -> u32;
+}
+
+#[repr(C)]
+struct BitmapInfoHeader {
+    size: u32,
+    width: i32,
+    height: i32,
+    planes: u16,
+    bit_count: u16,
+    compression: u32,
+    size_image: u32,
+    x_pels_per_meter: i32,
+    y_pels_per_meter: i32,
+    clr_used: u32,
+    clr_important: u32,
+}
+
+fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+    r as u32 | ((g as u32) << 8) | ((b as u32) << 16)
+}
+
+fn ancho(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn caja(hdc: HDC, r: win::RECT, radio: i32, relleno: COLORREF, borde: Option<COLORREF>) {
+    unsafe {
+        let br = CreateSolidBrush(relleno);
+        let pen = CreatePen(PS_SOLID, 1, borde.unwrap_or(relleno));
+        let ob = SelectObject(hdc, br);
+        let op = SelectObject(hdc, pen);
+        RoundRect(hdc, r.left, r.top, r.right, r.bottom, radio, radio);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        DeleteObject(br);
+        DeleteObject(pen);
+    }
+}
+
+fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF, flags: u32) {
+    unsafe {
+        let t = ancho(s);
+        let fuente = CreateFontW(
+            alto,
+            0,
+            0,
+            0,
+            peso,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            0,
+            0,
+            CLEARTYPE_QUALITY,
+            FF_DONTCARE,
+            ancho("Segoe UI Variable Text").as_ptr(),
+        );
+        let vieja = SelectObject(hdc, fuente);
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, color);
+        let mut rr = r;
+        DrawTextW(hdc, t.as_ptr(), -1, &mut rr, flags);
+        SelectObject(hdc, vieja);
+        DeleteObject(fuente);
+    }
+}
+
+fn texto_en(hdc: HDC, s: &str, x: i32, y: i32, alto: i32, peso: i32, color: COLORREF, flags: u32) {
+    texto(
+        hdc,
+        s,
+        win::RECT { left: x, top: y, right: 660, bottom: y + alto + 6 },
+        alto,
+        peso,
+        color,
+        flags | DT_SINGLELINE | DT_VCENTER,
+    );
+}
+
+struct App {
+    nombre: &'static str,
+    inicial: &'static str,
+    color: (u8, u8, u8),
+}
+
+const APPS: [App; 11] = [
+    App { nombre: "Microsoft Store", inicial: "M", color: (60, 120, 200) },
+    App { nombre: "WhatsApp", inicial: "W", color: (37, 211, 102) },
+    App { nombre: "Paint", inicial: "P", color: (80, 160, 220) },
+    App { nombre: "Bloc de notas", inicial: "B", color: (90, 150, 210) },
+    App { nombre: "Explorador de ...", inicial: "E", color: (240, 190, 60) },
+    App { nombre: "Brave", inicial: "B", color: (250, 90, 40) },
+    App { nombre: "Discord", inicial: "D", color: (88, 101, 242) },
+    App { nombre: "Steam", inicial: "S", color: (40, 90, 150) },
+    App { nombre: "Calculadora", inicial: "C", color: (120, 150, 190) },
+    App { nombre: "Outlook", inicial: "O", color: (40, 110, 200) },
+    App { nombre: "OBS Studio", inicial: "O", color: (40, 40, 46) },
+];
+
+fn pintar(hdc: HDC, w: i32, h: i32) {
+    let fondo = win::RECT { left: 0, top: 0, right: w, bottom: h };
+    unsafe {
+        let br = CreateSolidBrush(rgb(14, 17, 23));
+        FillRect(hdc, &fondo, br);
+        DeleteObject(br);
+    }
+    let panel = win::RECT { left: 1, top: 1, right: w - 1, bottom: h - 1 };
+    caja(hdc, panel, 44, rgb(16, 19, 25), Some(rgb(44, 50, 60)));
+
+    // buscador
+    caja(
+        hdc,
+        win::RECT { left: 28, top: 28, right: w - 28, bottom: 68 },
+        40,
+        rgb(28, 32, 40),
+        Some(rgb(52, 58, 68)),
+    );
+    texto_en(hdc, "Busca apps, ajustes o archivos", 74, 33, 15, 400, rgb(150, 157, 168), DT_LEFT);
+
+    // secciones
+    texto_en(hdc, "Ancladas", 30, 88, 15, 600, rgb(238, 240, 244), DT_LEFT);
+    texto(
+        hdc,
+        "Todas las apps ›",
+        win::RECT { left: 0, top: 88, right: w - 30, bottom: 108 },
+        15,
+        400,
+        rgb(150, 157, 168),
+        DT_CENTER | DT_SINGLELINE | DT_VCENTER,
+    );
+
+    // rejilla de 6 columnas
+    let mut col = 0;
+    let mut fila = 0;
+    for a in APPS.iter() {
+        let x = 30 + col * 100;
+        let y = 120 + fila * 110;
+        caja(
+            hdc,
+            win::RECT { left: x + 25, top: y, right: x + 75, bottom: y + 50 },
+            16,
+            rgb(a.color.0, a.color.1, a.color.2),
+            None,
+        );
+        texto(
+            hdc,
+            a.inicial,
+            win::RECT { left: x + 25, top: y, right: x + 75, bottom: y + 50 },
+            20,
+            700,
+            rgb(255, 255, 255),
+            DT_CENTER | DT_SINGLELINE | DT_VCENTER,
+        );
+        texto(
+            hdc,
+            a.nombre,
+            win::RECT { left: x, top: y + 56, right: x + 100, bottom: y + 74 },
+            12,
+            400,
+            rgb(220, 224, 230),
+            DT_CENTER | DT_SINGLELINE | DT_VCENTER,
+        );
+        col += 1;
+        if col == 6 {
+            col = 0;
+            fila += 1;
+        }
+    }
+
+    // pie
+    let linea = win::RECT { left: 1, top: h - 62, right: w - 1, bottom: h - 61 };
+    unsafe {
+        let br = CreateSolidBrush(rgb(40, 45, 54));
+        FillRect(hdc, &linea, br);
+        DeleteObject(br);
+    }
+    unsafe {
+        let br = CreateSolidBrush(rgb(120, 180, 220));
+        let op = SelectObject(hdc, br);
+        Ellipse(hdc, 30, h - 45, 60, h - 15);
+        SelectObject(hdc, op);
+        DeleteObject(br);
+    }
+    texto(
+        hdc,
+        "J",
+        win::RECT { left: 30, top: h - 45, right: 60, bottom: h - 15 },
+        15,
+        700,
+        rgb(20, 24, 30),
+        DT_CENTER | DT_SINGLELINE | DT_VCENTER,
+    );
+    texto_en(hdc, "jesus", 72, h - 40, 14, 400, rgb(225, 228, 233), DT_LEFT);
+    texto(
+        hdc,
+        "⏻",
+        win::RECT { left: 0, top: h - 45, right: w - 30, bottom: h - 15 },
+        18,
+        400,
+        rgb(225, 228, 233),
+        DT_CENTER | DT_SINGLELINE | DT_VCENTER,
+    );
+}
+
+unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize {
+    match m {
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let hdc = BeginPaint(h, &mut ps);
+            let r = win::rect(h).unwrap_or(win::RECT { left: 0, top: 0, right: 660, bottom: 700 });
+            pintar(hdc, r.right - r.left, r.bottom - r.top);
+            EndPaint(h, &ps);
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_KEYDOWN if w == VK_ESCAPE => {
+            DestroyWindow(h);
+            0
+        }
+        WM_CLOSE => {
+            DestroyWindow(h);
+            0
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(h, m, w, l),
+    }
+}
+
+/// Abre el menú de Inicio de prueba y devuelve cuánta memoria privada cuesta tenerlo abierto.
+/// Imprime JSON por stdout: memoria privada y RSS al abrir y al cerrar.
+pub fn prototipo(segundos: f64) -> ! {
+    let clase = ancho("NegaPrototipoMenu");
+    let titulo = ancho("Nega · Inicio (Rust)");
+    let inst = unsafe { GetModuleHandleW(std::ptr::null()) };
+    let wc = WNDCLASSW {
+        estilo: 0,
+        wndproc: wndproc as *const () as usize,
+        clase_extra: 0,
+        ventana_extra: 0,
+        instancia: inst,
+        icono: 0,
+        cursor: unsafe { LoadCursorW(0, 32512 as *const u16) },
+        fondo: 0,
+        menu: std::ptr::null(),
+        nombre_clase: clase.as_ptr(),
+    };
+    unsafe {
+        RegisterClassW(&wc);
+    }
+    let ancho_v = 660;
+    let alto_v = 700;
+    let h = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            clase.as_ptr(),
+            titulo.as_ptr(),
+            WS_POPUP | WS_VISIBLE,
+            120,
+            90,
+            ancho_v,
+            alto_v,
+            0,
+            0,
+            inst,
+            std::ptr::null_mut(),
+        )
+    };
+    if h == 0 {
+        eprintln!("no pude crear la ventana del prototipo");
+        std::process::exit(1);
+    }
+    unsafe {
+        let region = CreateRoundRectRgn(0, 0, ancho_v + 1, alto_v + 1, 44, 44);
+        if region != 0 {
+            SetWindowRgn(h, region, 1);
+        }
+        ShowWindow(h, SW_SHOW);
+        UpdateWindow(h);
+        InvalidateRect(h, std::ptr::null(), 0);
+    }
+
+    let abierto = win::mem_mb_propia();
+    println!(
+        "{{\"t\":\"prototipo\",\"momento\":\"abierto\",\"memoria_mb\":{abierto:.1}}}"
+    );
+
+    let limite = if segundos > 0.0 { Some(Instant::now() + Duration::from_secs_f64(segundos)) } else { None };
+    let mut ultimo_aviso = Instant::now();
+    let mut msg: Msg = unsafe { std::mem::zeroed() };
+    loop {
+        while unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
+            if msg.mensaje == 0x0012 {
+                // WM_QUIT
+                terminar(h);
+            }
+            unsafe {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        if let Some(t) = limite {
+            if Instant::now() >= t {
+                break;
+            }
+        }
+        if ultimo_aviso.elapsed() >= Duration::from_secs(1) {
+            ultimo_aviso = Instant::now();
+            println!(
+                "{{\"t\":\"prototipo\",\"momento\":\"vivo\",\"memoria_mb\":{:.1}}}",
+                win::mem_mb_propia()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    terminar(h)
+}
+
+fn terminar(h: HWND) -> ! {
+    let memoria = win::mem_mb_propia();
+    unsafe {
+        DestroyWindow(h);
+    }
+    println!("{{\"t\":\"prototipo\",\"momento\":\"cerrado\",\"memoria_mb\":{memoria:.1}}}");
+    std::process::exit(0)
+}
+// ---------- menu real ----------
+static APPS_REAL: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
+static USUARIO_REAL: Mutex<String> = Mutex::new(String::new());
+static BUSQUEDA: Mutex<String> = Mutex::new(String::new());
+static SELECCION: Mutex<usize> = Mutex::new(0);
+static PUERTO_REAL: Mutex<u16> = Mutex::new(8765);
+static PINNED_REAL: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
+static RECENT_REAL: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
+static VIEW_ALL: Mutex<bool> = Mutex::new(false);
+static THEME: Mutex<String> = Mutex::new(String::new());
+static ACCENT: Mutex<String> = Mutex::new(String::new());
+static POWER_MENU_OPEN: Mutex<bool> = Mutex::new(false);
+static FLAT: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
+static ITEM_RECTS: Mutex<Vec<(i32, i32, i32, i32, usize)>> = Mutex::new(Vec::new());
+static BTN_RECTS: Mutex<Vec<(i32, i32, i32, i32, String)>> = Mutex::new(Vec::new());
+static HWND_MENU: Mutex<isize> = Mutex::new(0);
+
+pub fn extraer_cadena_objeto(obj: &str, clave: &str) -> String {
+    let patron = format!("\"{}\":", clave);
+    if let Some(pos) = obj.find(&patron) {
+        let resto = obj[pos + patron.len()..].trim_start();
+        if resto.starts_with('"') {
+            let barra = char::from(92);
+            let mut out = String::new();
+            let mut chars = resto[1..].chars();
+            while let Some(c) = chars.next() {
+                if c == barra {
+                    match chars.next() {
+                        Some('n') => out.push(char::from(10)),
+                        Some('t') => out.push(char::from(9)),
+                        Some('"') => out.push('"'),
+                        Some(x) if x == barra => out.push(barra),
+                        Some('/') => out.push('/'),
+                        Some(other) => out.push(other),
+                        None => break,
+                    }
+                } else if c == '"' { break; }
+                else { out.push(c); }
+            }
+            return out;
+        }
+    }
+    String::new()
+}
+
+pub fn extraer_array_por_clave(json: &str, clave: &str) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    let key = format!("\"{}\"", clave);
+    let idx = match json.find(&key) { Some(i) => i, None => return out };
+    let after = &json[idx + key.len()..];
+    let arr_start = match after.find('[') { Some(i) => i, None => return out };
+    let arr = &after[arr_start..];
+    let mut depth = 0; let mut end = arr.len();
+    for (i, c) in arr.char_indices() {
+        match c { '[' => depth += 1, ']' => { depth -= 1; if depth == 0 { end = i; break; } } _ => {} }
+    }
+    let contenido = &arr[1..end];
+    let bytes = contenido.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            let mut d = 0; let mut j = i;
+            while j < bytes.len() {
+                if bytes[j] == b'{' { d += 1; }
+                else if bytes[j] == b'}' { d -= 1; if d == 0 { break; } }
+                j += 1;
+            }
+            if j < bytes.len() {
+                let obj = &contenido[i..=j];
+                let name = extraer_cadena_objeto(obj, "name");
+                let id = extraer_cadena_objeto(obj, "id");
+                let icon = extraer_cadena_objeto(obj, "icon");
+                if !name.is_empty() { out.push((name, id, icon)); }
+                i = j + 1; continue;
+            } else { break; }
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn extraer_apps(json: &str) -> Vec<(String, String, String)> {
+    extraer_array_por_clave(json, "apps")
+}
+pub fn color_de_pub(nombre: &str) -> (u8, u8, u8) { color_de(nombre) }
+fn color_de(nombre: &str) -> (u8, u8, u8) {
+    let paleta: [(u8, u8, u8); 8] = [
+        (60, 120, 200), (37, 211, 102), (250, 90, 40), (88, 101, 242),
+        (240, 190, 60), (40, 110, 200), (120, 150, 190), (90, 150, 210),
+    ];
+    let mut h: u32 = 5381;
+    for b in nombre.bytes() { h = h.wrapping_mul(33).wrapping_add(b as u32); }
+    paleta[(h as usize) % paleta.len()]
+}
+
+fn apps_filtradas() -> Vec<(String, String, String)> {
+    let q = BUSQUEDA.lock().unwrap().to_lowercase();
+    let apps = APPS_REAL.lock().unwrap();
+    if q.is_empty() {
+        return apps.clone();
+    }
+    apps.iter().filter(|a| a.0.to_lowercase().contains(&q)).cloned().collect()
+}
+
+fn lanzar_seleccionada() {
+    let flat = FLAT.lock().unwrap();
+    let sel = *SELECCION.lock().unwrap();
+    if sel >= flat.len() { return; }
+    let id = flat[sel].1.clone();
+    if id.is_empty() { return; }
+    // lanzar via backend
+    let puerto = *PUERTO_REAL.lock().unwrap();
+    if let Some(mut sesion) = http::Sesion::nueva(puerto) {
+        let cuerpo = format!("{{\"a\":\"startapp\",\"id\":\"{}\"}}", id.replace('"', "\\\""));
+        let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
+    }
+}
+
+static ICON_CACHE: std::sync::OnceLock<Mutex<std::collections::HashMap<String, isize>>> = std::sync::OnceLock::new();
+fn icon_cache() -> &'static Mutex<std::collections::HashMap<String, isize>> {
+    ICON_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn icono_de_pub(ruta: &str) -> isize { icono_de(ruta) }
+fn icono_de(ruta: &str) -> isize {
+    if ruta.is_empty() { return 0; }
+    let low = ruta.to_lowercase();
+    if !(low.ends_with(".exe") || low.ends_with(".ico")) { return 0; }
+    // cache
+    {
+        let c = icon_cache().lock().unwrap();
+        if let Some(&h) = c.get(ruta) { return h; }
+    }
+    // extract
+    let mut hicon: isize = 0;
+    unsafe {
+        let wpath: Vec<u16> = ruta.encode_utf16().chain(std::iter::once(0)).collect();
+        ExtractIconExW(wpath.as_ptr(), 0, &mut hicon, std::ptr::null_mut(), 1);
+    }
+    let mut c = icon_cache().lock().unwrap();
+    c.insert(ruta.to_string(), hicon);
+    hicon
+}
+
+static PNG_CACHE: std::sync::OnceLock<Mutex<std::collections::HashMap<String, (u32, u32, Vec<u8>)>>> = std::sync::OnceLock::new();
+fn png_cache() -> &'static Mutex<std::collections::HashMap<String, (u32, u32, Vec<u8>)>> {
+    PNG_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn png_decodificado(ruta: &str) -> Option<(u32, u32, Vec<u8>)> {
+    {
+        let c = png_cache().lock().unwrap();
+        if let Some(v) = c.get(ruta) {
+            return Some(v.clone());
+        }
+    }
+    match crate::wic::decode(ruta) {
+        Ok(v) => {
+            let mut c = png_cache().lock().unwrap();
+            c.insert(ruta.to_string(), v.clone());
+            Some(v)
+        }
+        Err(_) => None,
+    }
+}
+
+pub fn dibujar_png_pub(hdc: HDC, x: i32, y: i32, tam: i32, ruta: &str) { dibujar_png(hdc, x, y, tam, ruta) }
+fn dibujar_png(hdc: HDC, x: i32, y: i32, tam: i32, ruta: &str) {
+    if let Some((w, h, px)) = png_decodificado(ruta) {
+        // escalar nearest-neighbor a tam x tam
+        let mut buf = vec![0u8; (tam as usize) * (tam as usize) * 4];
+        for dy in 0..tam as usize {
+            for dx in 0..tam as usize {
+                let sx = (dx * w as usize) / tam as usize;
+                let sy = (dy * h as usize) / tam as usize;
+                let si = (sy * w as usize + sx) * 4;
+                let di = (dy * tam as usize + dx) * 4;
+                buf[di] = px[si];
+                buf[di + 1] = px[si + 1];
+                buf[di + 2] = px[si + 2];
+                buf[di + 3] = px[si + 3];
+            }
+        }
+        let bih = BitmapInfoHeader {
+            size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+            width: tam,
+            height: -tam,
+            planes: 1,
+            bit_count: 32,
+            compression: 0,
+            size_image: 0,
+            x_pels_per_meter: 0,
+            y_pels_per_meter: 0,
+            clr_used: 0,
+            clr_important: 0,
+        };
+        unsafe {
+            SetDIBitsToDevice(
+                hdc,
+                x,
+                y,
+                tam as u32,
+                tam as u32,
+                0,
+                0,
+                0,
+                tam as u32,
+                buf.as_ptr() as *const c_void,
+                &bih as *const BitmapInfoHeader as *const c_void,
+                0,
+            );
+        }
+    }
+}
+
+fn dibujar_item(hdc: HDC, a: &(String, String, String), x: i32, y: i32, _tam_icono: i32, sel: bool, flat_idx: usize) {
+    let (cr, cg, cb) = color_de(&a.0);
+    if sel {
+        caja(hdc, win::RECT { left: x + 20, top: y - 5, right: x + 80, bottom: y + 55 }, 20, rgb(40, 46, 56), None);
+    }
+    caja(hdc, win::RECT { left: x + 25, top: y, right: x + 75, bottom: y + 50 }, 16, rgb(cr, cg, cb), None);
+    let low = a.2.to_lowercase();
+    if low.ends_with(".png") {
+        dibujar_png(hdc, x + 29, y + 4, 42, &a.2);
+    } else {
+        let hicon = icono_de(&a.2);
+        if hicon != 0 {
+            unsafe { DrawIconEx(hdc, x + 29, y + 4, hicon, 42, 42, 0, 0, DI_NORMAL); }
+        } else {
+            let inicial = a.0.chars().next().unwrap_or('?').to_uppercase().to_string();
+            texto(hdc, &inicial, win::RECT { left: x + 25, top: y, right: x + 75, bottom: y + 50 }, 20, 700, rgb(255, 255, 255), DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        }
+    }
+    texto(hdc, &a.0, win::RECT { left: x, top: y + 56, right: x + 100, bottom: y + 74 }, 12, 400, rgb(220, 224, 230), DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    // registrar rect del tile
+    let mut rects = ITEM_RECTS.lock().unwrap();
+    rects.push((x, y - 5, x + 100, y + 74, flat_idx));
+}
+
+fn pintar_real(hdc: HDC, w: i32, h: i32) {
+    // reset rect caches
+    ITEM_RECTS.lock().unwrap().clear();
+    BTN_RECTS.lock().unwrap().clear();
+    let fondo = win::RECT { left: 0, top: 0, right: w, bottom: h };
+    unsafe { let br = CreateSolidBrush(rgb(14, 17, 23)); FillRect(hdc, &fondo, br); DeleteObject(br); }
+    let panel = win::RECT { left: 1, top: 1, right: w - 1, bottom: h - 1 };
+    caja(hdc, panel, 44, rgb(16, 19, 25), Some(rgb(44, 50, 60)));
+    caja(hdc, win::RECT { left: 28, top: 28, right: w - 28, bottom: 68 }, 40, rgb(28, 32, 40), Some(rgb(52, 58, 68)));
+    let q = BUSQUEDA.lock().unwrap().clone();
+    if q.is_empty() {
+        texto_en(hdc, "Busca apps, ajustes o archivos", 74, 33, 15, 400, rgb(150, 157, 168), DT_LEFT);
+    } else {
+        texto_en(hdc, &q, 74, 33, 15, 400, rgb(238, 240, 244), DT_LEFT);
+    }
+
+    let mut flat: Vec<(String, String, String)> = Vec::new();
+    let sel = *SELECCION.lock().unwrap();
+    let all_view = *VIEW_ALL.lock().unwrap();
+    let mut y_cursor = 88i32;
+
+    if !q.is_empty() {
+        // search view: filtered rows
+        texto_en(hdc, "Mejor resultado", 30, y_cursor, 15, 600, rgb(238, 240, 244), DT_LEFT);
+        y_cursor += 30;
+        let apps = apps_filtradas();
+        for a in apps.iter().take(42) {
+            // row
+            // icon
+            let low = a.2.to_lowercase();
+            if low.ends_with(".png") { dibujar_png(hdc, 34, y_cursor + 4, 26, &a.2); }
+            else {
+                let hicon = icono_de(&a.2);
+                if hicon != 0 { unsafe { DrawIconEx(hdc, 34, y_cursor + 4, hicon, 26, 26, 0, 0, DI_NORMAL); } }
+                else { let ini = a.0.chars().next().unwrap_or('?').to_uppercase().to_string(); texto(hdc, &ini, win::RECT { left: 34, top: y_cursor + 4, right: 60, bottom: y_cursor + 30 }, 13, 700, rgb(255,255,255), DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
+            }
+            let idx = flat.len();
+            texto_en(hdc, &a.0, 68, y_cursor + 8, 13, 400, rgb(220, 224, 230), DT_LEFT);
+            let mut rects = ITEM_RECTS.lock().unwrap();
+            rects.push((30, y_cursor, w - 30, y_cursor + 34, idx));
+            drop(rects);
+            flat.push(a.clone());
+            y_cursor += 36;
+            if y_cursor > h - 80 { break; }
+        }
+    } else if all_view {
+        // header Todas las apps with back button
+        texto_en(hdc, "Todas las apps", 30, y_cursor, 15, 600, rgb(238, 240, 244), DT_LEFT);
+        // back button rect
+        let bx = w - 120; let by = y_cursor;
+        texto(hdc, "‹ Volver", win::RECT { left: bx, top: by, right: w - 30, bottom: by + 20 }, 13, 400, rgb(150, 157, 168), DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+        BTN_RECTS.lock().unwrap().push((bx, by, w - 30, by + 20, "back".to_string()));
+        y_cursor += 30;
+        let mut last = String::new();
+        for a in APPS_REAL.lock().unwrap().iter() {
+            let ch = a.0.chars().next().unwrap_or('#').to_uppercase().to_string();
+            let chn = if ch == "Ñ" { "Ñ".to_string() } else { ch.chars().next().unwrap_or('#').to_string() };
+            let L = if chn.chars().next().unwrap_or('#').is_ascii_alphabetic() || chn == "Ñ" { chn } else { "#".to_string() };
+            if L != last {
+                texto(hdc, &L, win::RECT { left: 30, top: y_cursor, right: w - 30, bottom: y_cursor + 18 }, 12, 600, rgb(150, 157, 168), DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                y_cursor += 20;
+                last = L;
+            }
+            let row_y = y_cursor;
+            let low = a.2.to_lowercase();
+            if low.ends_with(".png") { dibujar_png(hdc, 34, row_y + 4, 26, &a.2); }
+            else {
+                let hicon = icono_de(&a.2);
+                if hicon != 0 { unsafe { DrawIconEx(hdc, 34, row_y + 4, hicon, 26, 26, 0, 0, DI_NORMAL); } }
+                else { let ini = a.0.chars().next().unwrap_or('?').to_uppercase().to_string(); texto(hdc, &ini, win::RECT { left: 34, top: row_y + 4, right: 60, bottom: row_y + 30 }, 13, 700, rgb(255,255,255), DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
+            }
+            let idx = flat.len();
+            texto_en(hdc, &a.0, 68, row_y + 8, 13, 400, rgb(220, 224, 230), DT_LEFT);
+            ITEM_RECTS.lock().unwrap().push((30, row_y, w - 30, row_y + 34, idx));
+            flat.push(a.clone());
+            y_cursor += 36;
+            if y_cursor > h - 80 { break; }
+        }
+    } else {
+        // home view: pinned grid + recent rows
+        texto_en(hdc, "Ancladas", 30, y_cursor, 15, 600, rgb(238, 240, 244), DT_LEFT);
+        // all button
+        let bx = w - 150; let by = y_cursor;
+        texto(hdc, "Todas las apps ›", win::RECT { left: bx, top: by, right: w - 30, bottom: by + 20 }, 13, 400, rgb(150, 157, 168), DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+        BTN_RECTS.lock().unwrap().push((bx, by, w - 30, by + 20, "all".to_string()));
+        y_cursor += 30;
+        let pinned = PINNED_REAL.lock().unwrap().clone();
+        let mut col = 0usize; let mut fila = 0usize;
+        for a in pinned.iter().take(18) {
+            let x = 30 + col as i32 * 100;
+            let y = y_cursor + fila as i32 * 110;
+            let idx = flat.len();
+            dibujar_item(hdc, a, x, y, 42, idx == sel, idx);
+            flat.push(a.clone());
+            col += 1;
+            if col == 6 { col = 0; fila += 1; }
+        }
+        if !pinned.is_empty() { y_cursor += (fila + if col > 0 { 1 } else { 0 }) as i32 * 110 + 10; }
+        let recent = RECENT_REAL.lock().unwrap().clone();
+        if !recent.is_empty() {
+            texto_en(hdc, "Más usadas", 30, y_cursor, 15, 600, rgb(238, 240, 244), DT_LEFT);
+            y_cursor += 30;
+            for a in recent.iter().take(6) {
+                let row_y = y_cursor;
+                let low = a.2.to_lowercase();
+                if low.ends_with(".png") { dibujar_png(hdc, 34, row_y + 4, 26, &a.2); }
+                else {
+                    let hicon = icono_de(&a.2);
+                    if hicon != 0 { unsafe { DrawIconEx(hdc, 34, row_y + 4, hicon, 26, 26, 0, 0, DI_NORMAL); } }
+                    else { let ini = a.0.chars().next().unwrap_or('?').to_uppercase().to_string(); texto(hdc, &ini, win::RECT { left: 34, top: row_y + 4, right: 60, bottom: row_y + 30 }, 13, 700, rgb(255,255,255), DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
+                }
+                let idx = flat.len();
+                texto_en(hdc, &a.0, 68, row_y + 8, 13, 400, rgb(220, 224, 230), DT_LEFT);
+                ITEM_RECTS.lock().unwrap().push((30, row_y, w - 30, row_y + 34, idx));
+                flat.push(a.clone());
+                y_cursor += 36;
+                if y_cursor > h - 80 { break; }
+            }
+        }
+    }
+
+    // store flat globally
+    *FLAT.lock().unwrap() = flat;
+    // clamp selection
+    let flen = FLAT.lock().unwrap().len();
+    if flen > 0 {
+        let mut s = SELECCION.lock().unwrap();
+        if *s >= flen { *s = flen - 1; }
+    }
+
+    let linea = win::RECT { left: 1, top: h - 62, right: w - 1, bottom: h - 61 };
+    unsafe { let br = CreateSolidBrush(rgb(40, 45, 54)); FillRect(hdc, &linea, br); DeleteObject(br); }
+    let usuario = USUARIO_REAL.lock().unwrap().clone();
+    unsafe { let br = CreateSolidBrush(rgb(120, 180, 220)); let op = SelectObject(hdc, br); Ellipse(hdc, 30, h - 45, 60, h - 15); SelectObject(hdc, op); DeleteObject(br); }
+    let inicial = usuario.chars().next().unwrap_or('U').to_uppercase().to_string();
+    texto(hdc, &inicial, win::RECT { left: 30, top: h - 45, right: 60, bottom: h - 15 }, 15, 700, rgb(20, 24, 30), DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    texto_en(hdc, if usuario.is_empty() { "usuario" } else { &usuario }, 72, h - 40, 14, 400, rgb(225, 228, 233), DT_LEFT);
+    // botones del pie
+    let botones: [(&str, &str); 4] = [("IA", "ai"), ("Ajustes", "settings"), ("Archivos", "files"), ("⏻", "power")];
+    let mut bx = w - 30;
+    for (label, action) in botones.iter().rev() {
+        let tw = if *label == "⏻" { 24 } else { 70 };
+        bx -= tw;
+        let r = win::RECT { left: bx, top: h - 44, right: bx + tw, bottom: h - 16 };
+        texto(hdc, label, r, 13, 400, rgb(200, 205, 215), DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        BTN_RECTS.lock().unwrap().push((r.left, r.top, r.right, r.bottom, action.to_string()));
+        bx -= 8;
+    }
+    // menú de apagado (si está abierto)
+    if *POWER_MENU_OPEN.lock().unwrap() {
+        let opciones: [(&str, &str); 5] = [("Bloquear", "lock"), ("Suspender", "sleep"), ("Reiniciar", "restart"), ("Apagar", "shutdown"), ("Cerrar sesión", "signout")];
+        let mw = 150; let mh = opciones.len() as i32 * 30 + 8;
+        let mx = w - mw - 16; let my = h - 62 - mh;
+        caja(hdc, win::RECT { left: mx, top: my, right: mx + mw, bottom: my + mh }, 12, rgb(28, 32, 40), Some(rgb(52, 58, 68)));
+        for (i, (label, action)) in opciones.iter().enumerate() {
+            let iy = my + 4 + i as i32 * 30;
+            texto_en(hdc, label, mx + 12, iy, 13, 400, rgb(220, 224, 230), DT_LEFT);
+            BTN_RECTS.lock().unwrap().push((mx, iy, mx + mw, iy + 28, format!("power:{}", action)));
+        }
+    }
+}
+
+unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> isize {
+    match m {
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let hdc = BeginPaint(h, &mut ps);
+            let r = win::rect(h).unwrap_or(win::RECT { left: 0, top: 0, right: 660, bottom: 700 });
+            pintar_real(hdc, r.right - r.left, r.bottom - r.top);
+            EndPaint(h, &ps);
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_CHAR => {
+            let ch = w as u32;
+            if ch == 8 {
+                let mut b = BUSQUEDA.lock().unwrap();
+                b.pop();
+            } else if ch >= 32 {
+                if let Some(c) = char::from_u32(ch) {
+                    BUSQUEDA.lock().unwrap().push(c);
+                }
+            }
+            *SELECCION.lock().unwrap() = 0;
+            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+            0
+        }
+        WM_KEYDOWN if w == VK_ESCAPE => {
+            let mut b = BUSQUEDA.lock().unwrap();
+            if !b.is_empty() {
+                b.clear();
+                drop(b);
+                *SELECCION.lock().unwrap() = 0;
+                unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+                0
+            } else {
+                DestroyWindow(h); 0
+            }
+        }
+        WM_KEYDOWN if w == VK_BACK => {
+            BUSQUEDA.lock().unwrap().pop();
+            *SELECCION.lock().unwrap() = 0;
+            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+            0
+        }
+        WM_KEYDOWN if w == VK_DOWN => {
+            let n = FLAT.lock().unwrap().len();
+            if n > 0 {
+                let mut s = SELECCION.lock().unwrap();
+                if *s + 1 < n { *s += 1; }
+            }
+            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+            0
+        }
+        WM_KEYDOWN if w == VK_UP => {
+            let mut s = SELECCION.lock().unwrap();
+            if *s > 0 { *s -= 1; }
+            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+            0
+        }
+        WM_KEYDOWN if w == VK_RETURN => {
+            lanzar_seleccionada();
+            DestroyWindow(h);
+            0
+        }
+        WM_LBUTTONUP => {
+            let x = (l & 0xFFFF) as i32;
+            let y = ((l >> 16) & 0xFFFF) as i32;
+            // check buttons first
+            let btns = BTN_RECTS.lock().unwrap().clone();
+            for (x1, y1, x2, y2, action) in &btns {
+                if x >= *x1 && x <= *x2 && y >= *y1 && y <= *y2 {
+                    if action == "all" { *VIEW_ALL.lock().unwrap() = true; }
+                    else if action == "back" { *VIEW_ALL.lock().unwrap() = false; }
+                    else if action == "power" {
+                        let mut pm = POWER_MENU_OPEN.lock().unwrap();
+                        *pm = !*pm;
+                        drop(pm);
+                    }
+                    else if action.starts_with("power:") {
+                        let v = action.trim_start_matches("power:");
+                        *POWER_MENU_OPEN.lock().unwrap() = false;
+                        let puerto = *PUERTO_REAL.lock().unwrap();
+                        if let Some(mut sesion) = http::Sesion::nueva(puerto) {
+                            let cuerpo = format!("{{\"a\":\"power\",\"v\":\"{}\",\"now\":true}}", v);
+                            let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
+                        }
+                        unsafe { DestroyWindow(h); }
+                        return 0;
+                    }
+                    else if action == "settings" || action == "ai" {
+                        let puerto = *PUERTO_REAL.lock().unwrap();
+                        if let Some(mut sesion) = http::Sesion::nueva(puerto) {
+                            let cuerpo = if action == "settings" { "{\"a\":\"key\",\"k\":\"win+i\"}".to_string() } else { "{\"a\":\"openpanel\"}".to_string() };
+                            let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
+                        }
+                        unsafe { DestroyWindow(h); }
+                        return 0;
+                    }
+                    else if action == "files" {
+                        let puerto = *PUERTO_REAL.lock().unwrap();
+                        if let Some(mut sesion) = http::Sesion::nueva(puerto) {
+                            let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", b"{\"a\":\"key\",\"k\":\"win+e\"}");
+                        }
+                        unsafe { DestroyWindow(h); }
+                        return 0;
+                    }
+                    unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+                    return 0;
+                }
+            }
+            // check items
+            let rects = ITEM_RECTS.lock().unwrap().clone();
+            for (x1, y1, x2, y2, idx) in &rects {
+                if x >= *x1 && x <= *x2 && y >= *y1 && y <= *y2 {
+                    *SELECCION.lock().unwrap() = *idx;
+                    lanzar_seleccionada();
+                    DestroyWindow(h);
+                    return 0;
+                }
+            }
+            0
+        }
+        WM_RBUTTONUP => {
+            let x = (l & 0xFFFF) as i32;
+            let y = ((l >> 16) & 0xFFFF) as i32;
+            let rects = ITEM_RECTS.lock().unwrap().clone();
+            for (x1, y1, x2, y2, idx) in &rects {
+                if x >= *x1 && x <= *x2 && y >= *y1 && y <= *y2 {
+                    // toggle pin
+                    let flat = FLAT.lock().unwrap();
+                    if *idx < flat.len() {
+                        let id = flat[*idx].1.clone();
+                        drop(flat);
+                        let puerto = *PUERTO_REAL.lock().unwrap();
+                        if let Some(mut sesion) = http::Sesion::nueva(puerto) {
+                            let cuerpo = format!("{{\"a\":\"startpin\",\"id\":\"{}\"}}", id.replace('"', "\\\""));
+                            let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
+                        }
+                        // reload
+                        recargar_apps();
+                        unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+                    }
+                    return 0;
+                }
+            }
+            0
+        }
+        WM_CLOSE => { DestroyWindow(h); 0 }
+        WM_DESTROY => { PostQuitMessage(0); 0 }
+        _ => DefWindowProcW(h, m, w, l),
+    }
+}
+unsafe extern "system" fn hook_proc(code: i32, w: usize, l: isize) -> isize {
+    if code >= 0 && w as u32 == WM_LBUTTONDOWN {
+        // l points to MSLLHOOKSTRUCT; first field is POINT
+        let pt_x = *(l as *const i32);
+        let pt_y = *((l as *const i32).add(1));
+        let h = *HWND_MENU.lock().unwrap();
+        if h != 0 {
+            let mut r: win::RECT = std::mem::zeroed();
+            if unsafe { GetWindowRect(h, &mut r) } != 0 {
+                if pt_x < r.left || pt_x > r.right || pt_y < r.top || pt_y > r.bottom {
+                    unsafe { PostMessageW(h, WM_CLOSE, 0, 0); }
+                }
+            }
+        }
+    }
+    unsafe { CallNextHookEx(0, code, w, l) }
+}
+
+// need PostMessageW
+#[link(name = "user32")]
+extern "system" {
+    fn PostMessageW(h: HWND, m: u32, w: usize, l: isize) -> i32;
+}
+
+pub fn recargar_apps() {
+    let puerto = *PUERTO_REAL.lock().unwrap();
+    if let Some(mut sesion) = http::Sesion::nueva(puerto) {
+        let (code, body) = sesion.get("/api/local/startapps");
+        if code == 200 {
+            let apps = extraer_apps(&body);
+            let pinned = extraer_array_por_clave(&body, "pinned");
+            let recent = extraer_array_por_clave(&body, "recent");
+            let user = extraer_cadena_objeto(&body, "user");
+            let theme = extraer_cadena_objeto(&body, "theme");
+            let accent = extraer_cadena_objeto(&body, "accent");
+            *APPS_REAL.lock().unwrap() = apps;
+            *PINNED_REAL.lock().unwrap() = pinned;
+            *RECENT_REAL.lock().unwrap() = recent;
+            *USUARIO_REAL.lock().unwrap() = user;
+            if !theme.is_empty() { *THEME.lock().unwrap() = theme; }
+            if !accent.is_empty() { *ACCENT.lock().unwrap() = accent; }
+        }
+    }
+}
+
+pub fn real(segundos: f64, puerto: u16) -> ! {
+    let puerto = if puerto == 0 { 8765 } else { puerto };
+    *PUERTO_REAL.lock().unwrap() = puerto;
+    *THEME.lock().unwrap() = "negro".to_string();
+    *ACCENT.lock().unwrap() = "#eef3f8".to_string();
+    recargar_apps();
+    let clase = ancho("NegaMenuReal");
+    let titulo = ancho("Nega Inicio Rust");
+    let inst = unsafe { GetModuleHandleW(std::ptr::null()) };
+    let wc = WNDCLASSW {
+        estilo: 0,
+        wndproc: wndproc_real as *const () as usize,
+        clase_extra: 0,
+        ventana_extra: 0,
+        instancia: inst,
+        icono: 0,
+        cursor: unsafe { LoadCursorW(0, 32512 as *const u16) },
+        fondo: 0,
+        menu: std::ptr::null(),
+        nombre_clase: clase.as_ptr(),
+    };
+    unsafe { RegisterClassW(&wc); }
+    let ancho_v = 660; let alto_v = 700;
+    let h = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            clase.as_ptr(), titulo.as_ptr(),
+            WS_POPUP | WS_VISIBLE,
+            120, 90, ancho_v, alto_v,
+            0, 0, inst, std::ptr::null_mut(),
+        )
+    };
+    if h == 0 { eprintln!("no pude crear la ventana"); std::process::exit(1); }
+    unsafe {
+        let region = CreateRoundRectRgn(0, 0, ancho_v + 1, alto_v + 1, 44, 44);
+        if region != 0 { SetWindowRgn(h, region, 1); }
+                ShowWindow(h, SW_SHOW);
+        UpdateWindow(h);
+        InvalidateRect(h, std::ptr::null(), 0);
+    }
+    *HWND_MENU.lock().unwrap() = h;
+    let _hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, hook_proc as *const c_void, GetModuleHandleW(std::ptr::null()), 0) };
+
+    let abierto = win::mem_mb_propia();
+    println!(
+        "{{\"t\":\"menu\",\"momento\":\"abierto\",\"memoria_mb\":{abierto:.1},\"apps\":{}}}",
+        APPS_REAL.lock().unwrap().len()
+    );
+    let limite = if segundos > 0.0 { Some(Instant::now() + Duration::from_secs_f64(segundos)) } else { None };
+    let mut ultimo_aviso = Instant::now();
+    let mut msg: Msg = unsafe { std::mem::zeroed() };
+    loop {
+        while unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
+            if msg.mensaje == 0x0012 { terminar(h); }
+            unsafe { TranslateMessage(&msg); DispatchMessageW(&msg); }
+        }
+        if let Some(t) = limite { if Instant::now() >= t { break; } }
+        if ultimo_aviso.elapsed() >= Duration::from_secs(1) {
+            ultimo_aviso = Instant::now();
+            println!("{{\"t\":\"menu\",\"momento\":\"vivo\",\"memoria_mb\":{:.1}}}", win::mem_mb_propia());
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    terminar(h)
+}

@@ -60,17 +60,17 @@ const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
 // ---------- tipos de Windows ----------
 #[repr(C)]
-struct WNDCLASSW {
-    estilo: u32,
-    wndproc: usize,
-    clase_extra: i32,
-    ventana_extra: i32,
-    instancia: isize,
-    icono: isize,
-    cursor: isize,
-    fondo: isize,
-    menu: *const u16,
-    nombre_clase: *const u16,
+pub(crate) struct WNDCLASSW {
+    pub(crate) estilo: u32,
+    pub(crate) wndproc: usize,
+    pub(crate) clase_extra: i32,
+    pub(crate) ventana_extra: i32,
+    pub(crate) instancia: isize,
+    pub(crate) icono: isize,
+    pub(crate) cursor: isize,
+    pub(crate) fondo: isize,
+    pub(crate) menu: *const u16,
+    pub(crate) nombre_clase: *const u16,
 }
 
 #[repr(C)]
@@ -110,9 +110,9 @@ struct TrayData {
 }
 
 #[repr(C)]
-struct Msg {
+pub(crate) struct Msg {
     hwnd: isize,
-    mensaje: u32,
+    pub(crate) mensaje: u32,
     w: usize,
     l: isize,
     tiempo: u32,

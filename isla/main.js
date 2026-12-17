@@ -3,10 +3,10 @@ const { app, BrowserWindow, ipcMain, screen, nativeImage, Tray, Menu, session } 
 const fs = require("fs");
 const path = require("path");
 
-// Una sola página de Nega (isla, barras, ajustes) comparte un único proceso de renderer: mismo
-// origen, mismo sitio. Sin esto Electron abre un renderer por ventana y cada uno cuesta su propia
-// memoria. Medido con 3 ventanas del mismo origen: 3 renderers de 75+76+77 MB contra 1 de 85 MB.
-app.commandLine.appendSwitch("process-per-site");
+// OJO: aquí estaba app.commandLine.appendSwitch("process-per-site"). Ahorraba ~150 MB al compartir
+// un solo renderer entre isla, barra y menú de Inicio, pero en Windows la segunda ventana transparente
+// del mismo proceso se pintaba OPACA EN BLANCO: el menú de Inicio salía con un reborde blanco grueso.
+// Comprobado con capturas. Si algún día se vuelve a poner, hay que arreglar antes la transparencia.
 
 // Perfil de Electron aparte para una copia de pruebas (NEGA_ISLA_USERDATA).
 try {
@@ -66,11 +66,9 @@ const baseWebPrefs = (extra = {}) => ({
 if (process.argv.includes("--cpu")) app.disableHardwareAcceleration();
 app.commandLine.appendSwitch("js-flags", "--max-old-space-size=512");
 app.commandLine.appendSwitch("disable-features", "BackForwardCache,Translate,OptimizationHints,MediaRouter");
-// isla, barra y ajustes son del mismo origen: que compartan un solo proceso de render
-// (menos RAM: ~120 MB menos con tres ventanas abiertas)
-// OJO: no poner --process-per-site. Ahorra ~150 MB compartiendo un proceso de render entre
-// isla, barra y panel, pero en Windows la segunda ventana transparente (el panel del asistente)
-// se pinta opaca en blanco: sale un marco blanco alrededor. Comprobado con capturas.
+// OJO: no poner --process-per-site (ver la cabecera del archivo). Ahorra ~150 MB compartiendo un
+// proceso de render entre isla, barra y menú, pero en Windows la segunda ventana transparente se
+// pinta opaca en blanco: sale un marco blanco alrededor del menú. Comprobado con capturas.
 // Si ya hay otra isla abierta (p. ej. de una copia anterior que se quedó huérfana), salimos con código 3
 // para que Nega sepa que no es un cierre normal.
 if (!app.requestSingleInstanceLock()) app.exit(3);
@@ -202,7 +200,8 @@ function place() {
 }
 function makeIslandWindow(disp) {
   const w = new BrowserWindow({
-    width: W, height: H, transparent: true, frame: false, resizable: false, movable: false,
+    width: W, height: H, transparent: true, frame: false, thickFrame: false, roundedCorners: false,
+    backgroundMaterial: 'none', resizable: false, movable: false,
     minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false,
     alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega", icon: ICON_EXE,
     webPreferences: baseWebPrefs({ backgroundThrottling: false, spellcheck: false }),
@@ -309,7 +308,8 @@ function createDocks() {
       : { x: b.x, y: b.y + b.height - DOCK_H, width: b.width, height: DOCK_H };
     const d = new BrowserWindow({
       ...geom,
-      transparent: true, frame: false, resizable: false, movable: false,
+      transparent: true, frame: false, thickFrame: false, roundedCorners: false, backgroundMaterial: 'none',
+      resizable: false, movable: false,
       minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false,
       alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · barra", icon: ICON_EXE,
       // sin frenar temporizadores: escondida por un juego tiene que seguir enterándose de cuándo salir
@@ -534,7 +534,8 @@ function toggleNotch(anchor) {
     return;
   }
   notchWin = new BrowserWindow({
-    width: 348, height: 440, transparent: true, frame: false, resizable: false, movable: false,
+    width: 348, height: 440, transparent: true, frame: false, thickFrame: false, roundedCorners: false,
+    backgroundMaterial: 'none', resizable: false, movable: false,
     skipTaskbar: true, alwaysOnTop: true, show: false, hasShadow: false, backgroundColor: "#00000000",
     title: "Nega", icon: ICON_EXE,
     webPreferences: baseWebPrefs({ backgroundThrottling: false, spellcheck: false }),
@@ -596,7 +597,8 @@ function createStart() {
   start = new BrowserWindow({
     // thickFrame: false quita el marco de Windows (WS_THICKFRAME). Con él, Windows 11 pintaba su
     // borde claro alrededor de la ventana y el menú salía con una franja blanca de 8-12 px.
-    width: 660, height: 700, transparent: true, frame: false, thickFrame: false, resizable: true, maximizable: false, movable: false, skipTaskbar: true,
+    width: 660, height: 700, transparent: true, frame: false, thickFrame: false, roundedCorners: false,
+    backgroundMaterial: 'none', resizable: true, maximizable: false, movable: false, skipTaskbar: true,
     alwaysOnTop: true, show: false, backgroundColor: "#00000000", title: "Nega · Inicio", hasShadow: false, icon: ICON_EXE,
     webPreferences: baseWebPrefs({ spellcheck: false }),
   });

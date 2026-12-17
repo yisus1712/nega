@@ -11,10 +11,14 @@
 //! hora, como pide el método de trabajo.
 
 mod bandeja;
+mod dock;
 mod estado;
+mod isla;
 mod http;
+mod menu;
 mod png;
 mod win;
+mod wic;
 
 use estado::Medidor;
 use std::fs::File;
@@ -29,6 +33,10 @@ enum Modo {
     Grabar,
     Servir,
     Bandeja,
+    Prototipo,
+    Menu,
+    Dock,
+    Isla,
 }
 
 /// Modo proceso vivo. Comandos por stdin, una respuesta JSON por línea a stdout:
@@ -106,7 +114,9 @@ fn ayuda() {
          Uso:\n  \
          nega-nucleo --snapshot                        una medida y sale (JSON)\n  \
          nega-nucleo --watch [--hz N] [--segundos S]   una línea JSON por muestra\n  \
-         nega-nucleo --grabar RUTA [--hz N] [--segundos S]   graba a un .jsonl\n\
+         nega-nucleo --grabar RUTA [--hz N] [--segundos S]   graba a un .jsonl\n  \
+         nega-nucleo --prototipo [--segundos S]        menú de Inicio en Rust (mide RAM)\n  \
+         nega-nucleo --menu [--port P] [--segundos S]   menú de Inicio real (apps del backend)\n\
          \n\
          --hz        muestras por segundo (1-60, por defecto 25)\n\
          --segundos  cuánto dura (por defecto 20 al grabar; 0 = hasta Ctrl+C al vigilar)\n\
@@ -137,6 +147,11 @@ fn main() {
             "--servir" => modo = Modo::Servir,
             // Receptor de iconos de bandeja (fase 1 de la 4.0.0).
             "--bandeja" => modo = Modo::Bandeja,
+            // Prototipo del menú de Inicio en Rust, para medir memoria sin Chromium.
+            "--prototipo" => modo = Modo::Prototipo,
+            "--menu" => modo = Modo::Menu,
+            "--dock" => modo = Modo::Dock,
+            "--isla" => modo = Modo::Isla,
             "--forzar" => forzar = true,
             "--port" => {
                 i += 1;
@@ -189,6 +204,18 @@ fn main() {
     let hz = hz.clamp(1, 60);
     if modo == Modo::Servir {
         servir();
+    }
+    if modo == Modo::Prototipo {
+        menu::prototipo(if segundos_dicho { segundos } else { 6.0 });
+    }
+    if modo == Modo::Menu {
+        menu::real(if segundos_dicho { segundos } else { 0.0 }, puerto);
+    }
+    if modo == Modo::Dock {
+        dock::prototipo(if segundos_dicho { segundos } else { 6.0 }, puerto);
+    }
+    if modo == Modo::Isla {
+        isla::prototipo(if segundos_dicho { segundos } else { 6.0 });
     }
     if modo == Modo::Bandeja {
         // El secreto llega por entorno, como al receptor de Python: no se ve en la lista de procesos.

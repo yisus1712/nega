@@ -116,6 +116,72 @@ impl Drop for Sesion {
     }
 }
 
+/// GET que devuelve el cuerpo de la respuesta como texto. Para leer JSON del backend.
+impl Sesion {
+    pub fn get(&mut self, ruta: &str) -> (u32, String) {
+        unsafe {
+            let conexion = self.conexion;
+            let verbo = ancho("GET");
+            let ruta_w = ancho(ruta);
+            let peticion = HttpOpenRequestW(
+                conexion,
+                verbo.as_ptr(),
+                ruta_w.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_NO_UI,
+                0,
+            );
+            if peticion.is_null() {
+                return (0, String::new());
+            }
+            let ok = HttpSendRequestW(peticion, ptr::null(), 0, ptr::null(), 0);
+            let mut codigo: u32 = 0;
+            if ok != 0 {
+                let mut buf = [0u16; 32];
+                let mut largo = (buf.len() * 2) as u32;
+                let mut indice: u32 = 0;
+                let info = HttpQueryInfoW(
+                    peticion,
+                    HTTP_QUERY_STATUS_CODE,
+                    buf.as_mut_ptr() as *mut c_void,
+                    &mut largo,
+                    &mut indice,
+                );
+                if info != 0 {
+                    let fin = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                    codigo = String::from_utf16_lossy(&buf[..fin]).trim().parse().unwrap_or(0);
+                }
+            }
+            let mut cuerpo = String::new();
+            if codigo > 0 {
+                let mut trozo = [0u8; 4096];
+                loop {
+                    let mut leidos = 0u32;
+                    if InternetReadFile(
+                        peticion,
+                        trozo.as_mut_ptr() as *mut c_void,
+                        trozo.len() as u32,
+                        &mut leidos,
+                    ) == 0
+                        || leidos == 0
+                    {
+                        break;
+                    }
+                    cuerpo.push_str(&String::from_utf8_lossy(&trozo[..leidos as usize]));
+                }
+            }
+            InternetCloseHandle(peticion);
+            if ok == 0 {
+                (0, String::new())
+            } else {
+                (codigo, cuerpo)
+            }
+        }
+    }
+}
+
 /// Responde con el código de estado HTTP (0 si no se pudo hablar con el servidor).
 impl Sesion {
 pub fn post(&mut self, ruta: &str, cabeceras: &str, cuerpo: &[u8]) -> u32 {
