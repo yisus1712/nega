@@ -87,6 +87,9 @@ extern "system" {
     fn LoadCursorW(inst: isize, nombre: *const u16) -> isize;
     fn GetAsyncKeyState(vkey: i32) -> i16;
     fn OpenClipboard(h: HWND) -> i32;
+    fn EnumWindows(cb: extern "system" fn(HWND, isize) -> i32, lparam: isize) -> i32;
+    fn IsWindowVisible(h: HWND) -> i32;
+    fn GetWindowTextW(h: HWND, buf: *mut u16, max: i32) -> i32;
     fn CloseClipboard() -> i32;
     fn GetClipboardData(format: u32) -> isize;
     fn EmptyClipboard() -> i32;
@@ -109,6 +112,30 @@ extern "system" {
 
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF { r as u32 | ((g as u32) << 8) | ((b as u32) << 16) }
 fn ancho(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
+static VENTANAS_TMP: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+extern "system" fn enum_cb(h: HWND, _l: isize) -> i32 {
+    unsafe {
+        if IsWindowVisible(h) != 0 {
+            let mut buf = [0u16; 256];
+            let n = GetWindowTextW(h, buf.as_mut_ptr(), 256);
+            if n > 0 {
+                let s = String::from_utf16_lossy(&buf[..n as usize]);
+                if !s.trim().is_empty() {
+                    VENTANAS_TMP.lock().unwrap().push(s);
+                }
+            }
+        }
+    }
+    1
+}
+
+fn enumerar_ventanas() -> Vec<String> {
+    VENTANAS_TMP.lock().unwrap().clear();
+    unsafe { EnumWindows(enum_cb, 0); }
+    VENTANAS_TMP.lock().unwrap().clone()
+}
+
 fn leer_bateria() -> String {
     unsafe {
         let mut s: SystemPowerStatus = std::mem::zeroed();
@@ -176,6 +203,7 @@ fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF,
 static ARCHIVOS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 static RECIBIDOS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 static BATERIA: Mutex<String> = Mutex::new(String::new());
+static VENTANAS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
 static PUERTO_PANEL: Mutex<u16> = Mutex::new(8765);
@@ -219,6 +247,19 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             if !bat.is_empty() {
                 texto(hdc, &format!("Batería: {}", bat), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 28;
+            }
+            // ventanas abiertas
+            let vents = VENTANAS.lock().unwrap().clone();
+            if !vents.is_empty() {
+                let vy = y + 8;
+                texto(hdc, "Ventanas abiertas:", win::RECT { left: 20, top: vy, right: ancho_v - 20, bottom: vy + 20 }, 13, 600, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let mut vy2 = vy + 22;
+                for v in &vents {
+                    texto(hdc, v, win::RECT { left: 20, top: vy2, right: ancho_v - 20, bottom: vy2 + 18 }, 12, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    vy2 += 18;
+                    if vy2 > alto_v - 80 { break; }
+                }
+                y = vy2;
             }
             // portapapeles
             let clip = CLIPBOARD.lock().unwrap().clone();
@@ -293,6 +334,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     *CLIPBOARD.lock().unwrap() = leer_portapapeles();
     *NOTAS.lock().unwrap() = cargar_notas();
     *BATERIA.lock().unwrap() = leer_bateria();
+    *VENTANAS.lock().unwrap() = enumerar_ventanas();
 
     let clase = ancho("NegaPanelProto");
     let titulo = ancho("Nega · Panel (Rust)");
@@ -325,6 +367,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
             ultimo_aviso = Instant::now();
             *CLIPBOARD.lock().unwrap() = leer_portapapeles();
             *BATERIA.lock().unwrap() = leer_bateria();
+    *VENTANAS.lock().unwrap() = enumerar_ventanas();
             refresh_counter += 1;
             if refresh_counter >= 5 {
                 refresh_counter = 0;
