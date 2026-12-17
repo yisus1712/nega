@@ -119,6 +119,7 @@ extern "system" {
     fn GetSystemPowerStatus(out: *mut SystemPowerStatus) -> i32;
     fn GlobalMemoryStatusEx(out: *mut MemoryStatusEx) -> i32;
     fn GetSystemInfo(out: *mut SystemInfo) -> ();
+    fn GetSystemTimes(idle: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
 }
 
 #[link(name = "user32")]
@@ -222,6 +223,27 @@ fn leer_hora() -> String {
     format!("{:02}:{:02}:{:02}", h, m, s)
 }
 
+fn leer_cpu_uso() -> String {
+    unsafe {
+        let mut idle: u64 = 0; let mut kernel: u64 = 0; let mut user: u64 = 0;
+        if GetSystemTimes(&mut idle, &mut kernel, &mut user) != 0 {
+            let total = kernel + user;
+            let prev_idle = *PREV_IDLE.lock().unwrap();
+            let prev_total = *PREV_TOTAL.lock().unwrap();
+            *PREV_IDLE.lock().unwrap() = idle;
+            *PREV_TOTAL.lock().unwrap() = total;
+            if prev_total > 0 && total > prev_total {
+                let diff_total = total - prev_total;
+                let diff_idle = idle - prev_idle;
+                let uso = 100 - (diff_idle * 100 / diff_total);
+                format!("{}%", uso)
+            } else {
+                String::new()
+            }
+        } else { String::new() }
+    }
+}
+
 fn leer_cpu() -> String {
     unsafe {
         let mut s: SystemInfo = std::mem::zeroed();
@@ -315,6 +337,9 @@ static BATERIA: Mutex<String> = Mutex::new(String::new());
 static VENTANAS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static MEMORIA: Mutex<String> = Mutex::new(String::new());
 static CPU: Mutex<String> = Mutex::new(String::new());
+static CPU_USO: Mutex<String> = Mutex::new(String::new());
+static PREV_IDLE: Mutex<u64> = Mutex::new(0);
+static PREV_TOTAL: Mutex<u64> = Mutex::new(0);
 static BUSQUEDA: Mutex<String> = Mutex::new(String::new());
 static HORA: Mutex<String> = Mutex::new(String::new());
 static TEMA_PANEL: Mutex<String> = Mutex::new(String::new());
@@ -385,7 +410,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             // cpu
             let cpu = CPU.lock().unwrap().clone();
             if !cpu.is_empty() {
-                texto(hdc, &format!("CPU: {}", cpu), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let uso = CPU_USO.lock().unwrap().clone();
+                texto(hdc, &format!("CPU: {} ({})", cpu, uso), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 28;
             }
             // conexión
@@ -512,10 +538,12 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
             *VENTANAS.lock().unwrap() = enumerar_ventanas();
             *MEMORIA.lock().unwrap() = leer_memoria();
     *CPU.lock().unwrap() = leer_cpu();
+    *CPU_USO.lock().unwrap() = leer_cpu_uso();
     *HORA.lock().unwrap() = leer_hora();
     *CONEXION.lock().unwrap() = leer_conexion();
     *MEMORIA.lock().unwrap() = leer_memoria();
     *CPU.lock().unwrap() = leer_cpu();
+    *CPU_USO.lock().unwrap() = leer_cpu_uso();
     *HORA.lock().unwrap() = leer_hora();
     *CONEXION.lock().unwrap() = leer_conexion();
     *CONEXION.lock().unwrap() = leer_conexion();
@@ -565,10 +593,12 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
             *VENTANAS.lock().unwrap() = enumerar_ventanas();
             *MEMORIA.lock().unwrap() = leer_memoria();
     *CPU.lock().unwrap() = leer_cpu();
+    *CPU_USO.lock().unwrap() = leer_cpu_uso();
     *HORA.lock().unwrap() = leer_hora();
     *CONEXION.lock().unwrap() = leer_conexion();
     *MEMORIA.lock().unwrap() = leer_memoria();
     *CPU.lock().unwrap() = leer_cpu();
+    *CPU_USO.lock().unwrap() = leer_cpu_uso();
     *HORA.lock().unwrap() = leer_hora();
     *CONEXION.lock().unwrap() = leer_conexion();
             refresh_counter += 1;
