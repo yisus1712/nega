@@ -627,6 +627,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     let limite = if segundos > 0.0 { Some(Instant::now() + Duration::from_secs_f64(segundos)) } else { None };
     let mut ultimo_aviso = Instant::now();
     let mut refresh_counter = 0u32;
+    let mut save_counter = 0u32;
     let mut msg: Msg = unsafe { std::mem::zeroed() };
     loop {
         if unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
@@ -650,6 +651,11 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     *HORA.lock().unwrap() = leer_hora();
     *CONEXION.lock().unwrap() = leer_conexion();
             refresh_counter += 1;
+            save_counter += 1;
+            if save_counter >= 10 {
+                save_counter = 0;
+                guardar_notas(&NOTAS.lock().unwrap().clone());
+            }
             if refresh_counter >= 5 {
                 refresh_counter = 0;
                 // releer archivos
