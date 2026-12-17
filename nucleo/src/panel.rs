@@ -401,8 +401,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             texto(hdc, "Panel · Estante", win::RECT { left: 20, top: 16, right: ancho_v - 20, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             let hora = HORA.lock().unwrap().clone();
             texto(hdc, &hora, win::RECT { left: ancho_v - 120, top: 16, right: ancho_v - 20, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
-            let archivos = ARCHIVOS.lock().unwrap().clone();
+            let home = std::env::var("USERPROFILE").unwrap_or_default();
+            let shelf = format!("{}\\Nega\\shelf", home);
             let mut y = 60i32;
+            texto(hdc, &shelf, win::RECT { left: 20, top: y, right: ancho_v - 20, bottom: y + 18 }, 11, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            y += 20;
+            let archivos = ARCHIVOS.lock().unwrap().clone();
             let busq = BUSQUEDA.lock().unwrap().clone();
             let modo = *MODO_BUSQUEDA.lock().unwrap();
             let orden = *ORDEN.lock().unwrap();
