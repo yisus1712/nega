@@ -333,8 +333,8 @@ fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF,
     }
 }
 
-static ARCHIVOS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
-static RECIBIDOS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
+static ARCHIVOS: Mutex<Vec<(String, u64, u64)>> = Mutex::new(Vec::new());
+static RECIBIDOS: Mutex<Vec<(String, u64, u64)>> = Mutex::new(Vec::new());
 static BATERIA: Mutex<String> = Mutex::new(String::new());
 static VENTANAS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static MEMORIA: Mutex<String> = Mutex::new(String::new());
@@ -374,7 +374,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 texto(hdc, &label, win::RECT { left: 20, top: y, right: ancho_v - 20, bottom: y + 20 }, 12, 600, rgb(255, 200, 100), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 22;
             }
-            for (name, size) in &archivos {
+            for (name, size, _mtime) in &archivos {
                 if !busq.is_empty() && !name.to_lowercase().contains(&busq.to_lowercase()) { continue; }
                 let label = format!("{}  ({} bytes)", name, size);
                 texto(hdc, &label, win::RECT { left: 20, top: y, right: ancho_v - 20, bottom: y + 24 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -390,7 +390,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 let ry = y + 8;
                 texto(hdc, "Recibidos del móvil:", win::RECT { left: 20, top: ry, right: ancho_v - 20, bottom: ry + 20 }, 13, 600, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 let mut ry2 = ry + 22;
-                for (name, size) in &recibidos {
+                for (name, size, _mtime) in &recibidos {
                     let label = format!("{}  ({} bytes)", name, size);
                     texto(hdc, &label, win::RECT { left: 20, top: ry2, right: ancho_v - 20, bottom: ry2 + 20 }, 12, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                     ry2 += 20;
@@ -570,8 +570,10 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     if let Ok(entries) = fs::read_dir(&shelf) {
         for e in entries.flatten() {
             if e.path().is_file() {
-                let size = e.metadata().map(|m| m.len()).unwrap_or(0);
-                archivos.push((e.file_name().to_string_lossy().to_string(), size));
+                let meta = e.metadata().ok();
+                let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                let mtime = meta.as_ref().and_then(|m| m.modified().ok()).map(|t| t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()).unwrap_or(0);
+                archivos.push((e.file_name().to_string_lossy().to_string(), size, mtime));
             }
         }
     }
@@ -582,8 +584,10 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     if let Ok(entries) = fs::read_dir(&received) {
         for e in entries.flatten() {
             if e.path().is_file() {
-                let size = e.metadata().map(|m| m.len()).unwrap_or(0);
-                recibidos.push((e.file_name().to_string_lossy().to_string(), size));
+                let meta = e.metadata().ok();
+                let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                let mtime = meta.as_ref().and_then(|m| m.modified().ok()).map(|t| t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()).unwrap_or(0);
+                recibidos.push((e.file_name().to_string_lossy().to_string(), size, mtime));
             }
         }
     }
@@ -674,8 +678,10 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
                 if let Ok(entries) = fs::read_dir(&shelf) {
                     for e in entries.flatten() {
                         if e.path().is_file() {
-                            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
-                            archivos.push((e.file_name().to_string_lossy().to_string(), size));
+                            let meta = e.metadata().ok();
+                            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                            let mtime = meta.as_ref().and_then(|m| m.modified().ok()).map(|t| t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()).unwrap_or(0);
+                            archivos.push((e.file_name().to_string_lossy().to_string(), size, mtime));
                         }
                     }
                 }
@@ -685,8 +691,10 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
                 if let Ok(entries) = fs::read_dir(&received) {
                     for e in entries.flatten() {
                         if e.path().is_file() {
-                            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
-                            recibidos.push((e.file_name().to_string_lossy().to_string(), size));
+                            let meta = e.metadata().ok();
+                            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                            let mtime = meta.as_ref().and_then(|m| m.modified().ok()).map(|t| t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()).unwrap_or(0);
+                            recibidos.push((e.file_name().to_string_lossy().to_string(), size, mtime));
                         }
                     }
                 }
