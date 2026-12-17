@@ -34,6 +34,7 @@ const WM_KEYDOWN: u32 = 0x0100;
 const VK_BACK: usize = 0x08;
 const VK_RETURN: usize = 0x0D;
 const VK_C: usize = 0x43;
+const VK_V: usize = 0x56;
 const VK_S: usize = 0x53;
 const VK_CONTROL: usize = 0x11;
 const PM_REMOVE: u32 = 0x0001;
@@ -471,6 +472,30 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL as i32) } < 0;
             if ctrl {
                 guardar_notas(&NOTAS.lock().unwrap().clone());
+            }
+            0
+        }
+        WM_KEYDOWN if w == VK_V => {
+            let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL as i32) } < 0;
+            if ctrl {
+                unsafe {
+                    if OpenClipboard(0) != 0 {
+                        let h = GetClipboardData(CF_UNICODETEXT);
+                        if h != 0 {
+                            let ptr = GlobalLock(h);
+                            if !ptr.is_null() {
+                                let mut i = 0;
+                                while *ptr.add(i) != 0 { i += 1; }
+                                let slice = std::slice::from_raw_parts(ptr, i);
+                                let texto = String::from_utf16_lossy(slice);
+                                NOTAS.lock().unwrap().push_str(&texto);
+                                GlobalUnlock(h);
+                            }
+                        }
+                        CloseClipboard();
+                    }
+                }
+
             }
             0
         }
