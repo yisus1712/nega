@@ -1,0 +1,185 @@
+//! Panel nativo en Rust (F9). Ventana nativa sin Chromium.
+//!   nega-nucleo.exe --panel [--port P] [--segundos S]
+//!
+//! Muestra los archivos de la carpeta Estante. La funcionalidad completa (notas, portapapeles,
+//! control remoto) sigue en el panel web.
+
+#![allow(non_snake_case, non_camel_case_types, dead_code)]
+
+use std::ffi::c_void;
+use std::fs;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::bandeja::{Msg, WNDCLASSW};
+use crate::win;
+
+pub type HWND = isize;
+pub type HDC = isize;
+pub type HGDIOBJ = isize;
+pub type COLORREF = u32;
+
+const WS_POPUP: u32 = 0x8000_0000;
+const WS_VISIBLE: u32 = 0x1000_0000;
+const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+const WS_EX_TOPMOST: u32 = 0x0000_0008;
+const SW_SHOW: i32 = 5;
+const WM_DESTROY: u32 = 0x0002;
+const WM_CLOSE: u32 = 0x0010;
+const WM_PAINT: u32 = 0x000F;
+const WM_ERASEBKGND: u32 = 0x0014;
+const PM_REMOVE: u32 = 0x0001;
+const PS_SOLID: i32 = 0;
+const TRANSPARENT: i32 = 1;
+const DT_LEFT: u32 = 0x0000;
+const DT_VCENTER: u32 = 0x0004;
+const DT_SINGLELINE: u32 = 0x0020;
+const DEFAULT_CHARSET: u32 = 1;
+const FF_DONTCARE: u32 = 0;
+const CLEARTYPE_QUALITY: u32 = 5;
+
+#[repr(C)]
+struct PAINTSTRUCT { hdc: HDC, fErase: i32, rcPaint: win::RECT, fRestore: i32, fIncUpdate: i32, rgbReserved: [u8; 32] }
+
+#[link(name = "kernel32")]
+extern "system" { fn GetModuleHandleW(nombre: *const u16) -> isize; }
+
+#[link(name = "user32")]
+extern "system" {
+    fn RegisterClassW(c: *const WNDCLASSW) -> u16;
+    fn CreateWindowExW(ex: u32, clase: *const u16, titulo: *const u16, estilo: u32,
+        x: i32, y: i32, w: i32, h: i32, padre: HWND, menu: isize, inst: isize, param: *mut c_void) -> HWND;
+    fn DefWindowProcW(h: HWND, m: u32, w: usize, l: isize) -> isize;
+    fn DestroyWindow(h: HWND) -> i32;
+    fn ShowWindow(h: HWND, cmd: i32) -> i32;
+    fn UpdateWindow(h: HWND) -> i32;
+    fn PeekMessageW(m: *mut Msg, h: HWND, min: u32, max: u32, quit: u32) -> i32;
+    fn TranslateMessage(m: *const Msg) -> i32;
+    fn DispatchMessageW(m: *const Msg) -> isize;
+    fn PostQuitMessage(codigo: i32);
+    fn BeginPaint(h: HWND, ps: *mut PAINTSTRUCT) -> HDC;
+    fn EndPaint(h: HWND, ps: *const PAINTSTRUCT) -> i32;
+    fn InvalidateRect(h: HWND, r: *const win::RECT, borrar: i32) -> i32;
+    fn LoadCursorW(inst: isize, nombre: *const u16) -> isize;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn CreateSolidBrush(c: COLORREF) -> HGDIOBJ;
+    fn CreateFontW(alto: i32, ancho: i32, escap: i32, orient: i32, peso: i32, cursiva: u32,
+        subrayado: u32, tachado: u32, juego: u32, salida: u32, recorte: u32, calidad: u32,
+        paso: u32, cara: *const u16) -> HGDIOBJ;
+    fn SelectObject(hdc: HDC, obj: HGDIOBJ) -> HGDIOBJ;
+    fn DeleteObject(obj: HGDIOBJ) -> i32;
+    fn FillRect(hdc: HDC, r: *const win::RECT, pincel: HGDIOBJ) -> i32;
+    fn SetBkMode(hdc: HDC, modo: i32) -> i32;
+    fn SetTextColor(hdc: HDC, c: COLORREF) -> COLORREF;
+    fn DrawTextW(hdc: HDC, texto: *const u16, largo: i32, r: *mut win::RECT, flags: u32) -> i32;
+}
+
+fn rgb(r: u8, g: u8, b: u8) -> COLORREF { r as u32 | ((g as u32) << 8) | ((b as u32) << 16) }
+fn ancho(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
+fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF, flags: u32) {
+    unsafe {
+        let t = ancho(s);
+        let fuente = CreateFontW(alto, 0, 0, 0, peso, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FF_DONTCARE, ancho("Segoe UI").as_ptr());
+        let vieja = SelectObject(hdc, fuente);
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, color);
+        let mut rr = r;
+        DrawTextW(hdc, t.as_ptr(), -1, &mut rr, flags);
+        SelectObject(hdc, vieja);
+        DeleteObject(fuente);
+    }
+}
+
+static ARCHIVOS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static PUERTO_PANEL: Mutex<u16> = Mutex::new(8765);
+
+unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize {
+    match m {
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let hdc = BeginPaint(h, &mut ps);
+            let r = win::rect(h).unwrap_or(win::RECT { left: 0, top: 0, right: 700, bottom: 500 });
+            let ancho_v = r.right - r.left; let alto_v = r.bottom - r.top;
+            unsafe { let br = CreateSolidBrush(rgb(24, 27, 33)); let rr = win::RECT { left: 0, top: 0, right: ancho_v, bottom: alto_v }; FillRect(hdc, &rr, br); DeleteObject(br); }
+            texto(hdc, "Panel · Estante", win::RECT { left: 20, top: 16, right: ancho_v - 20, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            let archivos = ARCHIVOS.lock().unwrap().clone();
+            let mut y = 60i32;
+            for a in &archivos {
+                texto(hdc, a, win::RECT { left: 20, top: y, right: ancho_v - 20, bottom: y + 24 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += 24;
+                if y > alto_v - 40 { break; }
+            }
+            if archivos.is_empty() {
+                texto(hdc, "Sin archivos en el Estante.", win::RECT { left: 20, top: 60, right: ancho_v - 20, bottom: 84 }, 13, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
+            EndPaint(h, &ps);
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_CLOSE => { DestroyWindow(h); 0 }
+        WM_DESTROY => { PostQuitMessage(0); 0 }
+        _ => DefWindowProcW(h, m, w, l),
+    }
+}
+
+pub fn prototipo(segundos: f64, puerto: u16) -> ! {
+    let puerto = if puerto == 0 { 8765 } else { puerto };
+    *PUERTO_PANEL.lock().unwrap() = puerto;
+    // listar archivos de la carpeta shelf (no tenemos la ruta; usamos la del backend por HTTP no disponible)
+    // Intentar leer de la carpeta por defecto
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    let shelf = format!("{}\\Nega\\shelf", home);
+    let mut archivos = Vec::new();
+    if let Ok(entries) = fs::read_dir(&shelf) {
+        for e in entries.flatten() {
+            if e.path().is_file() {
+                archivos.push(e.file_name().to_string_lossy().to_string());
+            }
+        }
+    }
+    *ARCHIVOS.lock().unwrap() = archivos;
+
+    let clase = ancho("NegaPanelProto");
+    let titulo = ancho("Nega · Panel (Rust)");
+    let inst = unsafe { GetModuleHandleW(std::ptr::null()) };
+    let wc = WNDCLASSW { estilo: 0, wndproc: wndproc as *const () as usize, clase_extra: 0, ventana_extra: 0, instancia: inst, icono: 0, cursor: unsafe { LoadCursorW(0, 32512 as *const u16) }, fondo: 0, menu: std::ptr::null(), nombre_clase: clase.as_ptr() };
+    unsafe { RegisterClassW(&wc); }
+    let w = 700; let hgt = 500;
+    let mons = win::monitores();
+    let mon = mons.iter().find(|m| m.primario).unwrap_or(&mons[0]);
+    let x = mon.x + (mon.w - w) / 2;
+    let y = mon.y + (mon.h - hgt) / 2;
+    let hh = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, clase.as_ptr(), titulo.as_ptr(), WS_POPUP | WS_VISIBLE, x, y, w, hgt, 0, 0, inst, std::ptr::null_mut()) };
+    if hh == 0 { eprintln!("no pude crear panel"); std::process::exit(1); }
+    unsafe { ShowWindow(hh, SW_SHOW); UpdateWindow(hh); InvalidateRect(hh, std::ptr::null(), 0); }
+
+    let abierto = win::mem_mb_propia();
+    println!("{{\"t\":\"panel\",\"momento\":\"abierto\",\"memoria_mb\":{abierto:.1}}}");
+
+    let limite = if segundos > 0.0 { Some(Instant::now() + Duration::from_secs_f64(segundos)) } else { None };
+    let mut ultimo_aviso = Instant::now();
+    let mut msg: Msg = unsafe { std::mem::zeroed() };
+    loop {
+        if unsafe { PeekMessageW(&mut msg, 0, 0, 0, PM_REMOVE) } != 0 {
+            if msg.mensaje == 0x0012 { terminar(hh); }
+            unsafe { TranslateMessage(&msg); DispatchMessageW(&msg); }
+        }
+        if let Some(t) = limite { if Instant::now() >= t { break; } }
+        if ultimo_aviso.elapsed() >= Duration::from_secs(1) {
+            ultimo_aviso = Instant::now();
+            println!("{{\"t\":\"panel\",\"momento\":\"vivo\",\"memoria_mb\":{:.1}}}", win::mem_mb_propia());
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    terminar(hh)
+}
+
+fn terminar(h: HWND) -> ! {
+    let memoria = win::mem_mb_propia();
+    unsafe { DestroyWindow(h); }
+    println!("{{\"t\":\"panel\",\"momento\":\"cerrado\",\"memoria_mb\":{memoria:.1}}}");
+    std::process::exit(0)
+}

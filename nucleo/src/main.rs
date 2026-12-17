@@ -10,7 +10,9 @@
 //! Nega y lo que gasta el propio proceso. Sirve para cruzar la grabación con `datos\*.log` por la
 //! hora, como pide el método de trabajo.
 
+mod ajustes;
 mod bandeja;
+mod panel;
 mod dock;
 mod estado;
 mod isla;
@@ -37,6 +39,8 @@ enum Modo {
     Menu,
     Dock,
     Isla,
+    Ajustes,
+    Panel,
 }
 
 /// Modo proceso vivo. Comandos por stdin, una respuesta JSON por línea a stdout:
@@ -152,6 +156,8 @@ fn main() {
             "--menu" => modo = Modo::Menu,
             "--dock" => modo = Modo::Dock,
             "--isla" => modo = Modo::Isla,
+            "--ajustes" => modo = Modo::Ajustes,
+            "--panel" => modo = Modo::Panel,
             "--forzar" => forzar = true,
             "--port" => {
                 i += 1;
@@ -216,6 +222,12 @@ fn main() {
     }
     if modo == Modo::Isla {
         isla::prototipo(if segundos_dicho { segundos } else { 6.0 });
+    }
+    if modo == Modo::Ajustes {
+        ajustes::prototipo(if segundos_dicho { segundos } else { 6.0 }, puerto);
+    }
+    if modo == Modo::Panel {
+        panel::prototipo(if segundos_dicho { segundos } else { 6.0 }, puerto);
     }
     if modo == Modo::Bandeja {
         // El secreto llega por entorno, como al receptor de Python: no se ve en la lista de procesos.
