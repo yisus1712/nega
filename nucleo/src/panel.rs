@@ -417,6 +417,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 texto(hdc, &label, win::RECT { left: 20, top: y, right: ancho_v - 20, bottom: y + 20 }, 12, 600, rgb(255, 200, 100), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 22;
             }
+            let narch = archivos_ord.len();
             for (name, size, _mtime) in &archivos_ord {
                 if !busq.is_empty() && !name.to_lowercase().contains(&busq.to_lowercase()) { continue; }
                 let label = format!("{}  ({} bytes)", name, size);
@@ -444,7 +445,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             // total
             let total: u64 = archivos.iter().map(|a| a.1).sum::<u64>() + recibidos.iter().map(|a| a.1).sum::<u64>();
             if total > 0 {
-                texto(hdc, &format!("Total: {} bytes", total), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 12, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                texto(hdc, &format!("{} archivos · {} bytes", narch, total), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 12, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 28;
             }
             // batería
