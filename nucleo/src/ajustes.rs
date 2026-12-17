@@ -238,6 +238,9 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 texto(hdc, &format!("IP: {}", ip), win::RECT { left: nav_w + 20, top: 230, right: ancho_v - 20, bottom: 255 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 let usr = USUARIO_AJ.lock().unwrap().clone();
                 texto(hdc, &format!("Usuario: {}", usr), win::RECT { left: nav_w + 20, top: 255, right: ancho_v - 20, bottom: 280 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let home = std::env::var("USERPROFILE").unwrap_or_default();
+                let datos = format!("{}\\Nega", home);
+                texto(hdc, &datos, win::RECT { left: nav_w + 20, top: 280, right: ancho_v - 20, bottom: 305 }, 11, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
             EndPaint(h, &ps);
             0
