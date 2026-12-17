@@ -410,7 +410,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             let ancho_v = r.right - r.left; let alto_v = r.bottom - r.top;
             let bg = if TEMA_PANEL.lock().unwrap().clone() == "blanco" { rgb(245, 245, 245) } else { rgb(24, 27, 33) };
             unsafe { let br = CreateSolidBrush(bg); let rr = win::RECT { left: 0, top: 0, right: ancho_v, bottom: alto_v }; FillRect(hdc, &rr, br); DeleteObject(br); }
-            texto(hdc, "Panel · Estante", win::RECT { left: 20, top: 16, right: ancho_v - 20, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            let narch = ARCHIVOS.lock().unwrap().len();
+            texto(hdc, &format!("Panel · Estante ({} archivos)", narch), win::RECT { left: 20, top: 16, right: ancho_v - 140, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             let hora = HORA.lock().unwrap().clone();
             texto(hdc, &hora, win::RECT { left: ancho_v - 120, top: 16, right: ancho_v - 20, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             let home = std::env::var("USERPROFILE").unwrap_or_default();
@@ -429,7 +430,6 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 texto(hdc, &label, win::RECT { left: 20, top: y, right: ancho_v - 20, bottom: y + 20 }, 12, 600, rgb(255, 200, 100), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 22;
             }
-            let narch = archivos_ord.len();
             for (name, size, _mtime) in &archivos_ord {
                 if !busq.is_empty() && !name.to_lowercase().contains(&busq.to_lowercase()) { continue; }
                 let label = format!("{}  ({} bytes)", name, size);
