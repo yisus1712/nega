@@ -48,6 +48,21 @@ const CLEARTYPE_QUALITY: u32 = 5;
 const CF_UNICODETEXT: u32 = 13;
 
 #[repr(C)]
+struct OsVersionInfoExW {
+    dw_os_version_info_size: u32,
+    dw_major_version: u32,
+    dw_minor_version: u32,
+    dw_build_number: u32,
+    dw_platform_id: u32,
+    sz_csd_version: [u16; 128],
+    w_service_pack_major: u16,
+    w_service_pack_minor: u16,
+    w_suite_mask: u16,
+    w_product_type: u8,
+    w_reserved: u8,
+}
+
+#[repr(C)]
 struct SystemInfo {
     w_processor_architecture: u16,
     w_reserved: u16,
@@ -87,6 +102,9 @@ struct SystemPowerStatus {
 
 #[repr(C)]
 struct PAINTSTRUCT { hdc: HDC, fErase: i32, rcPaint: win::RECT, fRestore: i32, fIncUpdate: i32, rgbReserved: [u8; 32] }
+
+#[link(name = "ntdll")]
+extern "system" { fn RtlGetVersion(info: *mut OsVersionInfoExW) -> i32; }
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -166,6 +184,18 @@ fn enumerar_ventanas() -> Vec<String> {
     VENTANAS_TMP.lock().unwrap().clear();
     unsafe { EnumWindows(enum_cb, 0); }
     VENTANAS_TMP.lock().unwrap().clone()
+}
+
+fn leer_windows() -> String {
+    unsafe {
+        let mut info: OsVersionInfoExW = std::mem::zeroed();
+        info.dw_os_version_info_size = std::mem::size_of::<OsVersionInfoExW>() as u32;
+        if RtlGetVersion(&mut info) == 0 {
+            format!("Windows {}.{} (build {})", info.dw_major_version, info.dw_minor_version, info.dw_build_number)
+        } else {
+            String::new()
+        }
+    }
 }
 
 fn leer_conexion() -> String {
@@ -285,6 +315,7 @@ static BUSQUEDA: Mutex<String> = Mutex::new(String::new());
 static HORA: Mutex<String> = Mutex::new(String::new());
 static TEMA_PANEL: Mutex<String> = Mutex::new(String::new());
 static CONEXION: Mutex<String> = Mutex::new(String::new());
+static WINDOWS: Mutex<String> = Mutex::new(String::new());
 static MODO_BUSQUEDA: Mutex<bool> = Mutex::new(false);
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
@@ -357,6 +388,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             let con = CONEXION.lock().unwrap().clone();
             if !con.is_empty() {
                 texto(hdc, &format!("Red: {}", con), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += 28;
+            }
+            // windows
+            let winv = WINDOWS.lock().unwrap().clone();
+            if !winv.is_empty() {
+                texto(hdc, &winv, win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 28;
             }
             // ventanas abiertas
@@ -469,6 +506,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     *HORA.lock().unwrap() = leer_hora();
     *CONEXION.lock().unwrap() = leer_conexion();
     *CONEXION.lock().unwrap() = leer_conexion();
+    *WINDOWS.lock().unwrap() = leer_windows();
     // leer tema del backend
     let puerto = *PUERTO_PANEL.lock().unwrap();
     if let Some(mut sesion) = http::Sesion::nueva(puerto) {
