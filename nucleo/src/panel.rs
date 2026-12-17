@@ -319,6 +319,17 @@ fn ruta_notas() -> String {
     format!("{}\\Nega\\notas.txt", home)
 }
 
+fn mtime_notas() -> String {
+    let meta = std::fs::metadata(ruta_notas()).ok();
+    match meta.and_then(|m| m.modified().ok()) {
+        Some(t) => {
+            let dur = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            format!("{}", dur.as_secs())
+        }
+        None => String::new(),
+    }
+}
+
 fn cargar_notas() -> String {
     std::fs::read_to_string(ruta_notas()).unwrap_or_default()
 }
@@ -378,6 +389,7 @@ static BUSQUEDA: Mutex<String> = Mutex::new(String::new());
 static HORA: Mutex<String> = Mutex::new(String::new());
 static TEMA_PANEL: Mutex<String> = Mutex::new(String::new());
 static ULTIMO_GUARDADO: Mutex<String> = Mutex::new(String::new());
+static NOTAS_MTIME: Mutex<String> = Mutex::new(String::new());
 static ORDEN: Mutex<u8> = Mutex::new(0); // 0=nombre, 1=fecha
 static CONEXION: Mutex<String> = Mutex::new(String::new());
 static WINDOWS: Mutex<String> = Mutex::new(String::new());
@@ -528,6 +540,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             if !ug.is_empty() {
                 texto(hdc, &format!("Guardado: {}", ug), win::RECT { left: 20, top: alto_v - 36, right: ancho_v - 20, bottom: alto_v - 16 }, 11, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
+            let nm = NOTAS_MTIME.lock().unwrap().clone();
+            if !nm.is_empty() {
+                texto(hdc, &format!("mtime: {}", nm), win::RECT { left: 20, top: alto_v - 52, right: ancho_v - 20, bottom: alto_v - 36 }, 10, 400, rgb(120, 127, 138), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
             let nchars = NOTAS.lock().unwrap().len();
             texto(hdc, &format!("{} caracteres", nchars), win::RECT { left: ancho_v - 140, top: alto_v - 36, right: ancho_v - 20, bottom: alto_v - 16 }, 11, 400, rgb(150, 157, 168), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             EndPaint(h, &ps);
@@ -556,6 +572,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             if ctrl {
                 guardar_notas(&NOTAS.lock().unwrap().clone());
                 *ULTIMO_GUARDADO.lock().unwrap() = leer_hora();
+                *NOTAS_MTIME.lock().unwrap() = mtime_notas();
             }
             0
         }
@@ -670,6 +687,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     *RECIBIDOS.lock().unwrap() = recibidos;
     *CLIPBOARD.lock().unwrap() = leer_portapapeles();
     *NOTAS.lock().unwrap() = cargar_notas();
+    *NOTAS_MTIME.lock().unwrap() = mtime_notas();
                 *BATERIA.lock().unwrap() = leer_bateria();
             *VENTANAS.lock().unwrap() = enumerar_ventanas();
             *MEMORIA.lock().unwrap() = leer_memoria();
@@ -747,6 +765,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
                 save_counter = 0;
                 guardar_notas(&NOTAS.lock().unwrap().clone());
                 *ULTIMO_GUARDADO.lock().unwrap() = leer_hora();
+                *NOTAS_MTIME.lock().unwrap() = mtime_notas();
             }
             if refresh_counter >= 5 {
                 refresh_counter = 0;
