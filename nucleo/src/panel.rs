@@ -345,6 +345,7 @@ static PREV_TOTAL: Mutex<u64> = Mutex::new(0);
 static BUSQUEDA: Mutex<String> = Mutex::new(String::new());
 static HORA: Mutex<String> = Mutex::new(String::new());
 static TEMA_PANEL: Mutex<String> = Mutex::new(String::new());
+static ULTIMO_GUARDADO: Mutex<String> = Mutex::new(String::new());
 static CONEXION: Mutex<String> = Mutex::new(String::new());
 static WINDOWS: Mutex<String> = Mutex::new(String::new());
 static MODO_BUSQUEDA: Mutex<bool> = Mutex::new(false);
@@ -452,7 +453,11 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             texto(hdc, "Notas (escribe; Ctrl+S guarda):", win::RECT { left: 20, top: ny, right: ancho_v - 20, bottom: ny + 20 }, 13, 600, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             let notas = NOTAS.lock().unwrap().clone();
             let preview_n = if notas.len() > 200 { format!("{}…", &notas[..200]) } else { notas };
-            texto(hdc, &preview_n, win::RECT { left: 20, top: ny + 22, right: ancho_v - 20, bottom: alto_v - 20 }, 12, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            texto(hdc, &preview_n, win::RECT { left: 20, top: ny + 22, right: ancho_v - 20, bottom: alto_v - 40 }, 12, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            let ug = ULTIMO_GUARDADO.lock().unwrap().clone();
+            if !ug.is_empty() {
+                texto(hdc, &format!("Guardado: {}", ug), win::RECT { left: 20, top: alto_v - 36, right: ancho_v - 20, bottom: alto_v - 16 }, 11, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
             EndPaint(h, &ps);
             0
         }
@@ -472,6 +477,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL as i32) } < 0;
             if ctrl {
                 guardar_notas(&NOTAS.lock().unwrap().clone());
+                *ULTIMO_GUARDADO.lock().unwrap() = leer_hora();
             }
             0
         }
@@ -655,6 +661,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
             if save_counter >= 10 {
                 save_counter = 0;
                 guardar_notas(&NOTAS.lock().unwrap().clone());
+                *ULTIMO_GUARDADO.lock().unwrap() = leer_hora();
             }
             if refresh_counter >= 5 {
                 refresh_counter = 0;
