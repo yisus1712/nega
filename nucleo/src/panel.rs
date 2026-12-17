@@ -112,6 +112,9 @@ extern "system" { fn RtlGetVersion(info: *mut OsVersionInfoExW) -> i32; }
 extern "system" { fn ShellExecuteW(hwnd: HWND, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> isize; }
 
 #[link(name = "kernel32")]
+extern "system" { fn GetComputerNameW(buf: *mut u16, size: *mut u32) -> i32; }
+
+#[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(nombre: *const u16) -> isize;
     fn GlobalLock(mem: isize) -> *mut u16;
@@ -202,6 +205,16 @@ fn leer_windows() -> String {
         } else {
             String::new()
         }
+    }
+}
+
+fn leer_equipo_panel() -> String {
+    unsafe {
+        let mut buf = [0u16; 256];
+        let mut size = 256u32;
+        if GetComputerNameW(buf.as_mut_ptr(), &mut size) != 0 {
+            String::from_utf16_lossy(&buf[..size as usize])
+        } else { String::new() }
     }
 }
 
@@ -369,6 +382,7 @@ static ORDEN: Mutex<u8> = Mutex::new(0); // 0=nombre, 1=fecha
 static CONEXION: Mutex<String> = Mutex::new(String::new());
 static WINDOWS: Mutex<String> = Mutex::new(String::new());
 static IP_LOCAL: Mutex<String> = Mutex::new(String::new());
+static EQUIPO_PANEL: Mutex<String> = Mutex::new(String::new());
 static MODO_BUSQUEDA: Mutex<bool> = Mutex::new(false);
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
@@ -463,6 +477,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             let winv = WINDOWS.lock().unwrap().clone();
             if !winv.is_empty() {
                 texto(hdc, &winv, win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += 28;
+            }
+            // equipo
+            let eq = EQUIPO_PANEL.lock().unwrap().clone();
+            if !eq.is_empty() {
+                texto(hdc, &format!("Equipo: {}", eq), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 28;
             }
             // ventanas abiertas
@@ -651,6 +671,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     *CONEXION.lock().unwrap() = leer_conexion();
     *WINDOWS.lock().unwrap() = leer_windows();
     *IP_LOCAL.lock().unwrap() = leer_ip();
+    *EQUIPO_PANEL.lock().unwrap() = leer_equipo_panel();
     // leer tema del backend
     let puerto = *PUERTO_PANEL.lock().unwrap();
     if let Some(mut sesion) = http::Sesion::nueva(puerto) {
