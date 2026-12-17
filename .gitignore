@@ -27,5 +27,9 @@ AUDITORIA_INTEGRAL/
 replica/
 
 # binarios de Rust
-proto/overlay/target/
+proto/
 nucleo/target/
+
+# copia comprimida de los informes de auditoría
+AUDITORIA_INTEGRAL.zip
+.tmp-*
