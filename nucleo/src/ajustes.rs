@@ -31,6 +31,7 @@ const WM_ERASEBKGND: u32 = 0x0014;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_KEYDOWN: u32 = 0x0100;
 const VK_T: usize = 0x54;
+const VK_A: usize = 0x41;
 const PM_REMOVE: u32 = 0x0001;
 const PS_SOLID: i32 = 0;
 const TRANSPARENT: i32 = 1;
@@ -163,6 +164,23 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             if let Some(mut sesion) = http::Sesion::nueva(puerto) {
                 let nuevo = TEMA.lock().unwrap().clone();
                 let cuerpo = format!("{{\"a\":\"set\",\"k\":\"theme\",\"v\":\"{}\"}}", nuevo);
+                let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
+            }
+            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+            0
+        }
+        WM_KEYDOWN if w == VK_A => {
+            let acentos = ["#eef3f8", "#60a5fa", "#34d399", "#f472b6", "#fbbf24"];
+            let actual = ACENTO.lock().unwrap().clone();
+            let mut idx = 0usize;
+            for (i, a) in acentos.iter().enumerate() {
+                if *a == actual { idx = (i + 1) % acentos.len(); break; }
+            }
+            let nuevo = acentos[idx].to_string();
+            *ACENTO.lock().unwrap() = nuevo.clone();
+            let puerto = *PUERTO_AJ.lock().unwrap();
+            if let Some(mut sesion) = http::Sesion::nueva(puerto) {
+                let cuerpo = format!("{{\"a\":\"set\",\"k\":\"accent\",\"v\":\"{}\"}}", nuevo);
                 let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
             }
             unsafe { InvalidateRect(h, std::ptr::null(), 0); }
