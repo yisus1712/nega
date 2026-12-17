@@ -107,6 +107,16 @@ fn leer_equipo() -> String {
         } else { String::new() }
     }
 }
+fn leer_fecha() -> String {
+    use std::time::SystemTime;
+    let now = SystemTime::now();
+    let dur = now.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    let secs = dur.as_secs();
+    let days = secs / 86400;
+    // fecha aproximada (sin calendario gregoriano exacto, pero útil)
+    format!("día {}", days)
+}
+
 fn leer_windows_aj() -> String {
     unsafe {
         let mut info: AjustesOsVersionInfo = std::mem::zeroed();
@@ -158,6 +168,7 @@ static CRISTAL: Mutex<String> = Mutex::new(String::new());
 static BUSQUEDA_AJ: Mutex<String> = Mutex::new(String::new());
 static EQUIPO: Mutex<String> = Mutex::new(String::new());
 static WINDOWS_AJ: Mutex<String> = Mutex::new(String::new());
+static FECHA: Mutex<String> = Mutex::new(String::new());
 static MODO_BUSQUEDA_AJ: Mutex<bool> = Mutex::new(false);
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize {
@@ -200,6 +211,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 texto(hdc, &format!("Equipo: {}", eq), win::RECT { left: nav_w + 20, top: 155, right: ancho_v - 20, bottom: 180 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 let wv = WINDOWS_AJ.lock().unwrap().clone();
                 texto(hdc, &wv, win::RECT { left: nav_w + 20, top: 180, right: ancho_v - 20, bottom: 205 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let fecha = FECHA.lock().unwrap().clone();
+                texto(hdc, &format!("Fecha: {}", fecha), win::RECT { left: nav_w + 20, top: 205, right: ancho_v - 20, bottom: 230 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
             EndPaint(h, &ps);
             0
@@ -323,6 +336,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     *SECCIONES.lock().unwrap() = secs;
     *EQUIPO.lock().unwrap() = leer_equipo();
     *WINDOWS_AJ.lock().unwrap() = leer_windows_aj();
+    *FECHA.lock().unwrap() = leer_fecha();
     // leer tema/acento del backend
     let puerto = *PUERTO_AJ.lock().unwrap();
     if let Some(mut sesion) = http::Sesion::nueva(puerto) {
