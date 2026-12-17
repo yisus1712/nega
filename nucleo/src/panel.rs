@@ -37,12 +37,19 @@ const DT_SINGLELINE: u32 = 0x0020;
 const DEFAULT_CHARSET: u32 = 1;
 const FF_DONTCARE: u32 = 0;
 const CLEARTYPE_QUALITY: u32 = 5;
+const CF_UNICODETEXT: u32 = 13;
 
 #[repr(C)]
 struct PAINTSTRUCT { hdc: HDC, fErase: i32, rcPaint: win::RECT, fRestore: i32, fIncUpdate: i32, rgbReserved: [u8; 32] }
 
 #[link(name = "kernel32")]
-extern "system" { fn GetModuleHandleW(nombre: *const u16) -> isize; }
+extern "system" {
+    fn GetModuleHandleW(nombre: *const u16) -> isize;
+    fn GlobalLock(mem: isize) -> *mut u16;
+    fn GlobalUnlock(mem: isize) -> i32;
+    fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
+    fn GlobalFree(mem: isize) -> isize;
+}
 
 #[link(name = "user32")]
 extern "system" {
@@ -61,6 +68,11 @@ extern "system" {
     fn EndPaint(h: HWND, ps: *const PAINTSTRUCT) -> i32;
     fn InvalidateRect(h: HWND, r: *const win::RECT, borrar: i32) -> i32;
     fn LoadCursorW(inst: isize, nombre: *const u16) -> isize;
+    fn OpenClipboard(h: HWND) -> i32;
+    fn CloseClipboard() -> i32;
+    fn GetClipboardData(format: u32) -> isize;
+    fn EmptyClipboard() -> i32;
+    fn SetClipboardData(format: u32, mem: isize) -> isize;
 }
 
 #[link(name = "gdi32")]
@@ -79,6 +91,26 @@ extern "system" {
 
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF { r as u32 | ((g as u32) << 8) | ((b as u32) << 16) }
 fn ancho(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
+fn leer_portapapeles() -> String {
+    unsafe {
+        if OpenClipboard(0) == 0 { return String::new(); }
+        let h = GetClipboardData(CF_UNICODETEXT);
+        let mut out = String::new();
+        if h != 0 {
+            let ptr = GlobalLock(h);
+            if !ptr.is_null() {
+                let mut i = 0;
+                while *ptr.add(i) != 0 { i += 1; }
+                let slice = std::slice::from_raw_parts(ptr, i);
+                out = String::from_utf16_lossy(slice);
+                GlobalUnlock(h);
+            }
+        }
+        CloseClipboard();
+        out
+    }
+}
+
 fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF, flags: u32) {
     unsafe {
         let t = ancho(s);
@@ -94,6 +126,7 @@ fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF,
 }
 
 static ARCHIVOS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static PUERTO_PANEL: Mutex<u16> = Mutex::new(8765);
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize {
@@ -115,6 +148,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             if archivos.is_empty() {
                 texto(hdc, "Sin archivos en el Estante.", win::RECT { left: 20, top: 60, right: ancho_v - 20, bottom: 84 }, 13, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
+            // portapapeles
+            let clip = CLIPBOARD.lock().unwrap().clone();
+            let cy = (y + 20).max(60);
+            texto(hdc, "Portapapeles:", win::RECT { left: 20, top: cy, right: ancho_v - 20, bottom: cy + 20 }, 13, 600, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            let preview = if clip.len() > 120 { format!("{}…", &clip[..120]) } else { clip };
+            texto(hdc, &preview, win::RECT { left: 20, top: cy + 22, right: ancho_v - 20, bottom: cy + 60 }, 12, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             EndPaint(h, &ps);
             0
         }
@@ -141,6 +180,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
         }
     }
     *ARCHIVOS.lock().unwrap() = archivos;
+    *CLIPBOARD.lock().unwrap() = leer_portapapeles();
 
     let clase = ancho("NegaPanelProto");
     let titulo = ancho("Nega · Panel (Rust)");
@@ -170,6 +210,8 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
         if let Some(t) = limite { if Instant::now() >= t { break; } }
         if ultimo_aviso.elapsed() >= Duration::from_secs(1) {
             ultimo_aviso = Instant::now();
+            *CLIPBOARD.lock().unwrap() = leer_portapapeles();
+            unsafe { InvalidateRect(hh, std::ptr::null(), 0); }
             println!("{{\"t\":\"panel\",\"momento\":\"vivo\",\"memoria_mb\":{:.1}}}", win::mem_mb_propia());
         }
         std::thread::sleep(Duration::from_millis(16));
