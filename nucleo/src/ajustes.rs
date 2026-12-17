@@ -57,7 +57,9 @@ struct PAINTSTRUCT {
 }
 
 #[link(name = "kernel32")]
-extern "system" { fn GetModuleHandleW(nombre: *const u16) -> isize; }
+extern "system" { fn GetModuleHandleW(nombre: *const u16) -> isize; fn GetComputerNameW(buf: *mut u16, size: *mut u32) -> i32; }
+#[link(name = "ntdll")]
+extern "system" { fn RtlGetVersion(info: *mut AjustesOsVersionInfo) -> i32; }
 
 #[link(name = "user32")]
 extern "system" {
@@ -93,6 +95,24 @@ extern "system" {
     fn DrawTextW(hdc: HDC, texto: *const u16, largo: i32, r: *mut win::RECT, flags: u32) -> i32;
 }
 
+fn leer_equipo() -> String {
+    unsafe {
+        let mut buf = [0u16; 256];
+        let mut size = 256u32;
+        if GetComputerNameW(buf.as_mut_ptr(), &mut size) != 0 {
+            String::from_utf16_lossy(&buf[..size as usize])
+        } else { String::new() }
+    }
+}
+fn leer_windows_aj() -> String {
+    unsafe {
+        let mut info: AjustesOsVersionInfo = std::mem::zeroed();
+        info.dw_os_version_info_size = std::mem::size_of::<AjustesOsVersionInfo>() as u32;
+        if RtlGetVersion(&mut info) == 0 {
+            format!("Windows {}.{} (build {})", info.dw_major_version, info.dw_minor_version, info.dw_build_number)
+        } else { String::new() }
+    }
+}
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF { r as u32 | ((g as u32) << 8) | ((b as u32) << 16) }
 fn ancho(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
 fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF, flags: u32) {
@@ -111,12 +131,29 @@ fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF,
 
 static SECCIONES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static SEL: Mutex<usize> = Mutex::new(0);
+
+#[repr(C)]
+struct AjustesOsVersionInfo {
+    dw_os_version_info_size: u32,
+    dw_major_version: u32,
+    dw_minor_version: u32,
+    dw_build_number: u32,
+    dw_platform_id: u32,
+    sz_csd_version: [u16; 128],
+    w_service_pack_major: u16,
+    w_service_pack_minor: u16,
+    w_suite_mask: u16,
+    w_product_type: u8,
+    w_reserved: u8,
+}
 static PUERTO_AJ: Mutex<u16> = Mutex::new(8765);
 static TEMA: Mutex<String> = Mutex::new(String::new());
 static ACENTO: Mutex<String> = Mutex::new(String::new());
 static FUENTE: Mutex<String> = Mutex::new(String::new());
 static CRISTAL: Mutex<String> = Mutex::new(String::new());
 static BUSQUEDA_AJ: Mutex<String> = Mutex::new(String::new());
+static EQUIPO: Mutex<String> = Mutex::new(String::new());
+static WINDOWS_AJ: Mutex<String> = Mutex::new(String::new());
 static MODO_BUSQUEDA_AJ: Mutex<bool> = Mutex::new(false);
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize {
@@ -155,6 +192,10 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 texto(hdc, &format!("Fuente: {}  (F para alternar)", f), win::RECT { left: nav_w + 20, top: 100, right: ancho_v - 20, bottom: 125 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 let c = CRISTAL.lock().unwrap().clone();
                 texto(hdc, &format!("Cristal: {}  (C para alternar)", c), win::RECT { left: nav_w + 20, top: 125, right: ancho_v - 20, bottom: 150 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let eq = EQUIPO.lock().unwrap().clone();
+                texto(hdc, &format!("Equipo: {}", eq), win::RECT { left: nav_w + 20, top: 155, right: ancho_v - 20, bottom: 180 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let wv = WINDOWS_AJ.lock().unwrap().clone();
+                texto(hdc, &wv, win::RECT { left: nav_w + 20, top: 180, right: ancho_v - 20, bottom: 205 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
             EndPaint(h, &ps);
             0
@@ -266,6 +307,8 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
         "Llamadas", "Streaming", "Juegos", "Agentes", "Herramientas", "Móvil", "Atajos",
     ].into_iter().map(|s| s.to_string()).collect();
     *SECCIONES.lock().unwrap() = secs;
+    *EQUIPO.lock().unwrap() = leer_equipo();
+    *WINDOWS_AJ.lock().unwrap() = leer_windows_aj();
     // leer tema/acento del backend
     let puerto = *PUERTO_AJ.lock().unwrap();
     if let Some(mut sesion) = http::Sesion::nueva(puerto) {
