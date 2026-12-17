@@ -346,6 +346,7 @@ static BUSQUEDA: Mutex<String> = Mutex::new(String::new());
 static HORA: Mutex<String> = Mutex::new(String::new());
 static TEMA_PANEL: Mutex<String> = Mutex::new(String::new());
 static ULTIMO_GUARDADO: Mutex<String> = Mutex::new(String::new());
+static ORDEN: Mutex<u8> = Mutex::new(0); // 0=nombre, 1=fecha
 static CONEXION: Mutex<String> = Mutex::new(String::new());
 static WINDOWS: Mutex<String> = Mutex::new(String::new());
 static MODO_BUSQUEDA: Mutex<bool> = Mutex::new(false);
@@ -369,12 +370,15 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             let mut y = 60i32;
             let busq = BUSQUEDA.lock().unwrap().clone();
             let modo = *MODO_BUSQUEDA.lock().unwrap();
+            let orden = *ORDEN.lock().unwrap();
+            let mut archivos_ord = archivos.clone();
+            if orden == 1 { archivos_ord.sort_by(|a, b| b.2.cmp(&a.2)); } else { archivos_ord.sort_by(|a, b| a.0.cmp(&b.0)); }
             if modo || !busq.is_empty() {
                 let label = if modo { format!("Buscar: {}_", busq) } else { format!("Filtro: {}", busq) };
                 texto(hdc, &label, win::RECT { left: 20, top: y, right: ancho_v - 20, bottom: y + 20 }, 12, 600, rgb(255, 200, 100), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 22;
             }
-            for (name, size, _mtime) in &archivos {
+            for (name, size, _mtime) in &archivos_ord {
                 if !busq.is_empty() && !name.to_lowercase().contains(&busq.to_lowercase()) { continue; }
                 let label = format!("{}  ({} bytes)", name, size);
                 texto(hdc, &label, win::RECT { left: 20, top: y, right: ancho_v - 20, bottom: y + 24 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -473,6 +477,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 }
             }
             unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+            0
+        }
+        WM_KEYDOWN if w == 0x53 && unsafe { GetAsyncKeyState(VK_CONTROL as i32) } >= 0 => {
+            // S sin Ctrl: alternar orden
+            let mut o = ORDEN.lock().unwrap();
+            *o = if *o == 0 { 1 } else { 0 };
             0
         }
         WM_KEYDOWN if w == VK_S => {
