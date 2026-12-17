@@ -363,6 +363,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
         "General", "Accesibilidad", "Aspecto", "Isla", "Dock", "Pestañas", "Widgets",
         "Llamadas", "Streaming", "Juegos", "Agentes", "Herramientas", "Móvil", "Atajos",
     ].into_iter().map(|s| s.to_string()).collect();
+    let nsec = secs.len();
     *SECCIONES.lock().unwrap() = secs;
     *EQUIPO.lock().unwrap() = leer_equipo();
     *WINDOWS_AJ.lock().unwrap() = leer_windows_aj();
@@ -390,7 +391,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     if CRISTAL.lock().unwrap().is_empty() { *CRISTAL.lock().unwrap() = "medio".to_string(); }
 
     let clase = ancho("NegaAjustesProto");
-    let titulo = ancho("Nega · Ajustes (Rust)");
+    let titulo = ancho(&format!("Nega · Ajustes ({} secciones)", nsec));
     let inst = unsafe { GetModuleHandleW(std::ptr::null()) };
     let wc = WNDCLASSW { estilo: 0, wndproc: wndproc as *const () as usize, clase_extra: 0, ventana_extra: 0, instancia: inst, icono: 0, cursor: unsafe { LoadCursorW(0, 32512 as *const u16) }, fondo: 0, menu: std::ptr::null(), nombre_clase: clase.as_ptr() };
     unsafe { RegisterClassW(&wc); }
