@@ -228,6 +228,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 texto(hdc, &format!("Fuente: {}  (F para alternar)", f), win::RECT { left: nav_w + 20, top: 100, right: ancho_v - 20, bottom: 125 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 let c = CRISTAL.lock().unwrap().clone();
                 texto(hdc, &format!("Cristal: {}  (C para alternar)", c), win::RECT { left: nav_w + 20, top: 125, right: ancho_v - 20, bottom: 150 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                let nsec = SECCIONES.lock().unwrap().len();
+                texto(hdc, &format!("{} secciones", nsec), win::RECT { left: nav_w + 20, top: 305, right: ancho_v - 20, bottom: 330 }, 11, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 let eq = EQUIPO.lock().unwrap().clone();
                 texto(hdc, &format!("Equipo: {}", eq), win::RECT { left: nav_w + 20, top: 155, right: ancho_v - 20, bottom: 180 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 let wv = WINDOWS_AJ.lock().unwrap().clone();
