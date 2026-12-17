@@ -168,6 +168,15 @@ fn enumerar_ventanas() -> Vec<String> {
     VENTANAS_TMP.lock().unwrap().clone()
 }
 
+fn leer_conexion() -> String {
+    // ping simple a 8.8.8.8
+    let salida = std::process::Command::new("ping").args(["-n", "1", "-w", "1000", "8.8.8.8"]).output();
+    match salida {
+        Ok(o) => if o.status.success() { "Conectado".to_string() } else { "Sin conexión".to_string() },
+        Err(_) => "Desconocido".to_string(),
+    }
+}
+
 fn leer_hora() -> String {
     use std::time::SystemTime;
     let now = SystemTime::now();
@@ -275,6 +284,7 @@ static CPU: Mutex<String> = Mutex::new(String::new());
 static BUSQUEDA: Mutex<String> = Mutex::new(String::new());
 static HORA: Mutex<String> = Mutex::new(String::new());
 static TEMA_PANEL: Mutex<String> = Mutex::new(String::new());
+static CONEXION: Mutex<String> = Mutex::new(String::new());
 static MODO_BUSQUEDA: Mutex<bool> = Mutex::new(false);
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
@@ -341,6 +351,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             let cpu = CPU.lock().unwrap().clone();
             if !cpu.is_empty() {
                 texto(hdc, &format!("CPU: {}", cpu), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += 28;
+            }
+            // conexión
+            let con = CONEXION.lock().unwrap().clone();
+            if !con.is_empty() {
+                texto(hdc, &format!("Red: {}", con), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 28;
             }
             // ventanas abiertas
@@ -447,9 +463,12 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
             *MEMORIA.lock().unwrap() = leer_memoria();
     *CPU.lock().unwrap() = leer_cpu();
     *HORA.lock().unwrap() = leer_hora();
+    *CONEXION.lock().unwrap() = leer_conexion();
     *MEMORIA.lock().unwrap() = leer_memoria();
     *CPU.lock().unwrap() = leer_cpu();
     *HORA.lock().unwrap() = leer_hora();
+    *CONEXION.lock().unwrap() = leer_conexion();
+    *CONEXION.lock().unwrap() = leer_conexion();
     // leer tema del backend
     let puerto = *PUERTO_PANEL.lock().unwrap();
     if let Some(mut sesion) = http::Sesion::nueva(puerto) {
@@ -496,9 +515,11 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
             *MEMORIA.lock().unwrap() = leer_memoria();
     *CPU.lock().unwrap() = leer_cpu();
     *HORA.lock().unwrap() = leer_hora();
+    *CONEXION.lock().unwrap() = leer_conexion();
     *MEMORIA.lock().unwrap() = leer_memoria();
     *CPU.lock().unwrap() = leer_cpu();
     *HORA.lock().unwrap() = leer_hora();
+    *CONEXION.lock().unwrap() = leer_conexion();
             refresh_counter += 1;
             if refresh_counter >= 5 {
                 refresh_counter = 0;
