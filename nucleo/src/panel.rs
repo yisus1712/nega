@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::bandeja::{Msg, WNDCLASSW};
+use crate::http;
 use crate::win;
 
 pub type HWND = isize;
@@ -273,6 +274,7 @@ static MEMORIA: Mutex<String> = Mutex::new(String::new());
 static CPU: Mutex<String> = Mutex::new(String::new());
 static BUSQUEDA: Mutex<String> = Mutex::new(String::new());
 static HORA: Mutex<String> = Mutex::new(String::new());
+static TEMA_PANEL: Mutex<String> = Mutex::new(String::new());
 static MODO_BUSQUEDA: Mutex<bool> = Mutex::new(false);
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
@@ -285,7 +287,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             let hdc = BeginPaint(h, &mut ps);
             let r = win::rect(h).unwrap_or(win::RECT { left: 0, top: 0, right: 700, bottom: 500 });
             let ancho_v = r.right - r.left; let alto_v = r.bottom - r.top;
-            unsafe { let br = CreateSolidBrush(rgb(24, 27, 33)); let rr = win::RECT { left: 0, top: 0, right: ancho_v, bottom: alto_v }; FillRect(hdc, &rr, br); DeleteObject(br); }
+            let bg = if TEMA_PANEL.lock().unwrap().clone() == "blanco" { rgb(245, 245, 245) } else { rgb(24, 27, 33) };
+            unsafe { let br = CreateSolidBrush(bg); let rr = win::RECT { left: 0, top: 0, right: ancho_v, bottom: alto_v }; FillRect(hdc, &rr, br); DeleteObject(br); }
             texto(hdc, "Panel · Estante", win::RECT { left: 20, top: 16, right: ancho_v - 20, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             let hora = HORA.lock().unwrap().clone();
             texto(hdc, &hora, win::RECT { left: ancho_v - 120, top: 16, right: ancho_v - 20, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
@@ -447,6 +450,16 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     *MEMORIA.lock().unwrap() = leer_memoria();
     *CPU.lock().unwrap() = leer_cpu();
     *HORA.lock().unwrap() = leer_hora();
+    // leer tema del backend
+    let puerto = *PUERTO_PANEL.lock().unwrap();
+    if let Some(mut sesion) = http::Sesion::nueva(puerto) {
+        let (code, body) = sesion.get("/api/local/startapps");
+        if code == 200 {
+            let t = crate::menu::extraer_cadena_objeto(&body, "theme");
+            if !t.is_empty() { *TEMA_PANEL.lock().unwrap() = t; }
+        }
+    }
+    if TEMA_PANEL.lock().unwrap().is_empty() { *TEMA_PANEL.lock().unwrap() = "negro".to_string(); }
 
     let clase = ancho("NegaPanelProto");
     let titulo = ancho("Nega · Panel (Rust)");
