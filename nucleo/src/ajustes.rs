@@ -30,6 +30,7 @@ const WM_PAINT: u32 = 0x000F;
 const WM_ERASEBKGND: u32 = 0x0014;
 const WM_LBUTTONUP: u32 = 0x0202;
 const WM_KEYDOWN: u32 = 0x0100;
+const WM_CHAR: u32 = 0x0102;
 const VK_T: usize = 0x54;
 const VK_A: usize = 0x41;
 const VK_F: usize = 0x46;
@@ -115,6 +116,8 @@ static TEMA: Mutex<String> = Mutex::new(String::new());
 static ACENTO: Mutex<String> = Mutex::new(String::new());
 static FUENTE: Mutex<String> = Mutex::new(String::new());
 static CRISTAL: Mutex<String> = Mutex::new(String::new());
+static BUSQUEDA_AJ: Mutex<String> = Mutex::new(String::new());
+static MODO_BUSQUEDA_AJ: Mutex<bool> = Mutex::new(false);
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
@@ -129,7 +132,9 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             unsafe { let br = CreateSolidBrush(rgb(30, 34, 42)); let rr = win::RECT { left: 0, top: 0, right: nav_w, bottom: alto_v }; FillRect(hdc, &rr, br); DeleteObject(br); }
             let secs = SECCIONES.lock().unwrap().clone();
             let sel = *SEL.lock().unwrap();
+            let busq = BUSQUEDA_AJ.lock().unwrap().clone();
             for (i, s) in secs.iter().enumerate() {
+                if !busq.is_empty() && !s.to_lowercase().contains(&busq.to_lowercase()) { continue; }
                 let y = 20 + i as i32 * 32;
                 if i == sel {
                     unsafe { let br = CreateSolidBrush(rgb(44, 50, 60)); let rr = win::RECT { left: 8, top: y, right: nav_w - 8, bottom: y + 28 }; FillRect(hdc, &rr, br); DeleteObject(br); }
@@ -225,6 +230,20 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 let cuerpo = format!("{{\"a\":\"set\",\"k\":\"glass\",\"v\":\"{}\"}}", nuevo);
                 let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
             }
+            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+            0
+        }
+        WM_CHAR => {
+            let ch = w as u32;
+            let mut modo = MODO_BUSQUEDA_AJ.lock().unwrap();
+            if *modo {
+                if ch == 8 { BUSQUEDA_AJ.lock().unwrap().pop(); }
+                else if ch == 13 { *modo = false; }
+                else if ch >= 32 { if let Some(c) = char::from_u32(ch) { BUSQUEDA_AJ.lock().unwrap().push(c); } }
+            } else {
+                if ch == 47 { *modo = true; BUSQUEDA_AJ.lock().unwrap().clear(); }
+            }
+            drop(modo);
             unsafe { InvalidateRect(h, std::ptr::null(), 0); }
             0
         }
