@@ -260,6 +260,7 @@ static VENTANAS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static MEMORIA: Mutex<String> = Mutex::new(String::new());
 static CPU: Mutex<String> = Mutex::new(String::new());
 static BUSQUEDA: Mutex<String> = Mutex::new(String::new());
+static MODO_BUSQUEDA: Mutex<bool> = Mutex::new(false);
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
 static PUERTO_PANEL: Mutex<u16> = Mutex::new(8765);
@@ -275,7 +276,15 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             texto(hdc, "Panel · Estante", win::RECT { left: 20, top: 16, right: ancho_v - 20, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             let archivos = ARCHIVOS.lock().unwrap().clone();
             let mut y = 60i32;
+            let busq = BUSQUEDA.lock().unwrap().clone();
+            let modo = *MODO_BUSQUEDA.lock().unwrap();
+            if modo || !busq.is_empty() {
+                let label = if modo { format!("Buscar: {}_", busq) } else { format!("Filtro: {}", busq) };
+                texto(hdc, &label, win::RECT { left: 20, top: y, right: ancho_v - 20, bottom: y + 20 }, 12, 600, rgb(255, 200, 100), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += 22;
+            }
             for (name, size) in &archivos {
+                if !busq.is_empty() && !name.to_lowercase().contains(&busq.to_lowercase()) { continue; }
                 let label = format!("{}  ({} bytes)", name, size);
                 texto(hdc, &label, win::RECT { left: 20, top: y, right: ancho_v - 20, bottom: y + 24 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 24;
@@ -361,6 +370,20 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             if ctrl {
                 guardar_notas(&NOTAS.lock().unwrap().clone());
             }
+            0
+        }
+        WM_CHAR => {
+            let ch = w as u32;
+            let mut modo = MODO_BUSQUEDA.lock().unwrap();
+            if *modo {
+                if ch == 8 { BUSQUEDA.lock().unwrap().pop(); }
+                else if ch == 13 { *modo = false; }
+                else if ch >= 32 { if let Some(c) = char::from_u32(ch) { BUSQUEDA.lock().unwrap().push(c); } }
+            } else {
+                if ch == 47 { *modo = true; BUSQUEDA.lock().unwrap().clear(); } // /
+            }
+            drop(modo);
+            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
             0
         }
         WM_ERASEBKGND => 1,
