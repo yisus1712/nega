@@ -46,6 +46,19 @@ const CLEARTYPE_QUALITY: u32 = 5;
 const CF_UNICODETEXT: u32 = 13;
 
 #[repr(C)]
+struct MemoryStatusEx {
+    dw_length: u32,
+    dw_memory_load: u32,
+    ull_total_phys: u64,
+    ull_avail_phys: u64,
+    ull_total_page_file: u64,
+    ull_avail_page_file: u64,
+    ull_total_virtual: u64,
+    ull_avail_virtual: u64,
+    ull_avail_extended_virtual: u64,
+}
+
+#[repr(C)]
 struct SystemPowerStatus {
     ac_line_status: u8,
     battery_flag: u8,
@@ -66,6 +79,7 @@ extern "system" {
     fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
     fn GlobalFree(mem: isize) -> isize;
     fn GetSystemPowerStatus(out: *mut SystemPowerStatus) -> i32;
+    fn GlobalMemoryStatusEx(out: *mut MemoryStatusEx) -> i32;
 }
 
 #[link(name = "user32")]
@@ -136,6 +150,21 @@ fn enumerar_ventanas() -> Vec<String> {
     VENTANAS_TMP.lock().unwrap().clone()
 }
 
+fn leer_memoria() -> String {
+    unsafe {
+        let mut s: MemoryStatusEx = std::mem::zeroed();
+        s.dw_length = std::mem::size_of::<MemoryStatusEx>() as u32;
+        if GlobalMemoryStatusEx(&mut s) != 0 {
+            let total = s.ull_total_phys / (1024 * 1024);
+            let avail = s.ull_avail_phys / (1024 * 1024);
+            let used = total - avail;
+            format!("{}/{} MB ({}%)", used, total, s.dw_memory_load)
+        } else {
+            String::new()
+        }
+    }
+}
+
 fn leer_bateria() -> String {
     unsafe {
         let mut s: SystemPowerStatus = std::mem::zeroed();
@@ -204,6 +233,7 @@ static ARCHIVOS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 static RECIBIDOS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 static BATERIA: Mutex<String> = Mutex::new(String::new());
 static VENTANAS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static MEMORIA: Mutex<String> = Mutex::new(String::new());
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
 static PUERTO_PANEL: Mutex<u16> = Mutex::new(8765);
@@ -246,6 +276,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             let bat = BATERIA.lock().unwrap().clone();
             if !bat.is_empty() {
                 texto(hdc, &format!("Batería: {}", bat), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += 28;
+            }
+            // memoria
+            let mem = MEMORIA.lock().unwrap().clone();
+            if !mem.is_empty() {
+                texto(hdc, &format!("Memoria: {}", mem), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 28;
             }
             // ventanas abiertas
@@ -333,8 +369,10 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     *RECIBIDOS.lock().unwrap() = recibidos;
     *CLIPBOARD.lock().unwrap() = leer_portapapeles();
     *NOTAS.lock().unwrap() = cargar_notas();
-    *BATERIA.lock().unwrap() = leer_bateria();
-    *VENTANAS.lock().unwrap() = enumerar_ventanas();
+                *BATERIA.lock().unwrap() = leer_bateria();
+            *VENTANAS.lock().unwrap() = enumerar_ventanas();
+            *MEMORIA.lock().unwrap() = leer_memoria();
+    *MEMORIA.lock().unwrap() = leer_memoria();
 
     let clase = ancho("NegaPanelProto");
     let titulo = ancho("Nega · Panel (Rust)");
@@ -366,8 +404,10 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
         if ultimo_aviso.elapsed() >= Duration::from_secs(1) {
             ultimo_aviso = Instant::now();
             *CLIPBOARD.lock().unwrap() = leer_portapapeles();
-            *BATERIA.lock().unwrap() = leer_bateria();
-    *VENTANAS.lock().unwrap() = enumerar_ventanas();
+                        *BATERIA.lock().unwrap() = leer_bateria();
+            *VENTANAS.lock().unwrap() = enumerar_ventanas();
+            *MEMORIA.lock().unwrap() = leer_memoria();
+    *MEMORIA.lock().unwrap() = leer_memoria();
             refresh_counter += 1;
             if refresh_counter >= 5 {
                 refresh_counter = 0;
