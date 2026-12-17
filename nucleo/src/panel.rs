@@ -149,7 +149,7 @@ fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF,
     }
 }
 
-static ARCHIVOS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static ARCHIVOS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
 static PUERTO_PANEL: Mutex<u16> = Mutex::new(8765);
@@ -165,8 +165,9 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             texto(hdc, "Panel · Estante", win::RECT { left: 20, top: 16, right: ancho_v - 20, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             let archivos = ARCHIVOS.lock().unwrap().clone();
             let mut y = 60i32;
-            for a in &archivos {
-                texto(hdc, a, win::RECT { left: 20, top: y, right: ancho_v - 20, bottom: y + 24 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            for (name, size) in &archivos {
+                let label = format!("{}  ({} bytes)", name, size);
+                texto(hdc, &label, win::RECT { left: 20, top: y, right: ancho_v - 20, bottom: y + 24 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 y += 24;
                 if y > alto_v - 40 { break; }
             }
@@ -225,7 +226,8 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     if let Ok(entries) = fs::read_dir(&shelf) {
         for e in entries.flatten() {
             if e.path().is_file() {
-                archivos.push(e.file_name().to_string_lossy().to_string());
+                let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                archivos.push((e.file_name().to_string_lossy().to_string(), size));
             }
         }
     }
