@@ -106,6 +106,9 @@ struct PAINTSTRUCT { hdc: HDC, fErase: i32, rcPaint: win::RECT, fRestore: i32, f
 #[link(name = "ntdll")]
 extern "system" { fn RtlGetVersion(info: *mut OsVersionInfoExW) -> i32; }
 
+#[link(name = "shell32")]
+extern "system" { fn ShellExecuteW(hwnd: HWND, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> isize; }
+
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(nombre: *const u16) -> isize;
@@ -162,6 +165,7 @@ extern "system" {
 
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF { r as u32 | ((g as u32) << 8) | ((b as u32) << 16) }
 fn ancho(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
+pub fn ancho_pub(s: &str) -> Vec<u16> { ancho(s) }
 static VENTANAS_TMP: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 extern "system" fn enum_cb(h: HWND, _l: isize) -> i32 {
@@ -452,6 +456,15 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                 else if ch >= 32 { if let Some(c) = char::from_u32(ch) { BUSQUEDA.lock().unwrap().push(c); } }
             } else {
                 if ch == 47 { *modo = true; BUSQUEDA.lock().unwrap().clear(); } // /
+                if ch == 111 || ch == 79 { // O
+                    let home = std::env::var("USERPROFILE").unwrap_or_default();
+                    let shelf = format!("{}\\Nega\\shelf", home);
+                    unsafe {
+                        let op = crate::panel::ancho_pub("open");
+                        let file = crate::panel::ancho_pub(&shelf);
+                        ShellExecuteW(0, op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1);
+                    }
+                }
             }
             drop(modo);
             unsafe { InvalidateRect(h, std::ptr::null(), 0); }
