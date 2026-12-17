@@ -458,6 +458,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             if !ug.is_empty() {
                 texto(hdc, &format!("Guardado: {}", ug), win::RECT { left: 20, top: alto_v - 36, right: ancho_v - 20, bottom: alto_v - 16 }, 11, 400, rgb(150, 157, 168), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             }
+            let nchars = NOTAS.lock().unwrap().len();
+            texto(hdc, &format!("{} caracteres", nchars), win::RECT { left: ancho_v - 140, top: alto_v - 36, right: ancho_v - 20, bottom: alto_v - 16 }, 11, 400, rgb(150, 157, 168), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             EndPaint(h, &ps);
             0
         }
