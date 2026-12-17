@@ -40,6 +40,7 @@ const TRANSPARENT: i32 = 1;
 const DT_LEFT: u32 = 0x0000;
 const DT_VCENTER: u32 = 0x0004;
 const DT_SINGLELINE: u32 = 0x0020;
+const DT_RIGHT: u32 = 0x0002;
 const DEFAULT_CHARSET: u32 = 1;
 const FF_DONTCARE: u32 = 0;
 const CLEARTYPE_QUALITY: u32 = 5;
@@ -166,6 +167,17 @@ fn enumerar_ventanas() -> Vec<String> {
     VENTANAS_TMP.lock().unwrap().clone()
 }
 
+fn leer_hora() -> String {
+    use std::time::SystemTime;
+    let now = SystemTime::now();
+    let dur = now.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    let secs = dur.as_secs();
+    let h = (secs / 3600) % 24;
+    let m = (secs / 60) % 60;
+    let s = secs % 60;
+    format!("{:02}:{:02}:{:02}", h, m, s)
+}
+
 fn leer_cpu() -> String {
     unsafe {
         let mut s: SystemInfo = std::mem::zeroed();
@@ -260,6 +272,7 @@ static VENTANAS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static MEMORIA: Mutex<String> = Mutex::new(String::new());
 static CPU: Mutex<String> = Mutex::new(String::new());
 static BUSQUEDA: Mutex<String> = Mutex::new(String::new());
+static HORA: Mutex<String> = Mutex::new(String::new());
 static MODO_BUSQUEDA: Mutex<bool> = Mutex::new(false);
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
@@ -274,6 +287,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             let ancho_v = r.right - r.left; let alto_v = r.bottom - r.top;
             unsafe { let br = CreateSolidBrush(rgb(24, 27, 33)); let rr = win::RECT { left: 0, top: 0, right: ancho_v, bottom: alto_v }; FillRect(hdc, &rr, br); DeleteObject(br); }
             texto(hdc, "Panel · Estante", win::RECT { left: 20, top: 16, right: ancho_v - 20, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            let hora = HORA.lock().unwrap().clone();
+            texto(hdc, &hora, win::RECT { left: ancho_v - 120, top: 16, right: ancho_v - 20, bottom: 44 }, 18, 700, rgb(238, 240, 244), DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
             let archivos = ARCHIVOS.lock().unwrap().clone();
             let mut y = 60i32;
             let busq = BUSQUEDA.lock().unwrap().clone();
@@ -428,8 +443,10 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
             *VENTANAS.lock().unwrap() = enumerar_ventanas();
             *MEMORIA.lock().unwrap() = leer_memoria();
     *CPU.lock().unwrap() = leer_cpu();
+    *HORA.lock().unwrap() = leer_hora();
     *MEMORIA.lock().unwrap() = leer_memoria();
     *CPU.lock().unwrap() = leer_cpu();
+    *HORA.lock().unwrap() = leer_hora();
 
     let clase = ancho("NegaPanelProto");
     let titulo = ancho("Nega · Panel (Rust)");
@@ -465,8 +482,10 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
             *VENTANAS.lock().unwrap() = enumerar_ventanas();
             *MEMORIA.lock().unwrap() = leer_memoria();
     *CPU.lock().unwrap() = leer_cpu();
+    *HORA.lock().unwrap() = leer_hora();
     *MEMORIA.lock().unwrap() = leer_memoria();
     *CPU.lock().unwrap() = leer_cpu();
+    *HORA.lock().unwrap() = leer_hora();
             refresh_counter += 1;
             if refresh_counter >= 5 {
                 refresh_counter = 0;
