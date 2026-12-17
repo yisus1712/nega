@@ -531,6 +531,10 @@ input.vol { background: linear-gradient(#fff, #fff) 0 / var(--p, 50%) 100% no-re
   transition: width var(--dur) var(--spring), height var(--dur) var(--spring), border-radius var(--dur) var(--spring), box-shadow .3s, top .4s var(--spring), transform .35s var(--spring), opacity .25s;
 }
 body.pos-izquierda #island { left: 14px; transform: scale(var(--scale)); transform-origin: 0 0; }
+/* arranque: la isla nace con los valores de serie (escala 100 %, muesca) y la configuración
+   llega con el primer sondeo. Sin esto ese primer cambio se animaba con el muelle y hacía un
+   «mini zoom» arriba. Mientras dure .booting no hay transiciones: se pinta ya en su sitio. */
+#island.booting, #island.booting * { transition: none !important; animation-duration: 0s !important; }
 body.pos-derecha #island { left: auto; right: 14px; transform: scale(var(--scale)); transform-origin: 100% 0; }
 #island[data-mode="muesca"] { top: 0 !important; border-radius: 0 0 calc(14px * var(--corner)) calc(14px * var(--corner)); }
 #island[data-mode="flotante"] { top: var(--gap, 6px); border-radius: calc(15px * var(--corner)); }

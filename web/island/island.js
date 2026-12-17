@@ -9,7 +9,11 @@ function reportState(st) { if (!_wid) return; fetch("/api/local/startup_metric",
 reportState("dom");
 /* Handshake con Electron: la isla solo se muestra con datos pintados. */
 let _readyData = false, _readyInteractive = false;
-function signalData() { if (!_readyData) { _readyData = true; requestAnimationFrame(() => { try { host.ready && host.ready("data"); } catch {} reportState("data"); requestAnimationFrame(() => reportState("paint")); }); } }
+/* quita .booting cuando ya se pintó la isla con la configuración real (dos fotogramas después
+   del primer apply); si el servidor no contesta, a los 3 s como mucho, para no dejarla sin animaciones */
+function endBoot() { const el = document.getElementById("island"); if (el && el.classList.contains("booting")) requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("booting"))); }
+setTimeout(endBoot, 3000);
+function signalData() { endBoot(); if (!_readyData) { _readyData = true; requestAnimationFrame(() => { try { host.ready && host.ready("data"); } catch {} reportState("data"); requestAnimationFrame(() => reportState("paint")); }); } }
 function signalInteractive() { if (!_readyInteractive) { _readyInteractive = true; try { host.ready && host.ready("interactive"); } catch {} } }
 const island = $("#island");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
