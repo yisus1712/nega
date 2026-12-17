@@ -35,6 +35,7 @@ const VK_T: usize = 0x54;
 const VK_A: usize = 0x41;
 const VK_F: usize = 0x46;
 const VK_C: usize = 0x43;
+const VK_O: usize = 0x4F;
 const PM_REMOVE: u32 = 0x0001;
 const PS_SOLID: i32 = 0;
 const TRANSPARENT: i32 = 1;
@@ -60,6 +61,8 @@ struct PAINTSTRUCT {
 extern "system" { fn GetModuleHandleW(nombre: *const u16) -> isize; fn GetComputerNameW(buf: *mut u16, size: *mut u32) -> i32; }
 #[link(name = "ntdll")]
 extern "system" { fn RtlGetVersion(info: *mut AjustesOsVersionInfo) -> i32; }
+#[link(name = "shell32")]
+extern "system" { fn ShellExecuteW(hwnd: isize, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> isize; }
 
 #[link(name = "user32")]
 extern "system" {
@@ -115,6 +118,7 @@ fn leer_windows_aj() -> String {
 }
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF { r as u32 | ((g as u32) << 8) | ((b as u32) << 16) }
 fn ancho(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
+pub fn ancho_pub(s: &str) -> Vec<u16> { ancho(s) }
 fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF, flags: u32) {
     unsafe {
         let t = ancho(s);
@@ -289,6 +293,16 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
             }
             drop(modo);
             unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+            0
+        }
+        WM_KEYDOWN if w == VK_O => {
+            let home = std::env::var("USERPROFILE").unwrap_or_default();
+            let datos = format!("{}\\Nega", home);
+            unsafe {
+                let op = crate::ajustes::ancho_pub("open");
+                let file = crate::ajustes::ancho_pub(&datos);
+                ShellExecuteW(0, op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1);
+            }
             0
         }
         WM_ERASEBKGND => 1,
