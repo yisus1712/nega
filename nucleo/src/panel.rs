@@ -46,6 +46,16 @@ const CLEARTYPE_QUALITY: u32 = 5;
 const CF_UNICODETEXT: u32 = 13;
 
 #[repr(C)]
+struct SystemPowerStatus {
+    ac_line_status: u8,
+    battery_flag: u8,
+    battery_life_percent: u8,
+    system_status_flag: u8,
+    battery_life_time: u32,
+    battery_full_life_time: u32,
+}
+
+#[repr(C)]
 struct PAINTSTRUCT { hdc: HDC, fErase: i32, rcPaint: win::RECT, fRestore: i32, fIncUpdate: i32, rgbReserved: [u8; 32] }
 
 #[link(name = "kernel32")]
@@ -55,6 +65,7 @@ extern "system" {
     fn GlobalUnlock(mem: isize) -> i32;
     fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
     fn GlobalFree(mem: isize) -> isize;
+    fn GetSystemPowerStatus(out: *mut SystemPowerStatus) -> i32;
 }
 
 #[link(name = "user32")]
@@ -98,6 +109,19 @@ extern "system" {
 
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF { r as u32 | ((g as u32) << 8) | ((b as u32) << 16) }
 fn ancho(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
+fn leer_bateria() -> String {
+    unsafe {
+        let mut s: SystemPowerStatus = std::mem::zeroed();
+        if GetSystemPowerStatus(&mut s) != 0 {
+            let pct = s.battery_life_percent;
+            let estado = if s.ac_line_status == 1 { "cargando" } else { "batería" };
+            format!("{}% ({})", pct, estado)
+        } else {
+            String::new()
+        }
+    }
+}
+
 fn ruta_notas() -> String {
     let home = std::env::var("USERPROFILE").unwrap_or_default();
     format!("{}\\Nega\\notas.txt", home)
@@ -151,6 +175,7 @@ fn texto(hdc: HDC, s: &str, r: win::RECT, alto: i32, peso: i32, color: COLORREF,
 
 static ARCHIVOS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 static RECIBIDOS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
+static BATERIA: Mutex<String> = Mutex::new(String::new());
 static CLIPBOARD: Mutex<String> = Mutex::new(String::new());
 static NOTAS: Mutex<String> = Mutex::new(String::new());
 static PUERTO_PANEL: Mutex<u16> = Mutex::new(8765);
@@ -188,6 +213,12 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                     if ry2 > alto_v - 120 { break; }
                 }
                 y = ry2;
+            }
+            // batería
+            let bat = BATERIA.lock().unwrap().clone();
+            if !bat.is_empty() {
+                texto(hdc, &format!("Batería: {}", bat), win::RECT { left: 20, top: y + 8, right: ancho_v - 20, bottom: y + 28 }, 13, 400, rgb(220, 224, 230), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                y += 28;
             }
             // portapapeles
             let clip = CLIPBOARD.lock().unwrap().clone();
@@ -261,6 +292,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
     *RECIBIDOS.lock().unwrap() = recibidos;
     *CLIPBOARD.lock().unwrap() = leer_portapapeles();
     *NOTAS.lock().unwrap() = cargar_notas();
+    *BATERIA.lock().unwrap() = leer_bateria();
 
     let clase = ancho("NegaPanelProto");
     let titulo = ancho("Nega · Panel (Rust)");
@@ -292,6 +324,7 @@ pub fn prototipo(segundos: f64, puerto: u16) -> ! {
         if ultimo_aviso.elapsed() >= Duration::from_secs(1) {
             ultimo_aviso = Instant::now();
             *CLIPBOARD.lock().unwrap() = leer_portapapeles();
+            *BATERIA.lock().unwrap() = leer_bateria();
             refresh_counter += 1;
             if refresh_counter >= 5 {
                 refresh_counter = 0;
