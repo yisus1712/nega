@@ -30,6 +30,9 @@
   #dock > *:not(#dock-svg) { position: relative; z-index: 2; }
 
   .apps { display: flex; align-items: center; gap: 2px; }
+  /* el icono no se arrastra como imagen: eso cancelaba el «dejar pulsado para mover» */
+  .apps > button, .apps > button img { -webkit-user-drag: none; user-select: none; touch-action: none; }
+  .apps > button.pin-drag { z-index: 5; filter: drop-shadow(0 6px 10px rgba(0,0,0,.45)); opacity: .92; cursor: grabbing; }
   .app, .sys { position: relative; height: 42px; min-width: 40px; border-radius: 11px; display: grid; place-items: center; transition: background .15s; }
   .sys:hover { background: rgba(255,255,255,.09); }
   .app:active { transform: scale(.94); }
@@ -997,8 +1000,89 @@ function dragPingEnd() {
   try { host.dragging && host.dragging(false); } catch {}
 }
 
+/* ---------- reordenar anclados: dejar pulsado un icono y moverlo ----------
+   Tras 350 ms pulsado sin moverse, el icono se «despega», sigue al ratón y los demás anclados se
+   apartan con una animación corta. Al soltar se guarda el orden nuevo. Solo entre anclados. */
+let pinDrag = null;
+const PIN_HOLD_MS = 350;
+function pinAxis() { return $("#dock").classList.contains("vertical") ? "y" : "x"; }
+function pinCenter(el, ax) {
+  const r = el.getBoundingClientRect();
+  const t = (el.style.translate || "0px 0px").split(" ").map(parseFloat);
+  return ax === "x" ? r.left + r.width / 2 - (t[0] || 0) : r.top + r.height / 2 - (t[1] || 0);
+}
+function pinSiblings() { return [...$("#apps").children].filter((x) => (x.dataset.k || "").startsWith("P:")); }
+function pinHoldStart(b, e) {
+  const ax = pinAxis(), p0 = ax === "x" ? e.clientX : e.clientY, other0 = ax === "x" ? e.clientY : e.clientX;
+  const cancel = () => { clearTimeout(timer); b.removeEventListener("pointermove", early); b.removeEventListener("pointerup", cancel); b.removeEventListener("pointercancel", cancel); };
+  const early = (ev) => {
+    const p = ax === "x" ? ev.clientX : ev.clientY, o = ax === "x" ? ev.clientY : ev.clientX;
+    if (Math.abs(p - p0) > 8 || Math.abs(o - other0) > 8) cancel();   // se movió antes de tiempo: no es mantener
+  };
+  const timer = setTimeout(() => {
+    cancel();
+    try { b.setPointerCapture(e.pointerId); } catch {}
+    stopPeek(); closePopups(); hidePreviews(); tip(null);
+    pinDrag = { b, ax, off: pinCenter(b, ax) - p0, moved: false };
+    b.classList.add("pin-drag");
+    b._noClick = true;
+    b.addEventListener("pointermove", pinMove);
+    b.addEventListener("pointerup", pinEnd);
+    b.addEventListener("pointercancel", pinEnd);
+  }, PIN_HOLD_MS);
+  b.addEventListener("pointermove", early);
+  b.addEventListener("pointerup", cancel);
+  b.addEventListener("pointercancel", cancel);
+}
+function pinMove(ev) {
+  const d = pinDrag; if (!d) return;
+  const p = d.ax === "x" ? ev.clientX : ev.clientY;
+  let want = p + d.off;
+  const sib = pinSiblings();
+  if (sib.length > 1) {   // no salir de la zona de anclados
+    const first = pinCenter(sib[0], d.ax), last = pinCenter(sib[sib.length - 1], d.ax);
+    want = Math.max(Math.min(first, last) - 6, Math.min(Math.max(first, last) + 6, want));
+  }
+  // cambiar de sitio con el vecino cuando se pasa su centro
+  const i = sib.indexOf(d.b);
+  const prev = sib[i - 1], next = sib[i + 1];
+  let swap = null;
+  if (next && want > pinCenter(next, d.ax)) swap = [next, next.nextSibling];
+  else if (prev && want < pinCenter(prev, d.ax)) swap = [prev, prev];
+  if (swap) {
+    const n = swap[0];
+    const before = pinCenter(n, d.ax);
+    $("#apps").insertBefore(d.b, swap[1] === n ? n : swap[1]);
+    d.moved = true;
+    const after = pinCenter(n, d.ax);
+    // el vecino salta a su sitio nuevo: se anima desde donde estaba
+    n.style.transition = "none";
+    n.style.translate = d.ax === "x" ? `${before - after}px 0px` : `0px ${before - after}px`;
+    void n.offsetWidth;
+    n.style.transition = "translate .18s cubic-bezier(.2,.8,.2,1)";
+    n.style.translate = "0px 0px";
+  }
+  const nat = pinCenter(d.b, d.ax);
+  d.b.style.translate = d.ax === "x" ? `${want - nat}px 0px` : `0px ${want - nat}px`;
+}
+function pinEnd() {
+  const d = pinDrag; if (!d) return;
+  pinDrag = null;
+  d.b.removeEventListener("pointermove", pinMove);
+  d.b.removeEventListener("pointerup", pinEnd);
+  d.b.removeEventListener("pointercancel", pinEnd);
+  d.b.classList.remove("pin-drag");
+  d.b.style.transition = "translate .18s cubic-bezier(.2,.8,.2,1)";
+  d.b.style.translate = "0px 0px";
+  setTimeout(() => { d.b.style.transition = ""; d.b._noClick = false; }, 220);
+  if (!d.moved) return;
+  const order = pinSiblings().map((x) => x.dataset.k.slice(2));
+  sig = "";   // que el próximo repintado respete el orden nuevo
+  act({ a: "pins_order", order }).then(poll1);
+}
+
 async function render() {
-  if (fileDragActive()) return;
+  if (fileDragActive() || pinDrag) return;
   const its = items();
   const counts = D.appCounts || {};
   const countFor = (it) => {
@@ -1042,11 +1126,13 @@ async function render() {
           im.src = u;
         });
       }
-      b.onpointerdown = () => {
+      b.onpointerdown = (e) => {
         const cur = itemData.get(b);
         b._wasActive = !!(cur && cur.wins.length === 1 && cur.wins[0].active);
+        if (e.button === 0 && cur && cur.pinned) pinHoldStart(b, e);
       };
       b.onclick = () => {
+        if (b._noClick) { b._noClick = false; return; }
         const cur = itemData.get(b); if (!cur) return;
         const wasActive = !!(b._wasActive || (cur.wins.length === 1 && cur.wins[0].active));
         b._wasActive = false;

@@ -2575,6 +2575,16 @@ class Server:
             self.store.config["dock_pins"] = pins
             self.store.save_config()
             self._notify_cfg()
+        elif a == "pins_order":
+            # la barra manda el orden nuevo de los anclados (por su ruta) tras arrastrar uno
+            orden = [str(x) for x in (d.get("order") or []) if isinstance(x, str)][:200]
+            pins = self.dock_pins()
+            pos = {ruta: i for i, ruta in enumerate(orden)}
+            nuevos = sorted(pins, key=lambda p: pos.get(str(p.get("path") or ""), len(orden) + pins.index(p)))
+            if [p.get("path") for p in nuevos] != [p.get("path") for p in pins]:
+                self.store.config["dock_pins"] = nuevos
+                self.store.save_config()
+                self._notify_cfg()
         elif a == "unpin":
             self.store.config["dock_pins"] = [p for p in self.dock_pins()
                                               if p.get("path") != d.get("path") and p.get("exe") != d.get("path")]
