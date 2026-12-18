@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use windows::core::{w, Interface, Result, HSTRING, PCWSTR};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -75,25 +76,35 @@ pub fn acento_acrilico(hwnd: HWND, tinte: u32) {
     }
 }
 
-#[allow(dead_code)]
-pub struct Lienzo {
-    _d3d: ID3D11Device,
-    cadena: IDXGISwapChain1,
+/// Lo que comparten todas las ventanas de un proceso: un solo dispositivo de gráficos (Direct3D,
+/// Direct2D, DirectComposition), las fuentes y los iconos ya subidos a la GPU. Cada ventana nueva
+/// solo añade su cadena de intercambio, unos pocos MB, en vez de otro dispositivo entero (~40 MB).
+pub struct Motor {
+    d3d: ID3D11Device,
+    fabrica_dxgi: IDXGIFactory2,
     ctx: ID2D1DeviceContext,
     dcomp: IDCompositionDevice,
-    _destino: IDCompositionTarget,
-    _visual: IDCompositionVisual,
     dwrite: IDWriteFactory,
     wic: IWICImagingFactory,
     pincel: ID2D1SolidColorBrush,
     formatos: RefCell<HashMap<(u32, u32, u8), IDWriteTextFormat>>,
     imagenes: RefCell<HashMap<String, Option<ID2D1Bitmap1>>>,
-    pub ancho: u32,
-    pub alto: u32,
 }
 
-impl Lienzo {
-    pub fn nuevo(hwnd: HWND, ancho: u32, alto: u32) -> Result<Lienzo> {
+thread_local! {
+    static MOTOR: RefCell<Option<Rc<Motor>>> = const { RefCell::new(None) };
+}
+
+impl Motor {
+    /// El motor del hilo de ventanas; se crea la primera vez que se pide.
+    pub fn del_hilo() -> Result<Rc<Motor>> {
+        if let Some(m) = MOTOR.with(|c| c.borrow().clone()) { return Ok(m); }
+        let m = Rc::new(Motor::crear()?);
+        MOTOR.with(|c| *c.borrow_mut() = Some(m.clone()));
+        Ok(m)
+    }
+
+    fn crear() -> Result<Motor> {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let mut d3d: Option<ID3D11Device> = None;
@@ -105,6 +116,37 @@ impl Lienzo {
             let d3d = d3d.unwrap();
             let dxgi_dev: IDXGIDevice = d3d.cast()?;
             let fabrica_dxgi: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+            let opciones = D2D1_FACTORY_OPTIONS::default();
+            let f2d: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, Some(&opciones))?;
+            let dev2d = f2d.CreateDevice(&dxgi_dev)?;
+            let ctx = dev2d.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            ctx.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let dcomp: IDCompositionDevice = DCompositionCreateDevice(&dxgi_dev)?;
+            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let pincel = ctx.CreateSolidColorBrush(&Color(1.0, 1.0, 1.0, 1.0).d2d(), None)?;
+            Ok(Motor { d3d, fabrica_dxgi, ctx, dcomp, dwrite, wic, pincel, formatos: RefCell::new(HashMap::new()), imagenes: RefCell::new(HashMap::new()) })
+        }
+    }
+}
+
+/// Una ventana donde pintar, sobre el motor compartido del hilo.
+pub struct Lienzo {
+    m: Rc<Motor>,
+    cadena: IDXGISwapChain1,
+    _destino: IDCompositionTarget,
+    _visual: IDCompositionVisual,
+    objetivo: RefCell<Option<ID2D1Bitmap1>>,
+    #[allow(dead_code)]
+    pub ancho: u32,
+    #[allow(dead_code)]
+    pub alto: u32,
+}
+
+impl Lienzo {
+    pub fn nuevo(hwnd: HWND, ancho: u32, alto: u32) -> Result<Lienzo> {
+        let m = Motor::del_hilo()?;
+        unsafe {
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: ancho.max(1),
                 Height: alto.max(1),
@@ -116,28 +158,13 @@ impl Lienzo {
                 AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
                 ..Default::default()
             };
-            let cadena = fabrica_dxgi.CreateSwapChainForComposition(&d3d, &desc, None)?;
-
-            let opciones = D2D1_FACTORY_OPTIONS::default();
-            let f2d: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, Some(&opciones))?;
-            let dev2d = f2d.CreateDevice(&dxgi_dev)?;
-            let ctx = dev2d.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
-            ctx.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-
-            let dcomp: IDCompositionDevice = DCompositionCreateDevice(&dxgi_dev)?;
-            let destino = dcomp.CreateTargetForHwnd(hwnd, true)?;
-            let visual = dcomp.CreateVisual()?;
+            let cadena = m.fabrica_dxgi.CreateSwapChainForComposition(&m.d3d, &desc, None)?;
+            let destino = m.dcomp.CreateTargetForHwnd(hwnd, true)?;
+            let visual = m.dcomp.CreateVisual()?;
             visual.SetContent(&cadena)?;
             destino.SetRoot(&visual)?;
-            dcomp.Commit()?;
-
-            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-            let pincel = ctx.CreateSolidColorBrush(&Color(1.0, 1.0, 1.0, 1.0).d2d(), None)?;
-            let l = Lienzo {
-                _d3d: d3d, cadena, ctx, dcomp, _destino: destino, _visual: visual, dwrite, wic, pincel,
-                formatos: RefCell::new(HashMap::new()), imagenes: RefCell::new(HashMap::new()), ancho, alto,
-            };
+            m.dcomp.Commit()?;
+            let l = Lienzo { m, cadena, _destino: destino, _visual: visual, objetivo: RefCell::new(None), ancho, alto };
             l.atar()?;
             Ok(l)
         }
@@ -153,8 +180,7 @@ impl Lienzo {
                 bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
                 ..Default::default()
             };
-            let bmp = self.ctx.CreateBitmapFromDxgiSurface(&sup, Some(&props))?;
-            self.ctx.SetTarget(&bmp);
+            *self.objetivo.borrow_mut() = Some(self.m.ctx.CreateBitmapFromDxgiSurface(&sup, Some(&props))?);
         }
         Ok(())
     }
@@ -163,7 +189,8 @@ impl Lienzo {
     pub fn redimensionar(&mut self, ancho: u32, alto: u32) -> Result<()> {
         if ancho == self.ancho && alto == self.alto { return Ok(()); }
         unsafe {
-            self.ctx.SetTarget(None);
+            self.m.ctx.SetTarget(None);
+            *self.objetivo.borrow_mut() = None;
             self.cadena.ResizeBuffers(0, ancho.max(1), alto.max(1), DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))?;
         }
         self.ancho = ancho;
@@ -174,27 +201,28 @@ impl Lienzo {
     /// Pinta un fotograma: borra a transparente, llama a `f` y lo presenta.
     pub fn fotograma(&self, f: impl FnOnce(&Lienzo)) {
         unsafe {
-            self.ctx.BeginDraw();
-            self.ctx.SetTransform(&Matrix3x2::identity());
-            self.ctx.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+            if let Some(o) = self.objetivo.borrow().as_ref() { self.m.ctx.SetTarget(o); }
+            self.m.ctx.BeginDraw();
+            self.m.ctx.SetTransform(&Matrix3x2::identity());
+            self.m.ctx.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
             f(self);
-            let _ = self.ctx.EndDraw(None, None);
+            let _ = self.m.ctx.EndDraw(None, None);
             let _ = self.cadena.Present(1, DXGI_PRESENT(0));
-            let _ = self.dcomp.Commit();
+            let _ = self.m.dcomp.Commit();
         }
     }
 
     fn pincel(&self, c: Color) -> &ID2D1SolidColorBrush {
-        unsafe { self.pincel.SetColor(&c.d2d()); }
-        &self.pincel
+        unsafe { self.m.pincel.SetColor(&c.d2d()); }
+        &self.m.pincel
     }
 
     pub fn desplazar(&self, dx: f32, dy: f32) {
-        unsafe { self.ctx.SetTransform(&Matrix3x2::translation(dx, dy)); }
+        unsafe { self.m.ctx.SetTransform(&Matrix3x2::translation(dx, dy)); }
     }
 
-    pub fn recortar(&self, r: D2D_RECT_F) { unsafe { self.ctx.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED); } }
-    pub fn fin_recorte(&self) { unsafe { self.ctx.PopAxisAlignedClip(); } }
+    pub fn recortar(&self, r: D2D_RECT_F) { unsafe { self.m.ctx.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED); } }
+    pub fn fin_recorte(&self) { unsafe { self.m.ctx.PopAxisAlignedClip(); } }
 
     /// Todo lo que se pinte hasta `fin_capa` sale con esa opacidad (para fundidos).
     pub fn capa(&self, opacidad: f32) {
@@ -206,38 +234,38 @@ impl Lienzo {
                 opacity: opacidad.clamp(0.0, 1.0),
                 ..Default::default()
             };
-            self.ctx.PushLayer(&p, None);
+            self.m.ctx.PushLayer(&p, None);
         }
     }
-    pub fn fin_capa(&self) { unsafe { self.ctx.PopLayer(); } }
+    pub fn fin_capa(&self) { unsafe { self.m.ctx.PopLayer(); } }
 
     pub fn caja(&self, r: D2D_RECT_F, radio: f32, relleno: Color) {
         if relleno.3 <= 0.0 { return; }
         let rr = D2D1_ROUNDED_RECT { rect: r, radiusX: radio, radiusY: radio };
-        unsafe { self.ctx.FillRoundedRectangle(&rr, self.pincel(relleno)); }
+        unsafe { self.m.ctx.FillRoundedRectangle(&rr, self.pincel(relleno)); }
     }
 
     pub fn borde(&self, r: D2D_RECT_F, radio: f32, color: Color, grosor: f32) {
         let m = grosor / 2.0;
         let r = D2D_RECT_F { left: r.left + m, top: r.top + m, right: r.right - m, bottom: r.bottom - m };
         let rr = D2D1_ROUNDED_RECT { rect: r, radiusX: radio, radiusY: radio };
-        unsafe { self.ctx.DrawRoundedRectangle(&rr, self.pincel(color), grosor, None); }
+        unsafe { self.m.ctx.DrawRoundedRectangle(&rr, self.pincel(color), grosor, None); }
     }
 
     pub fn circulo(&self, cx: f32, cy: f32, radio: f32, relleno: Color) {
         let e = D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: radio, radiusY: radio };
-        unsafe { self.ctx.FillEllipse(&e, self.pincel(relleno)); }
+        unsafe { self.m.ctx.FillEllipse(&e, self.pincel(relleno)); }
     }
 
     pub fn linea(&self, x1: f32, y1: f32, x2: f32, y2: f32, color: Color, grosor: f32) {
-        unsafe { self.ctx.DrawLine(Vector2 { X: x1, Y: y1 }, Vector2 { X: x2, Y: y2 }, self.pincel(color), grosor, None); }
+        unsafe { self.m.ctx.DrawLine(Vector2 { X: x1, Y: y1 }, Vector2 { X: x2, Y: y2 }, self.pincel(color), grosor, None); }
     }
 
     fn formato(&self, fuente: &str, tam: f32, peso: u32, alinear: Alinear) -> Option<IDWriteTextFormat> {
         let clave = ((tam * 10.0) as u32, peso + if fuente.starts_with("Segoe Fluent") { 100000 } else { 0 }, alinear as u8);
-        if let Some(f) = self.formatos.borrow().get(&clave) { return Some(f.clone()); }
+        if let Some(f) = self.m.formatos.borrow().get(&clave) { return Some(f.clone()); }
         let f = unsafe {
-            self.dwrite.CreateTextFormat(&HSTRING::from(fuente), None, DWRITE_FONT_WEIGHT(peso as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, tam, w!("es-es")).ok()?
+            self.m.dwrite.CreateTextFormat(&HSTRING::from(fuente), None, DWRITE_FONT_WEIGHT(peso as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, tam, w!("es-es")).ok()?
         };
         unsafe {
             let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -245,13 +273,13 @@ impl Lienzo {
             let _ = f.SetTextAlignment(match alinear { Alinear::Izq => DWRITE_TEXT_ALIGNMENT_LEADING, Alinear::Centro => DWRITE_TEXT_ALIGNMENT_CENTER, Alinear::Der => DWRITE_TEXT_ALIGNMENT_TRAILING });
             // «…» al final si no cabe
             let signo = HSTRING::from("…");
-            if let Ok(fondo) = self.dwrite.CreateEllipsisTrimmingSign(&f) {
+            if let Ok(fondo) = self.m.dwrite.CreateEllipsisTrimmingSign(&f) {
                 let t = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 };
                 let _ = f.SetTrimming(&t, &fondo);
             }
             let _ = signo;
         }
-        self.formatos.borrow_mut().insert(clave, f.clone());
+        self.m.formatos.borrow_mut().insert(clave, f.clone());
         Some(f)
     }
 
@@ -269,7 +297,7 @@ impl Lienzo {
         if s.is_empty() || color.3 <= 0.0 { return; }
         let Some(f) = self.formato(fuente, tam, peso, alinear) else { return };
         let u: Vec<u16> = s.encode_utf16().collect();
-        unsafe { self.ctx.DrawText(&u, &f, &r, self.pincel(color), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL); }
+        unsafe { self.m.ctx.DrawText(&u, &f, &r, self.pincel(color), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL); }
     }
 
     /// Ancho que ocupa un texto (para el cursor del buscador).
@@ -277,7 +305,7 @@ impl Lienzo {
         let Some(f) = self.formato("Segoe UI Variable Text", tam, peso, Alinear::Izq) else { return 0.0 };
         let u: Vec<u16> = s.encode_utf16().collect();
         unsafe {
-            let Ok(lay) = self.dwrite.CreateTextLayout(&u, &f, 4000.0, 100.0) else { return 0.0 };
+            let Ok(lay) = self.m.dwrite.CreateTextLayout(&u, &f, 4000.0, 100.0) else { return 0.0 };
             let mut m = DWRITE_TEXT_METRICS::default();
             if lay.GetMetrics(&mut m).is_ok() { m.widthIncludingTrailingWhitespace } else { 0.0 }
         }
@@ -285,19 +313,19 @@ impl Lienzo {
 
     fn bitmap_de_wic(&self, fuente: &IWICBitmapSource) -> Option<ID2D1Bitmap1> {
         unsafe {
-            let conv = self.wic.CreateFormatConverter().ok()?;
+            let conv = self.m.wic.CreateFormatConverter().ok()?;
             conv.Initialize(fuente, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeMedianCut).ok()?;
-            self.ctx.CreateBitmapFromWicBitmap(&conv, None).ok()
+            self.m.ctx.CreateBitmapFromWicBitmap(&conv, None).ok()
         }
     }
 
     /// Icono de una app: un PNG (las de la Tienda) o el HICON de un exe/acceso directo.
     /// Se guarda en memoria de vídeo la primera vez; las siguientes es gratis.
     pub fn icono(&self, clave: &str, cargar_hicon: impl FnOnce() -> isize) -> Option<ID2D1Bitmap1> {
-        if let Some(b) = self.imagenes.borrow().get(clave) { return b.clone(); }
+        if let Some(b) = self.m.imagenes.borrow().get(clave) { return b.clone(); }
         let b = unsafe {
             if clave.to_lowercase().ends_with(".png") {
-                self.wic
+                self.m.wic
                     .CreateDecoderFromFilename(&HSTRING::from(clave), None, GENERIC_READ_ACCESS, WICDecodeMetadataCacheOnDemand)
                     .ok()
                     .and_then(|d| d.GetFrame(0).ok())
@@ -305,17 +333,17 @@ impl Lienzo {
             } else {
                 let h = cargar_hicon();
                 if h == 0 { None } else {
-                    self.wic.CreateBitmapFromHICON(HICON(h as *mut _)).ok().and_then(|b| self.bitmap_de_wic(&b.cast().ok()?))
+                    self.m.wic.CreateBitmapFromHICON(HICON(h as *mut _)).ok().and_then(|b| self.bitmap_de_wic(&b.cast().ok()?))
                 }
             }
         };
-        self.imagenes.borrow_mut().insert(clave.to_string(), b.clone());
+        self.m.imagenes.borrow_mut().insert(clave.to_string(), b.clone());
         b
     }
 
     pub fn imagen(&self, b: &ID2D1Bitmap1, r: D2D_RECT_F, opacidad: f32) {
         unsafe {
-            self.ctx.DrawBitmap(b, Some(&r), opacidad, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+            self.m.ctx.DrawBitmap(b, Some(&r), opacidad, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
         }
     }
 }

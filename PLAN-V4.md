@@ -40,6 +40,7 @@
 
 Ahora cada ventana Rust carga su propio Direct3D (~45 MB cada una). Juntas en un proceso comparten un solo dispositivo.
 
+- [x] Motor compartido por hilo (`Motor::del_hilo`): cada ventana nueva solo añade su cadena de intercambio.
 - [ ] `nega-nucleo --ui`: un proceso con un hilo de ventanas que hospeda menú, isla y barra, con un solo `Lienzo` compartido (mismo dispositivo D3D/D2D y una cadena de intercambio por ventana).
 - [ ] Protocolo por stdin/stdout con Electron/Python: `menu alternar …`, `isla …`, `barra …`.
 - [ ] Animaciones de ventana comunes: muelle (*spring*) en lugar de curvas fijas, para que se sientan naturales.
@@ -103,3 +104,4 @@ Es una WebView que muestra `web/phone` servida por el PC.
   - prueba real dentro de Nega;
   - doble clic arreglado;
   - motor Direct2D y menú nuevo con acrílico (fase 0 terminada).
+- 18-12 mediodía: plan V4 escrito; motor partido en Motor (compartido) + Lienzo (por ventana); menú sigue igual (49 MB).
