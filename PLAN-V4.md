@@ -111,3 +111,4 @@ Es una WebView que muestra `web/phone` servida por el PC.
   - doble clic arreglado;
   - motor Direct2D y menú nuevo con acrílico (fase 0 terminada).
 - 18-12 mediodía: plan V4 escrito; motor partido en Motor (compartido) + Lienzo (por ventana); menú sigue igual (49 MB).
+- 18-12 tarde: Don prueba la copia de trabajo; arreglos (estrellitas, enlace de clave IA, iconos .url de Steam, foco del buscador, segundo zoom de la isla). Publicada la 1.3.18 en GitHub (main + v1.3.18 + instalador). OJO: el instalador y la actualización NO llevan nega-nucleo.exe (nucleo/target está en .gitignore): los amigos usan el menú HTML. Empaquetar el exe es tarea de la fase 7.
