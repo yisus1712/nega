@@ -1019,7 +1019,12 @@ function pinPointer(ev, ax) {
   return ax === "x" ? (ev.clientX - r.left) * (apps.offsetWidth / (r.width || 1))
                     : (ev.clientY - r.top) * (apps.offsetHeight / (r.height || 1));
 }
-function pinSiblings() { return [...$("#apps").children].filter((x) => (x.dataset.k || "").startsWith("P:")); }
+/* Se mueve dentro de su grupo: anclados entre anclados y apps abiertas entre abiertas (las
+   ancladas van siempre delante, como en la barra de Windows). */
+function pinSiblings() {
+  const kind = pinDrag ? (pinDrag.b.dataset.k || "").slice(0, 2) : "P:";
+  return [...$("#apps").children].filter((x) => (x.dataset.k || "").startsWith(kind));
+}
 function pinHoldStart(b, e) {
   /* Empieza a mover si se deja pulsado 350 ms o si se arrastra más de 8 px a lo largo de la barra
      (así vale también pulsar y arrastrar sin esperar). Moverse en la otra dirección lo cancela. */
@@ -1093,9 +1098,16 @@ function pinEnd() {
   d.b.style.translate = "0px 0px";
   setTimeout(() => { d.b.style.transition = ""; d.b._noClick = false; }, 220);
   if (!d.moved) return;
-  const order = pinSiblings().map((x) => x.dataset.k.slice(2));
+  const kind = (d.b.dataset.k || "").slice(0, 2);
+  const grupo = [...$("#apps").children].filter((x) => (x.dataset.k || "").startsWith(kind)).map((x) => x.dataset.k.slice(2));
   sig = "";   // que el próximo repintado respete el orden nuevo
-  act({ a: "pins_order", order }).then(poll1);
+  if (kind === "P:") { act({ a: "pins_order", order: grupo }).then(poll1); return; }
+  // apps abiertas sin anclar: su orden vive en la barra (groupOrder); se reparten los mismos
+  // números en el orden nuevo
+  const claves = grupo.filter((k) => groupOrder.has(k));
+  const nums = claves.map((k) => groupOrder.get(k)).sort((a, b) => a - b);
+  claves.forEach((k, i) => groupOrder.set(k, nums[i]));
+  render();
 }
 
 async function render() {
@@ -1146,7 +1158,7 @@ async function render() {
       b.onpointerdown = (e) => {
         const cur = itemData.get(b);
         b._wasActive = !!(cur && cur.wins.length === 1 && cur.wins[0].active);
-        if (e.button === 0 && cur && cur.pinned) pinHoldStart(b, e);
+        if (e.button === 0 && cur) pinHoldStart(b, e);
       };
       b.onclick = () => {
         if (b._noClick) { b._noClick = false; return; }
