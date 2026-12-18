@@ -183,6 +183,7 @@ $("#user").onclick = () => { host.hideStart(); act({ a: "key", k: "win+i" }); };
 async function load(retries = 2) {
   try { D = await fetch("/api/local/startapps").then((r) => r.json()); } catch {}
   $("#uname").textContent = D.user || ""; $("#av").textContent = (D.user || "?")[0].toUpperCase();
+  if (D.avatar) { const av = $("#av"); av.textContent = ""; av.style.background = `center/cover no-repeat url('${D.avatar}?t=${Date.now() >> 16}')`; }
   render();
   if ((!D.apps || !D.apps.length) && retries > 0) setTimeout(() => load(retries - 1), 1200);
 }

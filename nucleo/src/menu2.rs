@@ -19,7 +19,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::d2d::{rect, Alinear, Color, Lienzo};
-use crate::menu::{self, ACCENT, APPS_REAL, PINNED_REAL, PUERTO_REAL, RECENT_REAL, THEME, USUARIO_REAL};
+use crate::menu::{self, ACCENT, AVATAR_REAL, APPS_REAL, PINNED_REAL, PUERTO_REAL, RECENT_REAL, THEME, USUARIO_REAL};
 
 type App = (String, String, String); // (nombre, id, icono)
 
@@ -363,9 +363,15 @@ fn pintar(e: &mut Estado) {
         let z_user = Zona::Boton("settings");
         let bu = br(&z_user);
         if bu > 0.0 { l.caja(r_user, 8.0, p.hover.alfa(bu)); }
-        l.circulo(48.0, yp + 34.0, 15.0, p.acento);
-        let ini = usuario.chars().next().unwrap_or('U').to_uppercase().to_string();
-        l.texto(&ini, rect(33.0, yp + 19.0, 30.0, 30.0), 13.0, 700, Color::rgb(16, 18, 24), Alinear::Centro);
+        let foto = AVATAR_REAL.lock().unwrap().clone();
+        let bmp = if foto.is_empty() { None } else { l.icono(&foto, || 0) };
+        if let Some(b) = bmp {
+            l.imagen_redonda(&b, 48.0, yp + 34.0, 15.0);
+        } else {
+            l.circulo(48.0, yp + 34.0, 15.0, p.acento);
+            let ini = usuario.chars().next().unwrap_or('U').to_uppercase().to_string();
+            l.texto(&ini, rect(33.0, yp + 19.0, 30.0, 30.0), 13.0, 700, Color::rgb(16, 18, 24), Alinear::Centro);
+        }
         l.texto(if usuario.is_empty() { "usuario" } else { &usuario }, rect(72.0, yp + 14.0, 140.0, 40.0), 13.0, 500, p.texto2, Alinear::Izq);
         zonas.push((r_user, z_user));
 

@@ -519,6 +519,8 @@ fn terminar(h: HWND) -> ! {
 // ---------- menu real ----------
 pub(crate) static APPS_REAL: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
 pub(crate) static USUARIO_REAL: Mutex<String> = Mutex::new(String::new());
+/// Foto de la cuenta de Windows (ruta a un .jpg/.png), vacía si no tiene.
+pub(crate) static AVATAR_REAL: Mutex<String> = Mutex::new(String::new());
 static BUSQUEDA: Mutex<String> = Mutex::new(String::new());
 static SELECCION: Mutex<usize> = Mutex::new(0);
 pub(crate) static PUERTO_REAL: Mutex<u16> = Mutex::new(8765);
@@ -1399,6 +1401,7 @@ pub fn recargar_apps() {
             *PINNED_REAL.lock().unwrap() = pinned;
             *RECENT_REAL.lock().unwrap() = recent;
             *USUARIO_REAL.lock().unwrap() = user;
+            *AVATAR_REAL.lock().unwrap() = extraer_cadena_objeto(&body, "avatarPath");
             if !theme.is_empty() { *THEME.lock().unwrap() = theme; }
             if !accent.is_empty() { *ACCENT.lock().unwrap() = accent; }
         }

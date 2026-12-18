@@ -154,6 +154,58 @@ def _file_response(path, inline=False):
         "Cache-Control": "no-store"})
 
 
+
+_FOTO_CUENTA = {"t": 0.0, "ruta": ""}
+
+
+def _foto_cuenta() -> str:
+    """Ruta de la foto de perfil de la cuenta de Windows ("" si no tiene). Windows la guarda en
+    HKLM\\...\\AccountPicture\\Users\\<SID> en varios tamaños; se usa la de 192 px (o la mayor que haya).
+    Se recalcula cada minuto por si el usuario la cambia."""
+    now = time.time()
+    if now - _FOTO_CUENTA["t"] < 60:
+        return _FOTO_CUENTA["ruta"]
+    ruta = ""
+    try:
+        import ctypes
+        import winreg
+        from ctypes import wintypes
+        adv, k32 = ctypes.windll.advapi32, ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        adv.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+        adv.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        adv.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+        k32.LocalFree.argtypes = [ctypes.c_void_p]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        tok = wintypes.HANDLE()
+        if adv.OpenProcessToken(k32.GetCurrentProcess(), 0x0008, ctypes.byref(tok)):
+            try:
+                n = wintypes.DWORD()
+                adv.GetTokenInformation(tok, 1, None, 0, ctypes.byref(n))
+                buf = ctypes.create_string_buffer(n.value)
+                if adv.GetTokenInformation(tok, 1, buf, n, ctypes.byref(n)):
+                    psid = ctypes.cast(buf, ctypes.POINTER(ctypes.c_void_p))[0]
+                    txt = wintypes.LPWSTR()
+                    if adv.ConvertSidToStringSidW(ctypes.c_void_p(psid), ctypes.byref(txt)):
+                        sid = txt.value
+                        k32.LocalFree(ctypes.cast(txt, ctypes.c_void_p))
+                        clave = r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users" + "\\" + sid
+                        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, clave) as k:
+                            for nombre in ("Image192", "Image208", "Image240", "Image448", "Image96", "Image64"):
+                                try:
+                                    v = winreg.QueryValueEx(k, nombre)[0]
+                                except OSError:
+                                    continue
+                                if v and os.path.isfile(v):
+                                    ruta = v
+                                    break
+            finally:
+                k32.CloseHandle(tok)
+    except Exception:
+        ruta = ""
+    _FOTO_CUENTA.update(t=now, ruta=ruta)
+    return ruta
+
 class Server:
     def __init__(self):
         self.store = Store()
@@ -461,8 +513,18 @@ class Server:
         recent = [by_id[i] for i, _ in sorted(usage.items(), key=lambda kv: -kv[1]) if i in by_id][:6]
         return web.json_response({"apps": apps, "pinned": pinned, "recent": recent,
                                   "user": os.environ.get("USERNAME", ""),
+                                  "avatar": "/api/local/avatar" if _foto_cuenta() else "",
+                                  "avatarPath": _foto_cuenta(),
                                   "theme": cfg.get("theme", "negro"),
                                   "accent": cfg.get("accent", "#eef3f8")})
+
+    async def local_avatar(self, req):
+        """La foto de la cuenta de Windows (la del inicio de sesión) para el menú de Inicio."""
+        self.local_only(req)
+        ruta = _foto_cuenta()
+        if not ruta:
+            raise web.HTTPNotFound()
+        return web.FileResponse(ruta, headers={"Cache-Control": "no-cache"})
 
     async def page_ajustes(self, req):
         self.local_only(req)
@@ -3407,6 +3469,7 @@ class Server:
         r.add_post("/api/wol", self.api_wol)
         r.add_get("/start", self.page_start)
         r.add_get("/api/local/startapps", self.local_startapps)
+        r.add_get("/api/local/avatar", self.local_avatar)
         r.add_static("/dock-static/", WEB / "dock")
         r.add_get("/api/local/dock", self.local_dock)
         r.add_get("/api/local/dock_edge", self.local_dock_edge)

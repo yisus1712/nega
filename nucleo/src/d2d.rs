@@ -324,7 +324,8 @@ impl Lienzo {
     pub fn icono(&self, clave: &str, cargar_hicon: impl FnOnce() -> isize) -> Option<ID2D1Bitmap1> {
         if let Some(b) = self.m.imagenes.borrow().get(clave) { return b.clone(); }
         let b = unsafe {
-            if clave.to_lowercase().ends_with(".png") {
+            let bajo = clave.to_lowercase();
+            if bajo.ends_with(".png") || bajo.ends_with(".jpg") || bajo.ends_with(".jpeg") || bajo.ends_with(".bmp") {
                 self.m.wic
                     .CreateDecoderFromFilename(&HSTRING::from(clave), None, GENERIC_READ_ACCESS, WICDecodeMetadataCacheOnDemand)
                     .ok()
@@ -339,6 +340,28 @@ impl Lienzo {
         };
         self.m.imagenes.borrow_mut().insert(clave.to_string(), b.clone());
         b
+    }
+
+    /// Imagen recortada en círculo (fotos de perfil).
+    pub fn imagen_redonda(&self, b: &ID2D1Bitmap1, cx: f32, cy: f32, radio: f32) {
+        unsafe {
+            let Ok(f) = self.m.ctx.GetFactory() else { return };
+            let e = D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: radio, radiusY: radio };
+            let Ok(geo) = f.CreateEllipseGeometry(&e) else { return };
+            let p = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: D2D_RECT_F { left: -1e6, top: -1e6, right: 1e6, bottom: 1e6 },
+                geometricMask: std::mem::ManuallyDrop::new(Some(geo.cast().unwrap())),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.0,
+                ..Default::default()
+            };
+            self.m.ctx.PushLayer(&p, None);
+            let r = D2D_RECT_F { left: cx - radio, top: cy - radio, right: cx + radio, bottom: cy + radio };
+            self.m.ctx.DrawBitmap(b, Some(&r), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+            self.m.ctx.PopLayer();
+            std::mem::ManuallyDrop::drop(&mut { p }.geometricMask);
+        }
     }
 
     pub fn imagen(&self, b: &ID2D1Bitmap1, r: D2D_RECT_F, opacidad: f32) {
