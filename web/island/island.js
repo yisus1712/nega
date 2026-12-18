@@ -347,9 +347,17 @@ function resolveIslandShape(isOpenNow, toastLive) {
   if (isWin) return { mode: S.shapeWindowed || baseMode, slim: false, hideMax: false };
   return { mode: S.shapeIdle || baseMode, slim: false, hideMax: false };
 }
+/* La escala (abierta y cerrada son distintas en Ajustes) se pone en el mismo instante que el
+   tamaño. Antes la ponía el siguiente sondeo, hasta 0,7-2,6 s después, y la isla hacía un segundo
+   «zoom» raro al rato de abrirse o cerrarse. */
+function applyScale() {
+  const sc = (open ? (S.islandOpenScale || 100) : (S.islandScale || 100)) / 100;
+  if (island.style.getPropertyValue("--scale") !== String(sc)) island.style.setProperty("--scale", sc);
+}
 function setOpen(v, forcedTab) {
   if (open === v && !forcedTab) return;
   open = v;
+  applyScale();
   if (v) {
     const t = forcedTab || pickOpenTab();
     const sh = resolveIslandShape(true, false);
@@ -767,8 +775,7 @@ function apply() {
   if (S.idleShow === "time_weather" && S.weatherCity && !weather) loadWeather();
   const fb = $("#r-quick button[data-focus]");
   if (fb) { const fm = S.focusMin || 25; fb.dataset.m = String(fm); fb.textContent = "Enfoque " + fm; }
-  const sc = (open ? (S.islandOpenScale || 100) : (S.islandScale || 100)) / 100;
-  island.style.setProperty("--scale", sc);
+  applyScale();
   island.style.setProperty("--corner", (S.cornerScale || 100) / 100);
   // reglas por app y pantalla completa
   const fgExe = (S.fgExe || "").toLowerCase();

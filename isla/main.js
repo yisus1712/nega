@@ -65,6 +65,11 @@ const baseWebPrefs = (extra = {}) => ({
 });
 if (process.argv.includes("--cpu")) app.disableHardwareAcceleration();
 app.commandLine.appendSwitch("js-flags", "--max-old-space-size=512");
+// Solo para medir y depurar (NEGA_DEPURAR=puerto): abre el depurador de Chromium en 127.0.0.1.
+if (/^\d{4,5}$/.test(process.env.NEGA_DEPURAR || "")) {
+  app.commandLine.appendSwitch("remote-debugging-port", process.env.NEGA_DEPURAR);
+  app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+}
 app.commandLine.appendSwitch("disable-features", "BackForwardCache,Translate,OptimizationHints,MediaRouter");
 // OJO: no poner --process-per-site (ver la cabecera del archivo). Ahorra ~150 MB compartiendo un
 // proceso de render entre isla, barra y menú, pero en Windows la segunda ventana transparente se
