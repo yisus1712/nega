@@ -661,8 +661,12 @@ pub fn json_texto(s: &str) -> String {
 fn accion_async(cuerpo: String) {
     let puerto = *PUERTO_REAL.lock().unwrap();
     std::thread::spawn(move || {
-        if let Some(mut sesion) = http::Sesion::nueva(puerto) {
-            let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
+        match http::Sesion::nueva(puerto) {
+            Some(mut sesion) => {
+                let r = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
+                registro(&format!("accion {cuerpo} -> {}", r));
+            }
+            None => registro(&format!("accion {cuerpo} -> sin conexión")),
         }
     });
 }
@@ -1360,7 +1364,9 @@ unsafe extern "system" fn hook_proc(code: i32, w: usize, l: isize) -> isize {
         let pt_x = *(l as *const i32);
         let pt_y = *((l as *const i32).add(1));
         let h = *HWND_MENU.lock().unwrap();
-        if h != 0 && IsWindowVisible(h) != 0 {
+        // recién abierto: es el segundo clic de un doble clic en Inicio, no un clic fuera
+        let recien = MOSTRADO_EN.lock().unwrap().map(|t| t.elapsed() < Duration::from_millis(DOBLE_CLIC_MS)).unwrap_or(false);
+        if h != 0 && IsWindowVisible(h) != 0 && !recien {
             let mut r: win::RECT = std::mem::zeroed();
             if unsafe { GetWindowRect(h, &mut r) } != 0 {
                 if pt_x < r.left || pt_x > r.right || pt_y < r.top || pt_y > r.bottom {
@@ -1507,6 +1513,8 @@ static OCULTO_EN: Mutex<Option<Instant>> = Mutex::new(None);
 static GANCHO: Mutex<isize> = Mutex::new(0);
 static MOSTRADO_EN: Mutex<Option<Instant>> = Mutex::new(None);
 const WM_ACTIVATE_MENU: u32 = 0x0006;
+/// Lo que dura un doble clic: el segundo clic en Inicio dentro de este tiempo no cierra el menú.
+const DOBLE_CLIC_MS: u64 = 450;
 
 #[link(name = "user32")]
 extern "system" {
@@ -1528,6 +1536,7 @@ extern "system" {
 /// Cierra el menú: en modo residente lo esconde y deja todo listo para la próxima vez; en el modo
 /// de prueba (`--menu`) destruye la ventana como antes.
 fn cerrar_menu(h: HWND) {
+    registro("cerrar_menu");
     if !*VIVO.lock().unwrap() {
         unsafe { DestroyWindow(h); }
         return;
@@ -1549,6 +1558,7 @@ fn cerrar_menu(h: HWND) {
 }
 
 fn mostrar_menu(h: HWND, x: i32, y: i32, ancho_v: i32, alto_v: i32) {
+    registro("mostrar_menu");
     *MOSTRADO_EN.lock().unwrap() = Some(Instant::now());
     unsafe {
         let region = CreateRoundRectRgn(0, 0, ancho_v + 1, alto_v + 1, 44, 44);
@@ -1585,6 +1595,22 @@ fn numeros(partes: &[&str]) -> Option<(i32, i32, i32, i32)> {
     if n.len() == 4 && n[2] > 100 && n[3] > 100 { Some((n[0], n[1], n[2], n[3])) } else { None }
 }
 
+/// Con NEGA_MENU_LOG=ruta, apunta lo que pasa (para depurar sin consola).
+fn registro(t: &str) {
+    // o, sin variable, si ya existe %TEMP%\\nega-menu.log (se crea a mano para depurar)
+    let ruta = std::env::var("NEGA_MENU_LOG").ok().or_else(|| {
+        let r = std::env::temp_dir().join("nega-menu.log");
+        if r.exists() { Some(r.to_string_lossy().into_owned()) } else { None }
+    });
+    if let Some(ruta) = ruta {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(ruta) {
+            let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() % 100000).unwrap_or(0);
+            let _ = writeln!(f, "{ms:>6} {t}");
+        }
+    }
+}
+
 fn atender_ordenes(h: HWND) {
     let ordenes: Vec<String> = std::mem::take(&mut *ORDENES.lock().unwrap());
     for orden in ordenes {
@@ -1592,7 +1618,9 @@ fn atender_ordenes(h: HWND) {
         match partes.first().copied().unwrap_or("") {
             "alternar" => {
                 if unsafe { IsWindowVisible(h) } != 0 {
-                    cerrar_menu(h);
+                    // un doble clic en Inicio deja el menú abierto (antes se abría y se cerraba al momento)
+                    let recien = MOSTRADO_EN.lock().unwrap().map(|t| t.elapsed() < Duration::from_millis(DOBLE_CLIC_MS)).unwrap_or(false);
+                    if !recien { cerrar_menu(h); }
                 } else {
                     // El clic en el botón de Inicio que acaba de cerrar el menú (por clic fuera) no
                     // debe volver a abrirlo.
@@ -1673,6 +1701,7 @@ pub fn vivo(puerto: u16) -> ! {
             let Ok(l) = linea else { break };
             let l = l.trim().to_string();
             if l.is_empty() { continue; }
+            registro(&format!("orden {l}"));
             ORDENES.lock().unwrap().push(l);
             unsafe { PostMessageW(h, WM_APP_ORDEN, 0, 0); }
         }
