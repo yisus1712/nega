@@ -25,4 +25,5 @@ contextBridge.exposeInMainWorld("isla", {
   toggleStart: () => ipcRenderer.send("toggle-start"),
   hideStart: () => ipcRenderer.send("hide-start"),
   contentProtection: (on) => ipcRenderer.send("content-protection", on),
+  rustIsla: (orden) => ipcRenderer.send("rust-isla", orden),
 });

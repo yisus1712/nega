@@ -37,6 +37,14 @@ const ICON = {
 
 let S = {};              // último estado del servidor
 let open = false, tab = localStorage.getItem("isla.tab") || "music";
+/* Isla compacta en Rust (en pruebas): esta ventana solo se ve abierta. La pequeña la dibuja el
+   núcleo; al pasar el ratón o hacer clic en ella pide abrir esta, y al cerrarse se le devuelve. */
+const RUST_ISLA = new URLSearchParams(location.search).get("rust") === "1";
+let rustRelevoT = 0;
+if (RUST_ISLA) {
+  document.documentElement.classList.add("rust-compact");
+  window.__rustAbrir = () => { if (!open) setOpen(true); };
+}
 let hoverTimer = null, leaveTimer = null, toast = null, seenEvents = null, seenNotif = null;
 let lastShape = { x: -1, y: -1, width: 0, height: 0 }, shrinkShapeTimer = null;
 
@@ -273,6 +281,12 @@ function targetBox() {
   return { left, top, right: left + w, bottom: top + h };
 }
 function shape(immediateGrow = false) {
+  // isla Rust a cargo de la compacta: esta ventana no recibe el ratón (un píxel en la esquina)
+  if (RUST_ISLA && !open && document.documentElement.classList.contains("rust-compact")) {
+    lastShape = { x: 0, y: 0, width: 1, height: 1 };
+    host.shape(lastShape);
+    return;
+  }
   // zona de la ventana que recibe el ratón: ajustada al borde real en .slim para nunca tapar botones de pestañas del navegador
   const r = island.getBoundingClientRect();
   const t = targetBox();
@@ -358,6 +372,22 @@ function setOpen(v, forcedTab) {
   if (open === v && !forcedTab) return;
   open = v;
   applyScale();
+  if (RUST_ISLA) {
+    clearTimeout(rustRelevoT);
+    if (v) {
+      document.documentElement.classList.remove("rust-compact");
+      // la de Rust se quita cuando esta ya ha aparecido (su opacidad tarda .25 s): sin hueco
+      rustRelevoT = setTimeout(() => { if (open && host.rustIsla) host.rustIsla("ocultar"); }, 160);
+    } else {
+      // cuando acaba de encoger (ya tiene el tamaño de la compacta) se devuelve a la de Rust
+      rustRelevoT = setTimeout(() => {
+        if (open) return;
+        document.documentElement.classList.add("rust-compact");
+        if (host.rustIsla) host.rustIsla("mostrar");
+        shape(false);
+      }, S.animSpeed === "relaxed" ? 760 : 600);
+    }
+  }
   if (v) {
     const t = forcedTab || pickOpenTab();
     const sh = resolveIslandShape(true, false);

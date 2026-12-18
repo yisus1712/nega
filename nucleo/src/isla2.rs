@@ -76,6 +76,7 @@ struct Datos {
     titulo_cerrada: bool,
     musica_viva: bool,
     oculta: bool,        // pantalla completa, isla apagada…
+    retraso_abrir: u32,     // openDelay (ms)
     forma_reposo: String,   // shapeIdle: escritorio sin ventana delante
     forma_ventana: String,  // shapeWindowed
     forma_max: String,      // shapeMax: ventana maximizada («slim» = rayita)
@@ -174,6 +175,7 @@ fn leer_datos(v: &Valor) -> Datos {
         titulo_cerrada: v.get("closedTitle").bool_o(true),
         musica_viva: v.get("liveMusic").bool_o(true),
         oculta: !v.get("island").bool_o(true) || (v.get("hideInFullscreen").bool_o(true) && v.get("fgFull").bool_o(false)),
+        retraso_abrir: v.get("openDelay").num().map(|x| x.clamp(0.0, 600.0) as u32).unwrap_or(140),
         forma_reposo: { let b = v.get("mode").texto(); let x = v.get("shapeIdle").texto(); (if x.is_empty() { if b.is_empty() { "flotante" } else { b } } else { x }).to_string() },
         forma_ventana: { let b = v.get("mode").texto(); let x = v.get("shapeWindowed").texto(); (if x.is_empty() { if b.is_empty() { "flotante" } else { b } } else { x }).to_string() },
         forma_max: { let x = v.get("shapeMax").texto(); if !x.is_empty() { x.to_string() } else if v.get("slimWhenMax").bool_o(true) { "slim".into() } else { v.get("mode").texto().to_string() } },
@@ -217,6 +219,7 @@ struct Isla {
     orejas: Muelle,   // 1 = muesca con orejas, 0 = píldora
     forma: Forma,
     forzar_forma: Option<Forma>,
+    cedida: bool,
     tonos: HashMap<String, (Color, Option<Color>)>,
     raton_en: Option<(f32, f32)>,
     brillo: Muelle,   // reflejo que sigue al ratón (0 fuera, 1 encima)
@@ -336,8 +339,9 @@ impl Isla {
     fn mostrar_u_ocultar(&self, h: HWND) {
         unsafe {
             let visible = IsWindowVisible(h).as_bool();
-            if self.datos.oculta && visible { let _ = ShowWindow(h, SW_HIDE); }
-            if !self.datos.oculta && !visible { let _ = ShowWindow(h, SW_SHOWNOACTIVATE); }
+            let oculta = self.datos.oculta || self.cedida;
+            if oculta && visible { let _ = ShowWindow(h, SW_HIDE); }
+            if !oculta && !visible { let _ = ShowWindow(h, SW_SHOWNOACTIVATE); }
         }
     }
 
@@ -348,6 +352,18 @@ impl Isla {
             || matches!(&self.modo, Modo::Musica(m) if m.sonando)
             || self.aviso.is_some()
     }
+}
+
+/// Pide a Electron la isla abierta (la lee de nuestra salida). Una vez por cada medio segundo.
+fn pedir_abrir() {
+    use std::io::Write;
+    static ULTIMA: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut u = ULTIMA.lock().unwrap();
+    if u.map_or(false, |t| t.elapsed() < Duration::from_millis(500)) { return; }
+    *u = Some(Instant::now());
+    let mut o = std::io::stdout();
+    let _ = writeln!(o, "isla abrir");
+    let _ = o.flush();
 }
 
 fn despertar(h: HWND) { unsafe { SetTimer(Some(h), TEMPORIZADOR, 8, None); } }
@@ -534,6 +550,12 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
         let Ok(mut b) = c.try_borrow_mut() else { return None };
         let i = b.as_mut()?;
         match m {
+            WM_TIMER if w.0 == TEMPORIZADOR + 2 => {
+                // el ratón se ha quedado encima: abrir la isla grande, como al pasar por la HTML
+                let _ = KillTimer(Some(h), TEMPORIZADOR + 2);
+                if i.raton { pedir_abrir(); }
+                Some(LRESULT(0))
+            }
             WM_TIMER => {
                 pintar(i);
                 ajustar_region(h, i);
@@ -566,7 +588,10 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 // el reflejo del borde sigue al ratón, como en la isla HTML
                 let sp = i.escala_pantalla;
                 let (x, y) = ((l.0 & 0xFFFF) as i16 as f32 / sp, ((l.0 >> 16) & 0xFFFF) as i16 as f32 / sp);
-                if i.raton_en.is_none() {
+                if !i.raton {
+                    i.raton = true;
+                    let espera = if matches!(i.modo, Modo::Aviso { .. }) { i.datos.retraso_abrir.max(950) } else { i.datos.retraso_abrir };
+                    SetTimer(Some(h), TEMPORIZADOR + 2, espera.max(10), None);
                     let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
                     let _ = TrackMouseEvent(&mut t);
                 }
@@ -576,12 +601,14 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 Some(LRESULT(0))
             }
             0x02A3 /* WM_MOUSELEAVE */ => {
+                i.raton = false;
+                let _ = KillTimer(Some(h), TEMPORIZADOR + 2);
                 i.brillo.ir_a(0.0);
                 despertar(h);
                 Some(LRESULT(0))
             }
             WM_LBUTTONUP => {
-                println!("isla abrir");
+                pedir_abrir();
                 Some(LRESULT(0))
             }
             WM_MOUSEACTIVATE => Some(LRESULT(MA_NOACTIVATE as isize)),
@@ -589,8 +616,9 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 let ordenes: Vec<String> = std::mem::take(&mut *ORDENES.lock().unwrap());
                 for o in ordenes {
                     match o.as_str() {
-                        "ocultar" => { let _ = ShowWindow(h, SW_HIDE); }
-                        "mostrar" => { let _ = ShowWindow(h, SW_SHOWNOACTIVATE); }
+                        // la isla abierta (Electron) toma el relevo y luego lo devuelve
+                        "ocultar" => { i.cedida = true; i.mostrar_u_ocultar(h); }
+                        "mostrar" => { i.cedida = false; i.mostrar_u_ocultar(h); }
                         o if o.starts_with("probar ") => {
                             // aviso de prueba sin pasar por el servidor: «isla probar Título|Cuerpo»
                             let (a, b) = o[7..].split_once('|').unwrap_or((&o[7..], ""));
@@ -654,7 +682,7 @@ pub fn crear(puerto: u16) {
         I.with(|c| *c.borrow_mut() = Some(Isla {
             lienzo, escala_pantalla: sp, datos, modo,
             ancho: Muelle::suave(w0 * 0.9), alto: Muelle::suave(h0 * 0.9), radio: Muelle::suave(r0 * 0.9), fundido: Muelle::new(1.0, 260.0, 1.0),
-            arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0),
+            arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;

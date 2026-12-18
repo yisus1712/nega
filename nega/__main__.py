@@ -104,6 +104,9 @@ def _spawn_island(exe, root, port, cfg, args, island_on=None):
             exe_menu = None
         if exe_menu is not None:
             extra.append(f"--menu-rust={exe_menu}")
+            # isla compacta en Rust (en pruebas): la abierta sigue siendo la de Electron
+            if cfg.get("island_rust", False) or os.environ.get("NEGA_ISLA_RUST") == "1":
+                extra.append("--isla-rust")
     if getattr(args, "abrir_ajustes", False):
         extra.append("--open-settings")
         args.abrir_ajustes = False

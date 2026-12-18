@@ -2248,6 +2248,9 @@ class Server:
                 self.store.config[k] = v
             elif k == "auto_update":
                 self.store.config[k] = bool(v)
+            elif k == "island_rust":
+                # isla compacta en Rust (en pruebas); se aplica al volver a abrir la isla
+                self.store.config[k] = bool(v)
             elif k == "menu_rust":
                 # Menú de Inicio en Rust o HTML. Se aplica al volver a abrir la isla (Electron lo
                 # recibe al arrancar), igual que las demás opciones de arranque.

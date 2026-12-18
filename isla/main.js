@@ -221,7 +221,9 @@ function makeIslandWindow(disp) {
   w._label = "isla";
   postMetric(w._wid, w._label, "created");
   placeWinOn(w, disp);
-  w.loadURL(`${BASE}/island?mx=${scPt.x}&my=${scPt.y}&wid=${encodeURIComponent(w._wid)}&v=${BOOT_V}`);
+  // con la isla compacta en Rust, la de Electron del monitor principal solo se ve abierta
+  w._rust = ISLA_RUST && disp && disp.id === screen.getPrimaryDisplay().id;
+  w.loadURL(`${BASE}/island?mx=${scPt.x}&my=${scPt.y}&wid=${encodeURIComponent(w._wid)}&v=${BOOT_V}${w._rust ? "&rust=1" : ""}`);
   // No se muestra aqui: se muestra cuando la pagina avisa de que tiene datos ("data").
   w.webContents.on("did-finish-load", () => markReady(w, "dom"));
   w.webContents.on("did-fail-load", () => setTimeout(() => {
@@ -641,13 +643,17 @@ function startRect(e) {
    Si no está compilado, si se cae más de 3 veces o si se apaga en Ajustes (menu_rust), se usa el
    menú HTML de siempre, sin que el usuario note nada. */
 const MENU_RUST_EXE = arg("menu-rust", "");
+/* Isla compacta en Rust (en pruebas, island_rust en la configuración). El mismo proceso del menú
+   la dibuja; un clic en ella abre la isla de Electron, que al cerrarse le devuelve el relevo. */
+const ISLA_RUST = !!MENU_RUST_EXE && process.argv.includes("--isla-rust");
 let menuRust = null, menuRustFallos = 0;
 function menuRustVivo() {
   if (menuRust && menuRust.exitCode === null && !menuRust.killed && menuRust.stdin && menuRust.stdin.writable) return menuRust;
   if (!MENU_RUST_EXE || menuRustFallos >= 3) return null;
   try {
     const { spawn } = require("child_process");
-    const p = spawn(MENU_RUST_EXE, ["--ui", "--port", PORT], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    const env = ISLA_RUST ? { ...process.env, NEGA_ISLA_RUST: "1" } : process.env;
+    const p = spawn(MENU_RUST_EXE, ["--ui", "--port", PORT], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true, env });
     // el menú pide por su salida lo que solo puede hacer Electron (abrir el asistente)
     let resto = "";
     p.stdout.on("data", (buf) => {
@@ -657,6 +663,10 @@ function menuRustVivo() {
         const linea = resto.slice(0, i).trim();
         resto = resto.slice(i + 1);
         if (linea === "agente") { try { toggleNotch(); } catch {} }
+        if (linea === "isla abrir") {
+          const w = islandWins.find((x) => x._rust && !x.isDestroyed());
+          if (w) w.webContents.executeJavaScript("window.__rustAbrir && window.__rustAbrir()").catch(() => {});
+        }
       }
     });
     p.on("error", () => { menuRustFallos++; if (menuRust === p) menuRust = null; });
@@ -717,6 +727,10 @@ function toggleStart(e) {
   }
 }
 ipcMain.on("toggle-start", (e) => { if (isLocalSender(e)) toggleStart(e); });
+ipcMain.on("rust-isla", (e, orden) => {
+  if (!isLocalSender(e) || !ISLA_RUST) return;
+  if (orden === "mostrar" || orden === "ocultar") menuRustOrden(`isla ${orden}`);
+});
 ipcMain.on("hide-start", (e) => {
   if (!isLocalSender(e)) return;
   if (menuRust) menuRustOrden("menu ocultar");
@@ -775,6 +789,7 @@ app.whenReady().then(async () => {
     cb({ responseHeaders: hdrs });
   });
   createIsland();
+  if (ISLA_RUST) menuRustVivo(); // la isla Rust tiene que estar desde el arranque
   if (bootDock === "1") setDock(true);
   createTray();
   session.defaultSession.clearCache().catch(() => {});
