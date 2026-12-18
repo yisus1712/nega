@@ -242,7 +242,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: usize, l: isize) -> isize 
                     if !id.is_empty() {
                         let puerto = *PUERTO_DOCK.lock().unwrap();
                         if let Some(mut sesion) = http::Sesion::nueva(puerto) {
-                            let cuerpo = format!("{{\"a\":\"startapp\",\"id\":\"{}\"}}", id.replace('"', "\\\""));
+                            let cuerpo = format!("{{\"a\":\"startapp\",\"id\":\"{}\"}}", crate::menu::json_texto(&id));
                             let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
                         }
                     }

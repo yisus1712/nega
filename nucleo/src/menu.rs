@@ -50,6 +50,19 @@ const WM_RBUTTONUP: u32 = 0x0205;
 const DI_NORMAL: u32 = 0x0003;
 const PM_REMOVE: u32 = 0x0001;
 const PS_SOLID: i32 = 0;
+const DT_END_ELLIPSIS: u32 = 0x8000;
+const WM_MOUSEMOVE_M: u32 = 0x0200;
+const WM_MOUSEWHEEL_M: u32 = 0x020A;
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn SaveDC(hdc: HDC) -> i32;
+    fn RestoreDC(hdc: HDC, n: i32) -> i32;
+    fn IntersectClipRect(hdc: HDC, l: i32, t: i32, r: i32, b: i32) -> i32;
+    fn GetStockObject(i: i32) -> HGDIOBJ;
+    fn MoveToEx(hdc: HDC, x: i32, y: i32, viejo: *mut win::POINT) -> i32;
+    fn LineTo(hdc: HDC, x: i32, y: i32) -> i32;
+}
 const TRANSPARENT: i32 = 1;
 const DT_LEFT: u32 = 0x0000;
 const DT_RIGHT: u32 = 0x0002;
@@ -625,18 +638,42 @@ fn apps_filtradas() -> Vec<(String, String, String)> {
     apps.iter().filter(|a| a.0.to_lowercase().contains(&q)).cloned().collect()
 }
 
-fn lanzar_seleccionada() {
-    let flat = FLAT.lock().unwrap();
-    let sel = *SELECCION.lock().unwrap();
-    if sel >= flat.len() { return; }
-    let id = flat[sel].1.clone();
-    if id.is_empty() { return; }
-    // lanzar via backend
-    let puerto = *PUERTO_REAL.lock().unwrap();
-    if let Some(mut sesion) = http::Sesion::nueva(puerto) {
-        let cuerpo = format!("{{\"a\":\"startapp\",\"id\":\"{}\"}}", id.replace('"', "\\\""));
-        let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
+/// Escapa un texto para meterlo entre comillas en JSON. Los id de las apps de escritorio son rutas
+/// con «\\»: sin escaparlas el backend recibía JSON roto y la app no se abría.
+pub fn json_texto(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
     }
+    out
+}
+
+/// Manda una acción al backend sin parar la ventana: el menú se oculta al momento y la petición
+/// (abrir una app puede tardar) sigue en otro hilo.
+fn accion_async(cuerpo: String) {
+    let puerto = *PUERTO_REAL.lock().unwrap();
+    std::thread::spawn(move || {
+        if let Some(mut sesion) = http::Sesion::nueva(puerto) {
+            let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
+        }
+    });
+}
+
+fn lanzar_seleccionada() {
+    let id = {
+        let flat = FLAT.lock().unwrap();
+        let sel = *SELECCION.lock().unwrap();
+        match flat.get(sel) { Some(a) if !a.1.is_empty() => a.1.clone(), _ => return }
+    };
+    accion_async(format!("{{\"a\":\"startapp\",\"id\":\"{}\"}}", json_texto(&id)));
 }
 
 static ICON_CACHE: std::sync::OnceLock<Mutex<std::collections::HashMap<String, isize>>> = std::sync::OnceLock::new();
@@ -791,195 +828,327 @@ fn tiene_icono(ruta: &str) -> bool {
     if low.ends_with(".png") { bitmap_png(ruta, 42) != 0 } else { icono_de(ruta) != 0 }
 }
 
-fn dibujar_item(hdc: HDC, a: &(String, String, String), x: i32, y: i32, _tam_icono: i32, sel: bool, flat_idx: usize) {
-    let (cr, cg, cb) = color_de(&a.0);
-    if sel {
-        caja(hdc, win::RECT { left: x + 20, top: y - 5, right: x + 80, bottom: y + 55 }, 20, rgb(40, 46, 56), None);
-    }
-    // la ficha de color solo cuando no hay icono: debajo de un icono real asomaba como un marco
-    if !tiene_icono(&a.2) {
-        caja(hdc, win::RECT { left: x + 25, top: y, right: x + 75, bottom: y + 50 }, 16, rgb(cr, cg, cb), None);
-    }
-    let low = a.2.to_lowercase();
-    if low.ends_with(".png") && bitmap_png(&a.2, 42) != 0 {
-        dibujar_png(hdc, x + 29, y + 4, 42, &a.2);
+// ---------- aspecto ----------
+
+#[derive(Clone, Copy)]
+struct Paleta {
+    fondo: COLORREF, panel: COLORREF, borde: COLORREF, campo: COLORREF, campo_borde: COLORREF,
+    texto: COLORREF, texto2: COLORREF, tenue: COLORREF, hover: COLORREF, sel: COLORREF,
+    linea: COLORREF, acento: COLORREF, menu: COLORREF,
+}
+
+fn hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() != 6 { return None; }
+    Some((u8::from_str_radix(&h[0..2], 16).ok()?, u8::from_str_radix(&h[2..4], 16).ok()?, u8::from_str_radix(&h[4..6], 16).ok()?))
+}
+
+fn mezcla(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> COLORREF {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    rgb(m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
+}
+
+/// Colores del menú según el tema de Nega (negro o blanco) y el acento. Antes los textos eran
+/// siempre claros y con el tema blanco no se leían.
+fn paleta() -> Paleta {
+    let claro = *THEME.lock().unwrap() == "blanco";
+    let acento = hex_rgb(&ACCENT.lock().unwrap()).unwrap_or((238, 243, 248));
+    if claro {
+        let panel = (248, 250, 252);
+        Paleta {
+            fondo: rgb(240, 242, 246), panel: rgb(panel.0, panel.1, panel.2), borde: rgb(200, 205, 212),
+            campo: rgb(255, 255, 255), campo_borde: rgb(205, 210, 218), texto: rgb(20, 24, 30),
+            texto2: rgb(40, 45, 54), tenue: rgb(105, 112, 124), hover: rgb(234, 237, 243),
+            sel: mezcla(panel, (acento.0 / 2, acento.1 / 2, acento.2 / 2), 0.16), linea: rgb(218, 222, 230),
+            acento: rgb(acento.0, acento.1, acento.2), menu: rgb(255, 255, 255),
+        }
     } else {
-        let hicon = icono_de(&a.2);
-        if hicon != 0 {
-            unsafe { DrawIconEx(hdc, x + 29, y + 4, hicon, 42, 42, 0, 0, DI_NORMAL); }
-        } else {
-            let inicial = a.0.chars().next().unwrap_or('?').to_uppercase().to_string();
-            texto(hdc, &inicial, win::RECT { left: x + 25, top: y, right: x + 75, bottom: y + 50 }, 20, 700, rgb(255, 255, 255), DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        let panel = (16, 19, 25);
+        Paleta {
+            fondo: rgb(14, 17, 23), panel: rgb(panel.0, panel.1, panel.2), borde: rgb(44, 50, 60),
+            campo: rgb(28, 32, 40), campo_borde: rgb(52, 58, 68), texto: rgb(238, 240, 244),
+            texto2: rgb(220, 224, 230), tenue: rgb(150, 157, 168), hover: rgb(30, 35, 44),
+            sel: mezcla(panel, acento, 0.18), linea: rgb(40, 45, 54),
+            acento: rgb(acento.0, acento.1, acento.2), menu: rgb(28, 32, 40),
         }
     }
-    texto(hdc, &a.0, win::RECT { left: x, top: y + 56, right: x + 100, bottom: y + 74 }, 12, 400, rgb(220, 224, 230), DT_CENTER | DT_SINGLELINE | DT_VCENTER);
-    // registrar rect del tile
-    let mut rects = ITEM_RECTS.lock().unwrap();
-    rects.push((x, y - 5, x + 100, y + 74, flat_idx));
+}
+
+// ---------- estado de la vista ----------
+static SCROLL: Mutex<i32> = Mutex::new(0);          // desplazamiento de la lista, en píxeles
+static CONTENIDO_ALTO: Mutex<i32> = Mutex::new(0);  // alto total de lo que hay en la lista
+static VISTA: Mutex<(i32, i32)> = Mutex::new((88, 630)); // franja visible de la lista (arriba, abajo)
+static HOVER: Mutex<Option<usize>> = Mutex::new(None);
+static TECLADO: Mutex<bool> = Mutex::new(false);    // la selección solo se ve tras teclear o usar flechas
+static ITEM_Y: Mutex<Vec<(i32, i32)>> = Mutex::new(Vec::new()); // (y en el contenido, alto) por elemento
+
+fn reiniciar_vista() {
+    *SCROLL.lock().unwrap() = 0;
+    *SELECCION.lock().unwrap() = 0;
+    *HOVER.lock().unwrap() = None;
+}
+
+fn limitar_scroll() {
+    let (arriba, abajo) = *VISTA.lock().unwrap();
+    let max = (*CONTENIDO_ALTO.lock().unwrap() - (abajo - arriba)).max(0);
+    let mut sc = SCROLL.lock().unwrap();
+    *sc = (*sc).clamp(0, max);
+}
+
+/// Desplaza lo justo para que el elemento seleccionado con el teclado se vea.
+fn asegurar_visible(idx: usize) {
+    let pos = ITEM_Y.lock().unwrap().get(idx).copied();
+    if let Some((y, alto)) = pos {
+        let (arriba, abajo) = *VISTA.lock().unwrap();
+        let vista = abajo - arriba;
+        let mut sc = SCROLL.lock().unwrap();
+        if y - *sc < 0 { *sc = y; }
+        if y + alto - *sc > vista { *sc = y + alto - vista; }
+    }
+    limitar_scroll();
+}
+
+fn icono_app(hdc: HDC, a: &(String, String, String), x: i32, y: i32, tam: i32, pal: &Paleta) {
+    let low = a.2.to_lowercase();
+    if low.ends_with(".png") && bitmap_png(&a.2, tam) != 0 {
+        dibujar_png(hdc, x, y, tam, &a.2);
+        return;
+    }
+    let hicon = icono_de(&a.2);
+    if hicon != 0 {
+        unsafe { DrawIconEx(hdc, x, y, hicon, tam, tam, 0, 0, DI_NORMAL); }
+        return;
+    }
+    let (cr, cg, cb) = color_de(&a.0);
+    caja(hdc, win::RECT { left: x, top: y, right: x + tam, bottom: y + tam }, tam / 3, rgb(cr, cg, cb), None);
+    let inicial = a.0.chars().next().unwrap_or('?').to_uppercase().to_string();
+    texto(hdc, &inicial, win::RECT { left: x, top: y, right: x + tam, bottom: y + tam }, tam / 2, 700, rgb(255, 255, 255), DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    let _ = pal;
+}
+
+fn tiene_resaltado(idx: usize) -> (bool, bool) {
+    let sel = *TECLADO.lock().unwrap() && *SELECCION.lock().unwrap() == idx;
+    let hov = *HOVER.lock().unwrap() == Some(idx);
+    (sel, hov)
+}
+
+fn dibujar_item(hdc: HDC, a: &(String, String, String), x: i32, y: i32, _tam_icono: i32, _sel: bool, flat_idx: usize) {
+    let pal = paleta();
+    let (sel, hov) = tiene_resaltado(flat_idx);
+    if sel || hov {
+        caja(hdc, win::RECT { left: x + 6, top: y - 6, right: x + 94, bottom: y + 78 }, 16, if sel { pal.sel } else { pal.hover }, None);
+    }
+    icono_app(hdc, a, x + 29, y + 4, 42, &pal);
+    texto(hdc, &a.0, win::RECT { left: x + 4, top: y + 56, right: x + 96, bottom: y + 74 }, 12, 400, pal.texto2, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+}
+
+fn dibujar_fila(hdc: HDC, a: &(String, String, String), w: i32, y: i32, idx: usize, pal: &Paleta) {
+    let (sel, hov) = tiene_resaltado(idx);
+    if sel || hov {
+        caja(hdc, win::RECT { left: 24, top: y, right: w - 24, bottom: y + 34 }, 12, if sel { pal.sel } else { pal.hover }, None);
+    }
+    icono_app(hdc, a, 34, y + 4, 26, pal);
+    texto(hdc, &a.0, win::RECT { left: 70, top: y, right: w - 34, bottom: y + 34 }, 13, 400, pal.texto2, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+}
+
+fn coincidencias(q: &str) -> Vec<(String, String, String)> {
+    let q = q.to_lowercase();
+    let apps = APPS_REAL.lock().unwrap();
+    let mut hits: Vec<(String, String, String)> = apps.iter().filter(|a| a.0.to_lowercase().contains(&q)).cloned().collect();
+    // como el menú HTML: primero las que empiezan por lo escrito
+    hits.sort_by_key(|a| if a.0.to_lowercase().starts_with(&q) { 0 } else { 1 });
+    hits.truncate(40);
+    hits
+}
+
+fn letra_de(nombre: &str) -> String {
+    let c = nombre.chars().next().unwrap_or('#').to_uppercase().next().unwrap_or('#');
+    let base = match c {
+        'Á' | 'À' | 'Ä' | 'Â' => 'A', 'É' | 'È' | 'Ë' | 'Ê' => 'E', 'Í' | 'Ì' | 'Ï' | 'Î' => 'I',
+        'Ó' | 'Ò' | 'Ö' | 'Ô' => 'O', 'Ú' | 'Ù' | 'Ü' | 'Û' => 'U', otro => otro,
+    };
+    if base.is_ascii_alphabetic() || base == 'Ñ' { base.to_string() } else { "#".to_string() }
 }
 
 fn pintar_real(hdc: HDC, w: i32, h: i32) {
-    // reset rect caches
     ITEM_RECTS.lock().unwrap().clear();
     BTN_RECTS.lock().unwrap().clear();
-    let claro = *THEME.lock().unwrap() == "blanco";
-    let (fr, fg, fb) = if claro { (240u8, 242u8, 246u8) } else { (14u8, 17u8, 23u8) };
-    let (pr, pg, pb) = if claro { (248u8, 250u8, 252u8) } else { (16u8, 19u8, 25u8) };
-    let (br, bg, bb) = if claro { (200u8, 205u8, 212u8) } else { (44u8, 50u8, 60u8) };
+    let pal = paleta();
     let fondo = win::RECT { left: 0, top: 0, right: w, bottom: h };
-    unsafe { let br = CreateSolidBrush(rgb(fr, fg, fb)); FillRect(hdc, &fondo, br); DeleteObject(br); }
-    let panel = win::RECT { left: 1, top: 1, right: w - 1, bottom: h - 1 };
-    caja(hdc, panel, 44, rgb(pr, pg, pb), Some(rgb(br, bg, bb)));
-    caja(hdc, win::RECT { left: 28, top: 28, right: w - 28, bottom: 68 }, 40, rgb(28, 32, 40), Some(rgb(52, 58, 68)));
+    unsafe { let br = CreateSolidBrush(pal.fondo); FillRect(hdc, &fondo, br); DeleteObject(br); }
+    caja(hdc, win::RECT { left: 1, top: 1, right: w - 1, bottom: h - 1 }, 44, pal.panel, Some(pal.borde));
+
+    // buscador, con su lupa
+    caja(hdc, win::RECT { left: 28, top: 28, right: w - 28, bottom: 68 }, 40, pal.campo, Some(pal.campo_borde));
+    unsafe {
+        let pluma = CreatePen(PS_SOLID, 2, pal.tenue);
+        let op = SelectObject(hdc, pluma);
+        let hueco = SelectObject(hdc, GetStockObject(5)); // NULL_BRUSH
+        Ellipse(hdc, 46, 39, 58, 51);
+        MoveToEx(hdc, 56, 49, std::ptr::null_mut());
+        LineTo(hdc, 61, 54);
+        SelectObject(hdc, hueco);
+        SelectObject(hdc, op);
+        DeleteObject(pluma);
+    }
     let q = BUSQUEDA.lock().unwrap().clone();
     if q.is_empty() {
-        texto_en(hdc, "Busca apps, ajustes o archivos", 74, 33, 15, 400, rgb(150, 157, 168), DT_LEFT);
+        texto_en(hdc, "Busca apps, ajustes o archivos", 74, 37, 15, 400, pal.tenue, DT_LEFT);
     } else {
-        texto_en(hdc, &q, 74, 33, 15, 400, rgb(238, 240, 244), DT_LEFT);
+        texto_en(hdc, &format!("{q}▏"), 74, 37, 15, 400, pal.texto, DT_LEFT);
     }
 
-    let mut flat: Vec<(String, String, String)> = Vec::new();
-    let sel = *SELECCION.lock().unwrap();
     let all_view = *VIEW_ALL.lock().unwrap();
-    let mut y_cursor = 88i32;
+    let arriba = 88;
+    let abajo = h - 70;
+    *VISTA.lock().unwrap() = (arriba, abajo);
+    let sc = *SCROLL.lock().unwrap();
+    let mut flat: Vec<(String, String, String)> = Vec::new();
+    let mut pos: Vec<(i32, i32)> = Vec::new();
+    let mut y = 0i32; // coordenada dentro del contenido
+
+    // todo lo de la lista se recorta a su franja: al desplazar no pisa el buscador ni el pie
+    unsafe { SaveDC(hdc); IntersectClipRect(hdc, 0, arriba, w, abajo); }
+    let pantalla = |yc: i32| arriba + yc - sc;
+    let visible = |yc: i32, alto: i32| pantalla(yc) + alto > arriba && pantalla(yc) < abajo;
+
+    let cabecera = |hdc: HDC, y: &mut i32, titulo: &str, boton: Option<(&str, &str)>| {
+        let yy = pantalla(*y);
+        texto_en(hdc, titulo, 30, yy, 15, 600, pal.texto, DT_LEFT);
+        if let Some((txt, accion)) = boton {
+            let r = win::RECT { left: w - 170, top: yy, right: w - 30, bottom: yy + 20 };
+            texto(hdc, txt, r, 13, 400, pal.tenue, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+            if yy >= arriba && yy + 20 <= abajo {
+                BTN_RECTS.lock().unwrap().push((r.left, r.top, r.right, r.bottom, accion.to_string()));
+            }
+        }
+        *y += 30;
+    };
 
     if !q.is_empty() {
-        // search view: filtered rows
-        texto_en(hdc, "Mejor resultado", 30, y_cursor, 15, 600, rgb(238, 240, 244), DT_LEFT);
-        y_cursor += 30;
-        let apps = apps_filtradas();
-        for a in apps.iter().take(42) {
-            // row
-            // icon
-            let low = a.2.to_lowercase();
-            if low.ends_with(".png") { dibujar_png(hdc, 34, y_cursor + 4, 26, &a.2); }
-            else {
-                let hicon = icono_de(&a.2);
-                if hicon != 0 { unsafe { DrawIconEx(hdc, 34, y_cursor + 4, hicon, 26, 26, 0, 0, DI_NORMAL); } }
-                else { let ini = a.0.chars().next().unwrap_or('?').to_uppercase().to_string(); texto(hdc, &ini, win::RECT { left: 34, top: y_cursor + 4, right: 60, bottom: y_cursor + 30 }, 13, 700, rgb(255,255,255), DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
-            }
+        cabecera(hdc, &mut y, "Mejor resultado", None);
+        let hits = coincidencias(&q);
+        if hits.is_empty() {
+            let yy = pantalla(y);
+            texto(hdc, &format!("No hay apps con «{q}»."), win::RECT { left: 30, top: yy + 20, right: w - 30, bottom: yy + 44 }, 13, 400, pal.tenue, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+            let r = win::RECT { left: w / 2 - 150, top: yy + 56, right: w / 2 + 150, bottom: yy + 88 };
+            caja(hdc, r, 16, pal.hover, Some(pal.campo_borde));
+            texto(hdc, &format!("Buscar «{q}» en Windows"), r, 13, 600, pal.texto2, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            BTN_RECTS.lock().unwrap().push((r.left, r.top, r.right, r.bottom, "websearch".to_string()));
+            y += 100;
+        }
+        for a in hits.iter() {
             let idx = flat.len();
-            texto_en(hdc, &a.0, 68, y_cursor + 8, 13, 400, rgb(220, 224, 230), DT_LEFT);
-            let mut rects = ITEM_RECTS.lock().unwrap();
-            rects.push((30, y_cursor, w - 30, y_cursor + 34, idx));
-            drop(rects);
+            if visible(y, 34) {
+                dibujar_fila(hdc, a, w, pantalla(y), idx, &pal);
+                ITEM_RECTS.lock().unwrap().push((24, pantalla(y), w - 24, pantalla(y) + 34, idx));
+            }
+            pos.push((y, 34));
             flat.push(a.clone());
-            y_cursor += 36;
-            if y_cursor > h - 80 { break; }
+            y += 36;
         }
     } else if all_view {
-        // header Todas las apps with back button
-        texto_en(hdc, "Todas las apps", 30, y_cursor, 15, 600, rgb(238, 240, 244), DT_LEFT);
-        // back button rect
-        let bx = w - 120; let by = y_cursor;
-        texto(hdc, "‹ Volver", win::RECT { left: bx, top: by, right: w - 30, bottom: by + 20 }, 13, 400, rgb(150, 157, 168), DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
-        BTN_RECTS.lock().unwrap().push((bx, by, w - 30, by + 20, "back".to_string()));
-        y_cursor += 30;
-        let mut last = String::new();
-        for a in APPS_REAL.lock().unwrap().iter() {
-            let ch = a.0.chars().next().unwrap_or('#').to_uppercase().to_string();
-            let chn = if ch == "Ñ" { "Ñ".to_string() } else { ch.chars().next().unwrap_or('#').to_string() };
-            let L = if chn.chars().next().unwrap_or('#').is_ascii_alphabetic() || chn == "Ñ" { chn } else { "#".to_string() };
-            if L != last {
-                texto(hdc, &L, win::RECT { left: 30, top: y_cursor, right: w - 30, bottom: y_cursor + 18 }, 12, 600, rgb(150, 157, 168), DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-                y_cursor += 20;
-                last = L;
-            }
-            let row_y = y_cursor;
-            let low = a.2.to_lowercase();
-            if low.ends_with(".png") { dibujar_png(hdc, 34, row_y + 4, 26, &a.2); }
-            else {
-                let hicon = icono_de(&a.2);
-                if hicon != 0 { unsafe { DrawIconEx(hdc, 34, row_y + 4, hicon, 26, 26, 0, 0, DI_NORMAL); } }
-                else { let ini = a.0.chars().next().unwrap_or('?').to_uppercase().to_string(); texto(hdc, &ini, win::RECT { left: 34, top: row_y + 4, right: 60, bottom: row_y + 30 }, 13, 700, rgb(255,255,255), DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
+        cabecera(hdc, &mut y, "Todas las apps", Some(("‹ Volver", "back")));
+        let mut ultima = String::new();
+        let apps = APPS_REAL.lock().unwrap().clone();
+        for a in apps.iter() {
+            let l = letra_de(&a.0);
+            if l != ultima {
+                if visible(y, 20) {
+                    texto(hdc, &l, win::RECT { left: 32, top: pantalla(y), right: w - 30, bottom: pantalla(y) + 18 }, 12, 700, pal.tenue, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                }
+                y += 22;
+                ultima = l;
             }
             let idx = flat.len();
-            texto_en(hdc, &a.0, 68, row_y + 8, 13, 400, rgb(220, 224, 230), DT_LEFT);
-            ITEM_RECTS.lock().unwrap().push((30, row_y, w - 30, row_y + 34, idx));
+            if visible(y, 34) {
+                dibujar_fila(hdc, a, w, pantalla(y), idx, &pal);
+                ITEM_RECTS.lock().unwrap().push((24, pantalla(y), w - 24, pantalla(y) + 34, idx));
+            }
+            pos.push((y, 34));
             flat.push(a.clone());
-            y_cursor += 36;
-            if y_cursor > h - 80 { break; }
+            y += 36;
         }
     } else {
-        // home view: pinned grid + recent rows
-        texto_en(hdc, "Ancladas", 30, y_cursor, 15, 600, rgb(238, 240, 244), DT_LEFT);
-        // all button
-        let bx = w - 150; let by = y_cursor;
-        texto(hdc, "Todas las apps ›", win::RECT { left: bx, top: by, right: w - 30, bottom: by + 20 }, 13, 400, rgb(150, 157, 168), DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
-        BTN_RECTS.lock().unwrap().push((bx, by, w - 30, by + 20, "all".to_string()));
-        y_cursor += 30;
+        cabecera(hdc, &mut y, "Ancladas", Some(("Todas las apps ›", "all")));
         let pinned = PINNED_REAL.lock().unwrap().clone();
-        let mut col = 0usize; let mut fila = 0usize;
-        for a in pinned.iter().take(18) {
-            let x = 30 + col as i32 * 100;
-            let y = y_cursor + fila as i32 * 110;
+        let n = pinned.len().min(18);
+        for (i, a) in pinned.iter().take(18).enumerate() {
+            let (col, fila) = ((i % 6) as i32, (i / 6) as i32);
+            let x = 30 + col * 100;
+            let yc = y + 6 + fila * 100;
             let idx = flat.len();
-            dibujar_item(hdc, a, x, y, 42, idx == sel, idx);
+            if visible(yc - 6, 84) {
+                dibujar_item(hdc, a, x, pantalla(yc), 42, false, idx);
+                ITEM_RECTS.lock().unwrap().push((x + 6, pantalla(yc) - 6, x + 94, pantalla(yc) + 78, idx));
+            }
+            pos.push((yc - 6, 84));
             flat.push(a.clone());
-            col += 1;
-            if col == 6 { col = 0; fila += 1; }
         }
-        if !pinned.is_empty() { y_cursor += (fila + if col > 0 { 1 } else { 0 }) as i32 * 110 + 10; }
+        if n > 0 { y += ((n as i32 + 5) / 6) * 100 + 14; }
         let recent = RECENT_REAL.lock().unwrap().clone();
         if !recent.is_empty() {
-            texto_en(hdc, "Más usadas", 30, y_cursor, 15, 600, rgb(238, 240, 244), DT_LEFT);
-            y_cursor += 30;
+            cabecera(hdc, &mut y, "Más usadas", None);
             for a in recent.iter().take(6) {
-                let row_y = y_cursor;
-                let low = a.2.to_lowercase();
-                if low.ends_with(".png") { dibujar_png(hdc, 34, row_y + 4, 26, &a.2); }
-                else {
-                    let hicon = icono_de(&a.2);
-                    if hicon != 0 { unsafe { DrawIconEx(hdc, 34, row_y + 4, hicon, 26, 26, 0, 0, DI_NORMAL); } }
-                    else { let ini = a.0.chars().next().unwrap_or('?').to_uppercase().to_string(); texto(hdc, &ini, win::RECT { left: 34, top: row_y + 4, right: 60, bottom: row_y + 30 }, 13, 700, rgb(255,255,255), DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
-                }
                 let idx = flat.len();
-                texto_en(hdc, &a.0, 68, row_y + 8, 13, 400, rgb(220, 224, 230), DT_LEFT);
-                ITEM_RECTS.lock().unwrap().push((30, row_y, w - 30, row_y + 34, idx));
+                if visible(y, 34) {
+                    dibujar_fila(hdc, a, w, pantalla(y), idx, &pal);
+                    ITEM_RECTS.lock().unwrap().push((24, pantalla(y), w - 24, pantalla(y) + 34, idx));
+                }
+                pos.push((y, 34));
                 flat.push(a.clone());
-                y_cursor += 36;
-                if y_cursor > h - 80 { break; }
+                y += 36;
             }
         }
     }
+    unsafe { RestoreDC(hdc, -1); }
+    *CONTENIDO_ALTO.lock().unwrap() = y + 8;
+    *ITEM_Y.lock().unwrap() = pos;
 
-    // store flat globally
+    // barrita de desplazamiento cuando no cabe todo
+    let vista = abajo - arriba;
+    if y > vista {
+        let alto_barra = ((vista as f32) * (vista as f32) / (y as f32)).max(28.0) as i32;
+        let max_sc = (y + 8 - vista).max(1);
+        let top = arriba + ((vista - alto_barra) as f32 * (sc as f32 / max_sc as f32)) as i32;
+        caja(hdc, win::RECT { left: w - 14, top, right: w - 10, bottom: top + alto_barra }, 4, pal.campo_borde, None);
+    }
+
     *FLAT.lock().unwrap() = flat;
-    // clamp selection
     let flen = FLAT.lock().unwrap().len();
     if flen > 0 {
         let mut s = SELECCION.lock().unwrap();
         if *s >= flen { *s = flen - 1; }
     }
 
+    // pie: usuario y botones
     let linea = win::RECT { left: 1, top: h - 62, right: w - 1, bottom: h - 61 };
-    unsafe { let br = CreateSolidBrush(rgb(40, 45, 54)); FillRect(hdc, &linea, br); DeleteObject(br); }
+    unsafe { let br = CreateSolidBrush(pal.linea); FillRect(hdc, &linea, br); DeleteObject(br); }
     let usuario = USUARIO_REAL.lock().unwrap().clone();
-    unsafe { let br = CreateSolidBrush(rgb(120, 180, 220)); let op = SelectObject(hdc, br); Ellipse(hdc, 30, h - 45, 60, h - 15); SelectObject(hdc, op); DeleteObject(br); }
+    unsafe { let br = CreateSolidBrush(rgb(120, 180, 220)); let op = SelectObject(hdc, br); let pn = SelectObject(hdc, GetStockObject(8)); Ellipse(hdc, 30, h - 45, 60, h - 15); SelectObject(hdc, pn); SelectObject(hdc, op); DeleteObject(br); }
     let inicial = usuario.chars().next().unwrap_or('U').to_uppercase().to_string();
     texto(hdc, &inicial, win::RECT { left: 30, top: h - 45, right: 60, bottom: h - 15 }, 15, 700, rgb(20, 24, 30), DT_CENTER | DT_SINGLELINE | DT_VCENTER);
-    texto_en(hdc, if usuario.is_empty() { "usuario" } else { &usuario }, 72, h - 40, 14, 400, rgb(225, 228, 233), DT_LEFT);
-    // botones del pie
+    texto_en(hdc, if usuario.is_empty() { "usuario" } else { &usuario }, 72, h - 40, 14, 400, pal.texto2, DT_LEFT);
+    BTN_RECTS.lock().unwrap().push((26, h - 48, 200, h - 12, "settings".to_string()));
     let botones: [(&str, &str); 4] = [("IA", "ai"), ("Ajustes", "settings"), ("Archivos", "files"), ("⏻", "power")];
     let mut bx = w - 30;
     for (label, action) in botones.iter().rev() {
-        let tw = if *label == "⏻" { 24 } else { 70 };
+        let tw = if *label == "⏻" { 32 } else { 74 };
         bx -= tw;
-        let r = win::RECT { left: bx, top: h - 44, right: bx + tw, bottom: h - 16 };
-        texto(hdc, label, r, 13, 400, rgb(200, 205, 215), DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        let r = win::RECT { left: bx, top: h - 46, right: bx + tw, bottom: h - 14 };
+        texto(hdc, label, r, 13, 400, pal.texto2, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
         BTN_RECTS.lock().unwrap().push((r.left, r.top, r.right, r.bottom, action.to_string()));
-        bx -= 8;
+        bx -= 6;
     }
-    // menú de apagado (si está abierto)
     if *POWER_MENU_OPEN.lock().unwrap() {
-        let opciones: [(&str, &str); 5] = [("Bloquear", "lock"), ("Suspender", "sleep"), ("Reiniciar", "restart"), ("Apagar", "shutdown"), ("Cerrar sesión", "signout")];
-        let mw = 150; let mh = opciones.len() as i32 * 30 + 8;
-        let mx = w - mw - 16; let my = h - 62 - mh;
-        caja(hdc, win::RECT { left: mx, top: my, right: mx + mw, bottom: my + mh }, 12, rgb(28, 32, 40), Some(rgb(52, 58, 68)));
+        let opciones: [(&str, &str); 5] = [("Bloquear", "lock"), ("Suspender", "sleep"), ("Cerrar sesión", "signout"), ("Reiniciar", "restart"), ("Apagar", "shutdown")];
+        let mw = 170; let mh = opciones.len() as i32 * 32 + 10;
+        let mx = w - mw - 18; let my = h - 66 - mh;
+        caja(hdc, win::RECT { left: mx, top: my, right: mx + mw, bottom: my + mh }, 14, pal.menu, Some(pal.campo_borde));
         for (i, (label, action)) in opciones.iter().enumerate() {
-            let iy = my + 4 + i as i32 * 30;
-            texto_en(hdc, label, mx + 12, iy, 13, 400, rgb(220, 224, 230), DT_LEFT);
-            BTN_RECTS.lock().unwrap().push((mx, iy, mx + mw, iy + 28, format!("power:{}", action)));
+            let iy = my + 5 + i as i32 * 32;
+            texto(hdc, label, win::RECT { left: mx + 14, top: iy, right: mx + mw - 10, bottom: iy + 32 }, 13, 400, pal.texto2, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+            BTN_RECTS.lock().unwrap().insert(0, (mx, iy, mx + mw, iy + 32, format!("power:{}", action)));
         }
     }
 }
@@ -1014,8 +1183,11 @@ unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> i
                 if let Some(c) = char::from_u32(ch) {
                     BUSQUEDA.lock().unwrap().push(c);
                 }
+            } else {
+                return 0;
             }
-            *SELECCION.lock().unwrap() = 0;
+            reiniciar_vista();
+            *TECLADO.lock().unwrap() = !BUSQUEDA.lock().unwrap().is_empty();
             unsafe { InvalidateRect(h, std::ptr::null(), 0); }
             0
         }
@@ -1024,36 +1196,57 @@ unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> i
             if !b.is_empty() {
                 b.clear();
                 drop(b);
-                *SELECCION.lock().unwrap() = 0;
+                reiniciar_vista();
+                *TECLADO.lock().unwrap() = false;
                 unsafe { InvalidateRect(h, std::ptr::null(), 0); }
                 0
             } else {
+                drop(b); // cerrar_menu vuelve a coger BUSQUEDA: con el candado puesto el menú se colgaba
                 cerrar_menu(h); 0
             }
         }
-        WM_KEYDOWN if w == VK_BACK => {
-            BUSQUEDA.lock().unwrap().pop();
-            *SELECCION.lock().unwrap() = 0;
-            unsafe { InvalidateRect(h, std::ptr::null(), 0); }
-            0
-        }
-        WM_KEYDOWN if w == VK_DOWN => {
+        WM_KEYDOWN if w == VK_DOWN || w == VK_UP || w == VK_LEFT || w == VK_RIGHT => {
             let n = FLAT.lock().unwrap().len();
             if n > 0 {
+                let mut teclado = TECLADO.lock().unwrap();
                 let mut s = SELECCION.lock().unwrap();
-                if *s + 1 < n { *s += 1; }
+                if !*teclado {
+                    *teclado = true; // la primera flecha solo enseña dónde está la selección
+                } else if w == VK_DOWN || w == VK_RIGHT {
+                    if *s + 1 < n { *s += 1; }
+                } else if *s > 0 {
+                    *s -= 1;
+                }
+                let idx = *s;
+                drop(s); drop(teclado);
+                asegurar_visible(idx);
             }
             unsafe { InvalidateRect(h, std::ptr::null(), 0); }
             0
         }
-        WM_KEYDOWN if w == VK_UP => {
-            let mut s = SELECCION.lock().unwrap();
-            if *s > 0 { *s -= 1; }
+        WM_MOUSEWHEEL_M => {
+            let delta = ((w >> 16) & 0xFFFF) as u16 as i16 as i32;
+            *SCROLL.lock().unwrap() -= delta * 72 / 120;
+            limitar_scroll();
+            *HOVER.lock().unwrap() = None;
             unsafe { InvalidateRect(h, std::ptr::null(), 0); }
             0
         }
+        WM_MOUSEMOVE_M => {
+            let x = (l & 0xFFFF) as i16 as i32;
+            let y = ((l >> 16) & 0xFFFF) as i16 as i32;
+            let encima = ITEM_RECTS.lock().unwrap().iter().find(|r| x >= r.0 && x <= r.2 && y >= r.1 && y <= r.3).map(|r| r.4);
+            let mut hov = HOVER.lock().unwrap();
+            if *hov != encima {
+                *hov = encima;
+                drop(hov);
+                unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+            }
+            0
+        }
         WM_KEYDOWN if w == VK_RETURN => {
-            lanzar_seleccionada();
+            if FLAT.lock().unwrap().is_empty() { return 0; }
+            lanzar_seleccionada(); // ya no espera al backend
             cerrar_menu(h);
             0
         }
@@ -1064,8 +1257,22 @@ unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> i
             let btns = BTN_RECTS.lock().unwrap().clone();
             for (x1, y1, x2, y2, action) in &btns {
                 if x >= *x1 && x <= *x2 && y >= *y1 && y <= *y2 {
-                    if action == "all" { *VIEW_ALL.lock().unwrap() = true; }
-                    else if action == "back" { *VIEW_ALL.lock().unwrap() = false; }
+                    if action == "all" { *VIEW_ALL.lock().unwrap() = true; reiniciar_vista(); }
+                    else if action == "back" { *VIEW_ALL.lock().unwrap() = false; reiniciar_vista(); }
+                    else if action == "websearch" {
+                        accion_async("{\"a\":\"key\",\"k\":\"win+s\"}".to_string());
+                        cerrar_menu(h);
+                        return 0;
+                    }
+                    else if action == "ai" && *VIVO.lock().unwrap() {
+                        // el asistente lo abre Electron: se le avisa por la salida estándar
+                        use std::io::Write;
+                        let mut out = std::io::stdout();
+                        let _ = writeln!(out, "agente");
+                        let _ = out.flush();
+                        cerrar_menu(h);
+                        return 0;
+                    }
                     else if action == "power" {
                         let mut pm = POWER_MENU_OPEN.lock().unwrap();
                         *pm = !*pm;
@@ -1074,34 +1281,29 @@ unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> i
                     else if action.starts_with("power:") {
                         let v = action.trim_start_matches("power:");
                         *POWER_MENU_OPEN.lock().unwrap() = false;
-                        let puerto = *PUERTO_REAL.lock().unwrap();
-                        if let Some(mut sesion) = http::Sesion::nueva(puerto) {
-                            let cuerpo = format!("{{\"a\":\"power\",\"v\":\"{}\",\"now\":true}}", v);
-                            let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
-                        }
+                        accion_async(format!("{{\"a\":\"power\",\"v\":\"{}\",\"now\":true}}", v));
                         cerrar_menu(h);
                         return 0;
                     }
                     else if action == "settings" || action == "ai" {
-                        let puerto = *PUERTO_REAL.lock().unwrap();
-                        if let Some(mut sesion) = http::Sesion::nueva(puerto) {
-                            let cuerpo = if action == "settings" { "{\"a\":\"key\",\"k\":\"win+i\"}".to_string() } else { "{\"a\":\"openpanel\"}".to_string() };
-                            let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
-                        }
+                        accion_async(if action == "settings" { "{\"a\":\"key\",\"k\":\"win+i\"}".to_string() } else { "{\"a\":\"openpanel\"}".to_string() });
                         cerrar_menu(h);
                         return 0;
                     }
                     else if action == "files" {
-                        let puerto = *PUERTO_REAL.lock().unwrap();
-                        if let Some(mut sesion) = http::Sesion::nueva(puerto) {
-                            let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", b"{\"a\":\"key\",\"k\":\"win+e\"}");
-                        }
+                        accion_async("{\"a\":\"key\",\"k\":\"win+e\"}".to_string());
                         cerrar_menu(h);
                         return 0;
                     }
                     unsafe { InvalidateRect(h, std::ptr::null(), 0); }
                     return 0;
                 }
+            }
+            // un clic fuera del menú de apagado solo lo cierra (como en el menú HTML)
+            if *POWER_MENU_OPEN.lock().unwrap() {
+                *POWER_MENU_OPEN.lock().unwrap() = false;
+                unsafe { InvalidateRect(h, std::ptr::null(), 0); }
+                return 0;
             }
             // check items
             let rects = ITEM_RECTS.lock().unwrap().clone();
@@ -1128,7 +1330,7 @@ unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> i
                         drop(flat);
                         let puerto = *PUERTO_REAL.lock().unwrap();
                         if let Some(mut sesion) = http::Sesion::nueva(puerto) {
-                            let cuerpo = format!("{{\"a\":\"startpin\",\"id\":\"{}\"}}", id.replace('"', "\\\""));
+                            let cuerpo = format!("{{\"a\":\"startpin\",\"id\":\"{}\"}}", json_texto(&id));
                             let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
                         }
                         // reload
@@ -1273,6 +1475,13 @@ mod pruebas_json {
         assert_eq!(extraer_cadena_objeto(j, "name"), "Música 🎵");
         assert_eq!(extraer_cadena_objeto(j, "icon"), r"C:\Apps\a.png");
         assert_eq!(extraer_cadena_objeto(j, "falta"), "");
+    }
+
+    #[test]
+    fn escapa_rutas_para_json() {
+        let id = r#"C:\Program Files\App "x"\a.exe"#;
+        let cuerpo = format!("{{\"id\":\"{}\"}}", super::json_texto(id));
+        assert_eq!(extraer_cadena_objeto(&cuerpo, "id"), id);
     }
 }
 

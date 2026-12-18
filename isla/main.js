@@ -642,7 +642,18 @@ function menuRustVivo() {
   if (!MENU_RUST_EXE || menuRustFallos >= 3) return null;
   try {
     const { spawn } = require("child_process");
-    const p = spawn(MENU_RUST_EXE, ["--menu-vivo", "--port", PORT], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+    const p = spawn(MENU_RUST_EXE, ["--menu-vivo", "--port", PORT], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    // el menú pide por su salida lo que solo puede hacer Electron (abrir el asistente)
+    let resto = "";
+    p.stdout.on("data", (buf) => {
+      resto += buf.toString("utf8");
+      let i;
+      while ((i = resto.indexOf("\n")) >= 0) {
+        const linea = resto.slice(0, i).trim();
+        resto = resto.slice(i + 1);
+        if (linea === "agente") { try { toggleNotch(); } catch {} }
+      }
+    });
     p.on("error", () => { menuRustFallos++; if (menuRust === p) menuRust = null; });
     p.on("exit", (code) => { if (code) menuRustFallos++; if (menuRust === p) menuRust = null; });
     p.stdin.on("error", () => {});
