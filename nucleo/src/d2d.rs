@@ -257,6 +257,23 @@ impl Lienzo {
         unsafe { self.m.ctx.FillEllipse(&e, self.pincel(relleno)); }
     }
 
+    /// Contorno cerrado que une los puntos (iconos dibujados a mano, como las estrellas de la IA).
+    pub fn poligono(&self, puntos: &[(f32, f32)], color: Color, grosor: f32) {
+        if puntos.len() < 2 { return; }
+        unsafe {
+            let Ok(f) = self.m.ctx.GetFactory() else { return };
+            let Ok(geo) = f.CreatePathGeometry() else { return };
+            let Ok(sink) = geo.Open() else { return };
+            sink.BeginFigure(Vector2 { X: puntos[0].0, Y: puntos[0].1 }, D2D1_FIGURE_BEGIN_HOLLOW);
+            for &(x, y) in &puntos[1..] { sink.AddLine(Vector2 { X: x, Y: y }); }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            if sink.Close().is_err() { return; }
+            let props = D2D1_STROKE_STYLE_PROPERTIES { lineJoin: D2D1_LINE_JOIN_ROUND, ..Default::default() };
+            let estilo = f.CreateStrokeStyle(&props, None).ok();
+            self.m.ctx.DrawGeometry(&geo, self.pincel(color), grosor, estilo.as_ref());
+        }
+    }
+
     pub fn linea(&self, x1: f32, y1: f32, x2: f32, y2: f32, color: Color, grosor: f32) {
         unsafe { self.m.ctx.DrawLine(Vector2 { X: x1, Y: y1 }, Vector2 { X: x2, Y: y2 }, self.pincel(color), grosor, None); }
     }

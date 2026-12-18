@@ -375,7 +375,7 @@ fn pintar(e: &mut Estado) {
         l.texto(if usuario.is_empty() { "usuario" } else { &usuario }, rect(72.0, yp + 14.0, 140.0, 40.0), 13.0, 500, p.texto2, Alinear::Izq);
         zonas.push((r_user, z_user));
 
-        let botones: [(char, &str, &'static str); 4] = [('\u{E945}', "IA", "ai"), ('\u{E713}', "", "settings"), ('\u{EC50}', "", "files"), ('\u{E7E8}', "", "power")];
+        let botones: [(char, &str, &'static str); 4] = [('\u{E945}', "", "ai"), ('\u{E713}', "", "settings"), ('\u{EC50}', "", "files"), ('\u{E7E8}', "", "power")];
         let mut bx = ANCHO - 22.0;
         for (glifo, etiqueta, accion) in botones.iter().rev() {
             let anchob = if etiqueta.is_empty() { 40.0 } else { 62.0 };
@@ -385,7 +385,9 @@ fn pintar(e: &mut Estado) {
             let b = br(&z);
             let activo = *accion == "power" && e.apagado_abierto;
             if b > 0.0 || activo { l.caja(r, 8.0, p.hover.alfa(if activo { 1.0 } else { b })); }
-            if etiqueta.is_empty() {
+            if *accion == "ai" {
+                estrellas(l, bx + 8.0, yp + 22.0, 24.0, p.texto2);
+            } else if etiqueta.is_empty() {
                 l.simbolo(*glifo, r, 15.0, p.texto2);
             } else {
                 l.simbolo(*glifo, rect(bx + 6.0, yp + 14.0, 24.0, 40.0), 14.0, p.acento);
@@ -798,3 +800,13 @@ pub fn vivo(puerto: u16) -> ! {
 
 #[allow(dead_code)]
 fn _sin_usar(_: PCWSTR, _: HBRUSH) {}
+
+/// Las estrellitas de la IA (las mismas del menú HTML), dibujadas en un cuadro de `tam` px.
+fn estrellas(l: &Lienzo, x: f32, y: f32, tam: f32, color: Color) {
+    let k = tam / 24.0;
+    let pt = |a: f32, b: f32| (x + a * k, y + b * k);
+    let grande = [pt(12.0, 3.0), pt(13.9, 7.6), pt(18.5, 9.5), pt(13.9, 11.4), pt(12.0, 16.0), pt(10.1, 11.4), pt(5.5, 9.5), pt(10.1, 7.6)];
+    let chica = [pt(5.0, 17.0), pt(5.9, 19.1), pt(8.0, 20.0), pt(5.9, 20.9), pt(5.0, 23.0), pt(4.1, 20.9), pt(2.0, 20.0), pt(4.1, 19.1)];
+    l.poligono(&grande, color, 1.4);
+    l.poligono(&chica, color, 1.4);
+}
