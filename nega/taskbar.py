@@ -26,6 +26,7 @@ u32.IsIconic.argtypes = (wt.HWND,)
 u32.ShowWindow.argtypes = (wt.HWND, ctypes.c_int)
 u32.SetForegroundWindow.argtypes = (wt.HWND,)
 u32.PostMessageW.argtypes = (wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+u32.EndTask.argtypes = (wt.HWND, wt.BOOL, wt.BOOL)
 u32.FindWindowW.argtypes = (wt.LPCWSTR, wt.LPCWSTR)
 u32.FindWindowW.restype = wt.HWND
 u32.FindWindowExW.argtypes = (wt.HWND, wt.HWND, wt.LPCWSTR, wt.LPCWSTR)
@@ -415,7 +416,16 @@ def focus(hwnd, toggle=True, force_minimize=False):
 
 
 def close(hwnd):
-    u32.PostMessageW(wt.HWND(int(hwnd)), WM_CLOSE, 0, 0)
+    """Cierra una ventana como la X. A las de administrador (Administrador de tareas, instaladores…)
+    Windows no deja mandarles WM_CLOSE desde un proceso normal (UIPI: PostMessage falla con acceso
+    denegado); EndTask, lo que usa la barra de Windows para «Cerrar ventana», sí llega."""
+    h = wt.HWND(int(hwnd))
+    if u32.PostMessageW(h, WM_CLOSE, 0, 0):
+        return
+    try:
+        u32.EndTask(h, False, False)
+    except Exception:
+        pass
 
 
 _NOTIF_PROTO = {
@@ -528,6 +538,12 @@ def kill_win(hwnd):
         if p.name().lower() in ("explorer.exe", "csrss.exe", "winlogon.exe", "dwm.exe"):
             return
         p.terminate()
+    except psutil.AccessDenied:
+        # proceso de administrador: no se puede matar desde aquí, pero EndTask forzado sí lo cierra
+        try:
+            u32.EndTask(wt.HWND(int(hwnd)), False, True)
+        except Exception:
+            pass
     except Exception:
         pass
 
