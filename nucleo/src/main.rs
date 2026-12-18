@@ -19,6 +19,8 @@ mod gdi;
 mod isla;
 mod http;
 mod menu;
+mod menu2;
+mod d2d;
 mod png;
 mod win;
 mod wic;
@@ -39,6 +41,7 @@ enum Modo {
     Prototipo,
     Menu,
     MenuVivo,
+    MenuVivo2,
     Dock,
     Isla,
     Ajustes,
@@ -157,7 +160,10 @@ fn main() {
             "--prototipo" => modo = Modo::Prototipo,
             "--menu" => modo = Modo::Menu,
             // Menú de Inicio residente: lo abre y lo cierra Electron por stdin (alternar/ocultar).
-            "--menu-vivo" => modo = Modo::MenuVivo,
+            // Pintado con Direct2D sobre el cristal de Windows (si no se puede, cae al de GDI).
+            "--menu-vivo" => modo = Modo::MenuVivo2,
+            // El de GDI a secas, por si hiciera falta compararlos.
+            "--menu-vivo-gdi" => modo = Modo::MenuVivo,
             "--dock" => modo = Modo::Dock,
             "--isla" => modo = Modo::Isla,
             "--ajustes" => modo = Modo::Ajustes,
@@ -223,6 +229,9 @@ fn main() {
     }
     if modo == Modo::MenuVivo {
         menu::vivo(puerto);
+    }
+    if modo == Modo::MenuVivo2 {
+        menu2::vivo(puerto);
     }
     if modo == Modo::Dock {
         dock::prototipo(if segundos_dicho { segundos } else { 6.0 }, puerto);

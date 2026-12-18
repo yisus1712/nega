@@ -675,7 +675,11 @@ function toggleStart(e) {
   clearTimeout(startDestroyTimer);
   const isNew = !start || start.isDestroyed();
   if (isNew) createStart();
-  if (start.isVisible()) { start._wantShow = false; start.hide(); startHiddenAt = Date.now(); scheduleStartCleanup(); return; }
+  if (start.isVisible()) {
+    // segundo clic de un doble clic: el menú se queda abierto (antes se abría y se cerraba al momento)
+    if (Date.now() - startShownAt < 450) return;
+    start._wantShow = false; start.hide(); startHiddenAt = Date.now(); scheduleStartCleanup(); return;
+  }
   if (Date.now() - startHiddenAt < 300) return; // el clic que lo cerró al perder el foco
   const rect = startRect(e);
   const showIt = () => {

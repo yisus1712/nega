@@ -4,8 +4,35 @@ version = "0.1.0"
 edition = "2021"
 description = "Núcleo de Nega en Rust: estado de ventanas, pantalla completa y barra de Windows (solo lectura)"
 
-# Sin dependencias: el exe queda en unos cientos de KB y compila sin bajar crates.
+# Una sola dependencia, la oficial de Microsoft (windows-rs), y solo para pintar con Direct2D,
+# DirectWrite y DirectComposition: bordes suaves, cristal de Windows 11 y animaciones. El resto
+# del núcleo sigue con Win32 a mano.
 [dependencies]
+windows-numerics = "0.2"
+
+[dependencies.windows]
+version = "0.61"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_DirectComposition",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_UI_Controls",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+    "Foundation_Numerics",
+]
 
 [profile.release]
 opt-level = 3

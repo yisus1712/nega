@@ -517,16 +517,16 @@ fn terminar(h: HWND) -> ! {
     std::process::exit(0)
 }
 // ---------- menu real ----------
-static APPS_REAL: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
-static USUARIO_REAL: Mutex<String> = Mutex::new(String::new());
+pub(crate) static APPS_REAL: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
+pub(crate) static USUARIO_REAL: Mutex<String> = Mutex::new(String::new());
 static BUSQUEDA: Mutex<String> = Mutex::new(String::new());
 static SELECCION: Mutex<usize> = Mutex::new(0);
-static PUERTO_REAL: Mutex<u16> = Mutex::new(8765);
-static PINNED_REAL: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
-static RECENT_REAL: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
+pub(crate) static PUERTO_REAL: Mutex<u16> = Mutex::new(8765);
+pub(crate) static PINNED_REAL: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
+pub(crate) static RECENT_REAL: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
 static VIEW_ALL: Mutex<bool> = Mutex::new(false);
-static THEME: Mutex<String> = Mutex::new(String::new());
-static ACCENT: Mutex<String> = Mutex::new(String::new());
+pub(crate) static THEME: Mutex<String> = Mutex::new(String::new());
+pub(crate) static ACCENT: Mutex<String> = Mutex::new(String::new());
 static POWER_MENU_OPEN: Mutex<bool> = Mutex::new(false);
 static FLAT: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
 static ITEM_RECTS: Mutex<Vec<(i32, i32, i32, i32, usize)>> = Mutex::new(Vec::new());
