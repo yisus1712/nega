@@ -40,6 +40,31 @@ const OREJA: f32 = 10.0;
 static HWND_ISLA: Mutex<isize> = Mutex::new(0);
 static DATOS: Mutex<Option<Datos>> = Mutex::new(None);
 static ORDENES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Apps cuyo icono instalado hace falta (avisos de prueba o eventos sin icono propio).
+static PEDIR_ICONOS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Clave del icono de la app instalada para un aviso que no trae icono.
+fn clave_app(app: &str) -> String { format!("app:{}", app.trim().to_lowercase()) }
+
+/// Busca la app en la lista del menú inicio como `realAppIcon` de la isla HTML:
+/// por AUMID, por paquete, por nombre exacto y por nombre que empieza igual.
+fn icono_instalado<'a>(apps: &'a [(String, String, String)], app: &str, aumid: &str) -> Option<&'a str> {
+    let nm = app.trim().to_lowercase();
+    let am = aumid.trim().to_lowercase();
+    let mut a = None;
+    if !am.is_empty() {
+        a = apps.iter().find(|x| x.1 == am);
+        if a.is_none() { let pfn = am.split('!').next().unwrap_or(""); a = apps.iter().find(|x| x.1.split('!').next().unwrap_or("") == pfn); }
+    }
+    if a.is_none() && !nm.is_empty() && nm != "nega" && nm != "aviso" {
+        a = apps.iter().find(|x| x.0 == nm).or_else(|| apps.iter().find(|x| x.0.len() > 2 && (x.0.starts_with(&format!("{nm} ")) || nm.starts_with(&format!("{} ", x.0)))));
+    }
+    a.map(|x| x.2.as_str()).filter(|x| !x.is_empty())
+}
+
+fn codificar_url(t: &str) -> String {
+    t.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
 
 /// Lo que la isla necesita del estado del servidor, ya leído.
 #[derive(Clone, Default)]
@@ -77,7 +102,7 @@ struct Datos {
 struct Musica { titulo: String, artista: String, sonando: bool, arte: String }
 
 #[derive(Clone, Default, PartialEq)]
-struct Aviso { id: String, app: String, titulo: String, cuerpo: String, icono: String }
+struct Aviso { id: String, app: String, aumid: String, titulo: String, cuerpo: String, icono: String }
 
 impl Default for Color { fn default() -> Self { Color::rgb(238, 243, 248) } }
 
@@ -133,6 +158,7 @@ fn leer_datos(v: &Valor) -> Datos {
     let avisos = v.get("notifs").lista().iter().take(5).map(|n| Aviso {
         id: format!("{}-{}", match n.get("id") { Valor::Num(x) => format!("{x}"), o => o.texto().to_string() }, n.get("time").num().unwrap_or(0.0)),
         app: n.get("app").texto().to_string(),
+        aumid: n.get("aumid").texto().to_string(),
         titulo: n.get("title").texto().to_string(),
         cuerpo: { let b = n.get("body").texto(); if b.is_empty() { n.get("app").texto().to_string() } else { b.to_string() } },
         icono: n.get("icon").texto().to_string(),
@@ -270,7 +296,8 @@ impl Isla {
                 let t = self.datos.evento_texto.clone();
                 if nuevo.is_none() && !t.starts_with("Conectado") {
                     let (a, b) = t.split_once(" · ").map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or(("Nega".into(), t));
-                    nuevo = Some(Modo::Aviso { app: a.clone(), titulo: a, cuerpo: b, icono: String::new() });
+                    PEDIR_ICONOS.lock().unwrap().push(a.clone());
+                    nuevo = Some(Modo::Aviso { app: a.clone(), icono: clave_app(&a), titulo: a, cuerpo: b });
                 }
             }
             _ => {}
@@ -569,7 +596,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                             let (a, b) = o[7..].split_once('|').unwrap_or((&o[7..], ""));
                             let app = a.split(" · ").next().unwrap_or("").to_string();
                             let (b, ic) = b.split_once('|').unwrap_or((b, ""));
-                            i.aviso = Some((Modo::Aviso { titulo: a.into(), cuerpo: b.into(), icono: ic.into(), app }, Instant::now() + Duration::from_millis(5500)));
+                            let ic = if ic.is_empty() { PEDIR_ICONOS.lock().unwrap().push(app.clone()); clave_app(&app) } else { ic.to_string() };
+                            i.aviso = Some((Modo::Aviso { titulo: a.into(), cuerpo: b.into(), icono: ic, app }, Instant::now() + Duration::from_millis(5500)));
                             i.actualizar(h);
                         }
                         o if o.starts_with("forma ") => {
@@ -641,6 +669,9 @@ fn sondear(puerto: u16, hh: isize, mx: i32, my: i32) {
     let mut arte_visto = String::new();
     let mut iconos_vistos: HashSet<String> = HashSet::new();
     let mut fuente_pedida = String::new();
+    // apps del menú inicio (nombre, id, icono), en minúsculas; se renuevan cada 10 min
+    let mut apps: Vec<(String, String, String)> = Vec::new();
+    let mut apps_en: Option<Instant> = None;
     loop {
         if ses.is_none() { ses = crate::http::Sesion::nueva(if puerto == 0 { 8765 } else { puerto }); }
         let mut espera = 1500;
@@ -656,8 +687,31 @@ fn sondear(puerto: u16, hh: isize, mx: i32, my: i32) {
                         if c2 == 200 { arte_visto = m.arte.clone(); d.arte = Some((m.arte.clone(), b)); }
                     }
                 }
+                if apps_en.map_or(true, |t| t.elapsed() > Duration::from_secs(600)) {
+                    let (c2, cu) = s.get("/api/local/startapps");
+                    if c2 == 200 {
+                        apps_en = Some(Instant::now());
+                        apps = json::leer(&cu).get("apps").lista().iter().map(|x| (x.get("name").texto().to_lowercase(), x.get("id").texto().to_lowercase(), x.get("icon").texto().to_string())).collect();
+                    }
+                }
+                // sin icono propio, el de la app instalada (como la isla HTML); si no hay, insignia con iniciales
+                let mut pedir: Vec<(String, String)> = PEDIR_ICONOS.lock().unwrap().drain(..).map(|a| (a, String::new())).collect();
+                for a in d.avisos.iter_mut() {
+                    if a.icono.is_empty() { a.icono = clave_app(&a.app); pedir.push((a.app.clone(), a.aumid.clone())); }
+                }
+                for (app, aumid) in pedir {
+                    let k = clave_app(&app);
+                    if !iconos_vistos.insert(k.clone()) { continue; }
+                    if let Some(ruta) = icono_instalado(&apps, &app, &aumid) {
+                        let (c2, b) = s.get_bytes(&format!("/api/appicon?p={}", codificar_url(ruta)));
+                        if c2 == 200 {
+                            if let Some(c) = crate::d2d::colores_icono(&b) { d.colores_icono.push((k.clone(), c)); }
+                            d.iconos.push((k, b));
+                        }
+                    }
+                }
                 for a in &d.avisos {
-                    if !a.icono.is_empty() && iconos_vistos.insert(a.icono.clone()) {
+                    if !a.icono.is_empty() && !a.icono.starts_with("app:") && iconos_vistos.insert(a.icono.clone()) {
                         let (c2, b) = s.get_bytes(&format!("/api/notif-icon/{}", a.icono));
                         if c2 == 200 {
                             if let Some(c) = crate::d2d::colores_icono(&b) { d.colores_icono.push((a.icono.clone(), c)); }
