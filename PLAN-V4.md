@@ -1,0 +1,105 @@
+# Plan de Nega 4.0
+
+**Meta:** Nega bonito, fluido y ligero, estable para pasárselo a los amigos.
+
+**Medida de partida** (18-12-2026, Nega 1.3.17 instalado):
+
+| Parte | RAM |
+|---|---|
+| Electron: proceso de gráficos | 272 MB |
+| Electron: ventanas | ~180 MB |
+| Servidor Python | 76 MB |
+| Resto | ~40 MB |
+| **Total** | **~570 MB** |
+
+**Objetivo 4.0:** menos de 120 MB en total, abrir el menú, la isla y la barra en menos de 50 ms y animaciones a 60 fps.
+
+---
+
+## Reglas para trabajar (para mí, Claude, en cada sesión)
+
+1. **Leer este plan y la memoria del proyecto antes de empezar.** Marcar aquí lo hecho al acabar cada sesión.
+2. **Una pieza no sustituye a la de Electron hasta que se vea igual o mejor.** Se comprueba con capturas comparadas lado a lado. Siempre tiene vuelta atrás: un ajuste para usar la vieja y una caída automática si falla.
+3. **Probar sin molestar a Don:**
+   - capturas con `NEGA_MENU_PRUEBA=1` y mensajes directos a la ventana, nunca moviendo su ratón;
+   - si hay que cerrar su Nega, pedirlo antes y copiar antes sus ajustes (`datos\config.json`) a la copia de pruebas.
+4. **Medir siempre.** Anotar RAM y tiempos antes y después de cada fase.
+5. **Guardar en la rama `claude/project-thread-qayzmr`.** Nada a GitHub hasta que la 4.0 esté estable y Don diga que sí.
+6. **Lo que no se pueda hacer bien en Rust se queda en Electron** hasta tener un sustituto mejor. Nunca se cambia por algo peor.
+
+---
+
+## Fase 0: base del motor (hecha)
+
+- [x] Motor Direct2D + DirectWrite + DirectComposition (`nucleo/src/d2d.rs`).
+- [x] Cristal acrílico real y esquinas del sistema.
+- [x] Menú de Inicio nuevo (`nucleo/src/menu2.rs`), con caída al de GDI si falla. ~50 MB aislado.
+- [x] Doble clic en Inicio arreglado (Rust y HTML).
+
+## Fase 1: un solo proceso Rust para todo lo visual (1 sesión)
+
+Ahora cada ventana Rust carga su propio Direct3D (~45 MB cada una). Juntas en un proceso comparten un solo dispositivo.
+
+- [ ] `nega-nucleo --ui`: un proceso con un hilo de ventanas que hospeda menú, isla y barra, con un solo `Lienzo` compartido (mismo dispositivo D3D/D2D y una cadena de intercambio por ventana).
+- [ ] Protocolo por stdin/stdout con Electron/Python: `menu alternar …`, `isla …`, `barra …`.
+- [ ] Animaciones de ventana comunes: muelle (*spring*) en lugar de curvas fijas, para que se sientan naturales.
+- [ ] DPI por monitor: pintar a la escala de cada pantalla (el segundo monitor está al 125 %) para que no salga borroso.
+
+## Fase 2: la isla en Rust (2–3 sesiones, la más importante)
+
+Hoy son 2.939 líneas de JS y 1.181 de CSS, con 12 pestañas.
+
+- [ ] **Isla compacta:** píldora con hora, notificación, música y llamada, y la animación de crecer/encoger con muelle. Es lo que se ve siempre, así que va primero.
+- [ ] **Pestañas por orden de uso:**
+  1. notificaciones y música;
+  2. llamadas y teléfono;
+  3. portapapeles y estante;
+  4. controles y widgets;
+  5. recordatorios, actividad, lanzador y ajustes.
+- [ ] Mientras falte alguna pestaña, la isla Rust abre esa pestaña en Electron. Así nunca se pierde nada.
+- [ ] Medir antes y después. Eliminar el «tosco»: nada de saltos, todo interpolado.
+
+## Fase 3: la barra (dock) en Rust (2 sesiones)
+
+1.976 líneas.
+
+- [ ] Iconos anclados y abiertos, vista previa al pasar el ratón, bandeja, reloj, volumen y red.
+- [ ] Autoocultar, todas las pantallas y la posición abajo, a la izquierda o a la derecha.
+- [ ] La bandeja ya está en Rust (`--bandeja`): se integra.
+
+## Fase 4: quitar Electron del arranque normal (1 sesión)
+
+- [ ] Electron solo se abre bajo demanda para lo que siga en HTML (ajustes, agente) y se cierra al terminar.
+- [ ] **Meta de RAM:** Rust UI ~60 MB, Python ~60 MB. Total por debajo de 120 MB.
+
+## Fase 5: servidor Python más ligero (1 sesión)
+
+- [ ] Medir qué módulos pesan (76 MB) y cargar bajo demanda lo que no se usa siempre (agente local, actualizador, etc.).
+- [ ] Revisar sondeos periódicos que despiertan la CPU sin necesidad.
+
+## Fase 6: app del móvil (1–2 sesiones)
+
+Es una WebView que muestra `web/phone` servida por el PC.
+
+- [ ] Que Don diga qué le parece «raro», con capturas.
+- [ ] Rediseño con el mismo lenguaje visual que el PC (cristal, Segoe/Inter, animaciones suaves).
+- [ ] Revisar arranque, reconexión y modo oscuro nativo.
+
+## Fase 7: versión 4.0 estable (1 sesión)
+
+- [ ] Pruebas completas en el PC de Don durante unos días (él la usa a diario).
+- [ ] Instalador nuevo y actualización automática desde la 1.3.17 conservando sus datos.
+- [ ] README y página de descarga para los amigos.
+- [ ] Subir a GitHub solo cuando Don lo confirme.
+
+---
+
+## Registro
+
+- **18-12, madrugada:**
+  - menú Rust GDI completo;
+  - arreglos: Esc colgaba el menú y las rutas con «\» no se abrían.
+- **18-12, mañana:**
+  - prueba real dentro de Nega;
+  - doble clic arreglado;
+  - motor Direct2D y menú nuevo con acrílico (fase 0 terminada).
