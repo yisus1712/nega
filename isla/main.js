@@ -647,7 +647,7 @@ function menuRustVivo() {
   if (!MENU_RUST_EXE || menuRustFallos >= 3) return null;
   try {
     const { spawn } = require("child_process");
-    const p = spawn(MENU_RUST_EXE, ["--menu-vivo", "--port", PORT], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    const p = spawn(MENU_RUST_EXE, ["--ui", "--port", PORT], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
     // el menú pide por su salida lo que solo puede hacer Electron (abrir el asistente)
     let resto = "";
     p.stdout.on("data", (buf) => {
@@ -678,7 +678,7 @@ function toggleStart(e) {
     // el menú Rust trabaja en píxeles reales (nítido en monitores al 125 %): se le pasa la esquina convertida
     let p = { x: r.x, y: r.y };
     try { p = screen.dipToScreenPoint(p); } catch {}
-    if (menuRustOrden(`alternar ${p.x} ${p.y} ${r.width} ${r.height}`)) return;
+    if (menuRustOrden(`menu alternar ${p.x} ${p.y} ${r.width} ${r.height}`)) return;
   }
   clearTimeout(startDestroyTimer);
   const isNew = !start || start.isDestroyed();
@@ -719,7 +719,7 @@ function toggleStart(e) {
 ipcMain.on("toggle-start", (e) => { if (isLocalSender(e)) toggleStart(e); });
 ipcMain.on("hide-start", (e) => {
   if (!isLocalSender(e)) return;
-  if (menuRust) menuRustOrden("ocultar");
+  if (menuRust) menuRustOrden("menu ocultar");
   if (start) { start.hide(); startHiddenAt = Date.now(); scheduleStartCleanup(); }
 });
 

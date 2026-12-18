@@ -1,0 +1,43 @@
+//! Proceso único para lo visual de Nega (fase 1 del plan 4.0):
+//!   nega-nucleo.exe --ui [--port N]
+//!
+//! Un solo hilo de ventanas con un único motor Direct2D/DirectComposition (`Motor::del_hilo`):
+//! cada pieza (menú de Inicio ahora; isla y barra después) solo añade su ventana y su cadena de
+//! intercambio. Así se paga el motor una vez y no un proceso por pieza.
+//!
+//! Órdenes por stdin, una por línea, con la pieza delante:
+//!   menu alternar X Y [W H]   menu mostrar X Y   menu ocultar   menu recargar
+//!   cerrar                      (termina todo)
+//! Una orden sin pieza conocida va al menú, para seguir entendiendo el protocolo de `--menu-vivo`.
+//! Lo que una pieza pide a Electron sale por stdout, también una línea por petición.
+
+use crate::menu2;
+
+/// Reparte una línea a su pieza.
+pub fn repartir(linea: &str) {
+    let linea = linea.trim();
+    if linea.is_empty() { return; }
+    let (pieza, resto) = match linea.split_once(char::is_whitespace) {
+        Some((a, b)) => (a, b.trim()),
+        None => (linea, ""),
+    };
+    match pieza {
+        "menu" => menu2::orden(resto),
+        "cerrar" => menu2::orden("cerrar"),
+        _ => menu2::orden(linea),
+    }
+}
+
+pub fn correr(puerto: u16) -> ! {
+    menu2::crear(puerto);
+    std::thread::spawn(|| {
+        use std::io::BufRead;
+        for linea in std::io::stdin().lock().lines() {
+            let Ok(t) = linea else { break };
+            repartir(&t);
+        }
+        // Electron se ha ido: no se queda nada huérfano
+        menu2::orden("cerrar");
+    });
+    menu2::bucle()
+}

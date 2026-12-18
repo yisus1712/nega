@@ -771,7 +771,43 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
     match r { Some(v) => v, None => DefWindowProcW(h, m, w, l) }
 }
 
+/// Deja una orden para el menú (alternar/mostrar/ocultar/recargar/cerrar) y lo despierta.
+pub fn orden(t: &str) {
+    ORDENES.lock().unwrap().push(t.to_string());
+    let hh = *HWND_MENU.lock().unwrap();
+    unsafe { let _ = PostMessageW(Some(HWND(hh as *mut _)), WM_APP_ORDEN, WPARAM(0), LPARAM(0)); }
+}
+
+/// Menú suelto (`--menu-vivo`): sus órdenes llegan por stdin, una por línea.
 pub fn vivo(puerto: u16) -> ! {
+    crear(puerto);
+    std::thread::spawn(|| {
+        use std::io::BufRead;
+        for linea in std::io::stdin().lock().lines() {
+            let Ok(t) = linea else { break };
+            let t = t.trim();
+            if !t.is_empty() { orden(t); }
+        }
+        orden("cerrar");
+    });
+    bucle()
+}
+
+/// Corre los mensajes del hilo de ventanas hasta «cerrar».
+pub fn bucle() -> ! {
+    unsafe {
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    quitar_gancho();
+    std::process::exit(0)
+}
+
+/// Crea la ventana del menú (oculta) en este hilo y carga apps e iconos.
+pub fn crear(puerto: u16) {
     *PUERTO_REAL.lock().unwrap() = if puerto == 0 { 8765 } else { puerto };
     *THEME.lock().unwrap() = "negro".to_string();
     menu::recargar_apps();
@@ -812,28 +848,8 @@ pub fn vivo(puerto: u16) -> ! {
                 for a in todas { let r = a.2.clone(); let _ = l.icono(&a.2, || menu::icono_de_pub(&r)); }
             }
         });
-        let hh = h.0 as isize;
-        std::thread::spawn(move || {
-            use std::io::BufRead;
-            for linea in std::io::stdin().lock().lines() {
-                let Ok(t) = linea else { break };
-                let t = t.trim().to_string();
-                if t.is_empty() { continue; }
-                ORDENES.lock().unwrap().push(t);
-                let _ = PostMessageW(Some(HWND(hh as *mut _)), WM_APP_ORDEN, WPARAM(0), LPARAM(0));
-            }
-            ORDENES.lock().unwrap().push("cerrar".into());
-            let _ = PostMessageW(Some(HWND(hh as *mut _)), WM_APP_ORDEN, WPARAM(0), LPARAM(0));
-        });
         println!("{{\"t\":\"menu\",\"momento\":\"listo\",\"memoria_mb\":{:.1},\"apps\":{}}}", crate::win::mem_mb_propia(), APPS_REAL.lock().unwrap().len());
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        quitar_gancho();
     }
-    std::process::exit(0)
 }
 
 #[allow(dead_code)]
