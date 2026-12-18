@@ -974,8 +974,19 @@ function items() {
     groups.get(k).wins.push(w);
   }
   for (const k of [...groupOrder.keys()]) { if (!groups.has(k)) groupOrder.delete(k); }
-  return list.concat([...groups.values()].sort((a, b) => a._ord - b._ord));
+  const all = list.concat([...groups.values()].sort((a, b) => a._ord - b._ord));
+  // orden elegido arrastrando (anclados y abiertos mezclados); lo que no esté va al final
+  const pos = new Map(dockOrder.map((k, i) => [k, i]));
+  return all.map((it, i) => [pos.has(appKey(it)) ? pos.get(appKey(it)) : 1e6 + i, it]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
 }
+/* Orden de la barra que el usuario fija arrastrando iconos. Se guarda en este equipo y se comparte
+   entre las barras de cada pantalla. Una app cerrada conserva su sitio para cuando se vuelva a abrir. */
+let dockOrder = [];
+try { dockOrder = JSON.parse(localStorage.getItem("nega.dockOrder") || "[]").filter((k) => typeof k === "string"); } catch {}
+window.addEventListener("storage", (e) => {
+  if (e.key !== "nega.dockOrder") return;
+  try { dockOrder = JSON.parse(e.newValue || "[]"); sig = ""; render(); } catch {}
+});
 
 const iconCache = new Map();
 function appKey(it) { return it.pinned ? "P:" + it.pinned : "U:" + (exeBase(it.exe) || norm(it.exe) || it.name); }
@@ -1019,12 +1030,8 @@ function pinPointer(ev, ax) {
   return ax === "x" ? (ev.clientX - r.left) * (apps.offsetWidth / (r.width || 1))
                     : (ev.clientY - r.top) * (apps.offsetHeight / (r.height || 1));
 }
-/* Se mueve dentro de su grupo: anclados entre anclados y apps abiertas entre abiertas (las
-   ancladas van siempre delante, como en la barra de Windows). */
-function pinSiblings() {
-  const kind = pinDrag ? (pinDrag.b.dataset.k || "").slice(0, 2) : "P:";
-  return [...$("#apps").children].filter((x) => (x.dataset.k || "").startsWith(kind));
-}
+/* Cualquier icono pasa por encima de cualquier otro: anclados y apps abiertas se mezclan. */
+function pinSiblings() { return [...$("#apps").children].filter((x) => x.dataset.k); }
 function pinHoldStart(b, e) {
   /* Empieza a mover si se deja pulsado 350 ms o si se arrastra más de 8 px a lo largo de la barra
      (así vale también pulsar y arrastrar sin esperar). Moverse en la otra dirección lo cancela. */
@@ -1100,16 +1107,14 @@ function pinEnd() {
   d.b.style.translate = "0px 0px";
   setTimeout(() => { d.b.style.transition = ""; d.b._noClick = false; }, 220);
   if (!d.moved) return;
-  const kind = (d.b.dataset.k || "").slice(0, 2);
-  const grupo = [...$("#apps").children].filter((x) => (x.dataset.k || "").startsWith(kind)).map((x) => x.dataset.k.slice(2));
+  const ahora = pinSiblings().map((x) => x.dataset.k);
+  const vivos = new Set(ahora);
+  // las apps que no están ahora conservan su sitio relativo en la lista guardada
+  dockOrder = ahora.concat(dockOrder.filter((k) => !vivos.has(k))).slice(0, 200);
+  try { localStorage.setItem("nega.dockOrder", JSON.stringify(dockOrder)); } catch {}
   sig = "";   // que el próximo repintado respete el orden nuevo
-  if (kind === "P:") { act({ a: "pins_order", order: grupo }).then(poll1); return; }
-  // apps abiertas sin anclar: su orden vive en la barra (groupOrder); se reparten los mismos
-  // números en el orden nuevo
-  const claves = grupo.filter((k) => groupOrder.has(k));
-  const nums = claves.map((k) => groupOrder.get(k)).sort((a, b) => a - b);
-  claves.forEach((k, i) => groupOrder.set(k, nums[i]));
-  render();
+  const pins = ahora.filter((k) => k.startsWith("P:")).map((k) => k.slice(2));
+  act({ a: "pins_order", order: pins }).then(poll1);
 }
 
 async function render() {
