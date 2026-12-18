@@ -1069,11 +1069,13 @@ function pinMove(ev) {
     const cur = pinSiblings(), i = cur.indexOf(d.b);
     const prev = cur[i - 1], next = cur[i + 1];
     let n = null, ref = null;
-    if (next && want > pinCenter(next, d.ax)) { n = next; ref = next.nextSibling; }
-    else if (prev && want < pinCenter(prev, d.ax)) { n = prev; ref = prev; }
+    // se mueve el VECINO, no el icono arrastrado: sacar del DOM el que tiene el ratón capturado
+    // suelta la captura y el arrastre se cortaba tras cada cambio de sitio («de uno en uno»)
+    if (next && want > pinCenter(next, d.ax)) { n = next; ref = d.b; }
+    else if (prev && want < pinCenter(prev, d.ax)) { n = prev; ref = d.b.nextSibling; }
     if (!n) break;
     const before = pinCenter(n, d.ax);
-    $("#apps").insertBefore(d.b, ref);
+    $("#apps").insertBefore(n, ref);
     d.moved = true;
     const delta = before - pinCenter(n, d.ax);
     // el vecino salta a su sitio nuevo: se anima desde donde estaba
