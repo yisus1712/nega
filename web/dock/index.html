@@ -1013,23 +1013,31 @@ function pinCenter(el, ax) {
 }
 function pinSiblings() { return [...$("#apps").children].filter((x) => (x.dataset.k || "").startsWith("P:")); }
 function pinHoldStart(b, e) {
+  /* Empieza a mover si se deja pulsado 350 ms o si se arrastra más de 8 px a lo largo de la barra
+     (así vale también pulsar y arrastrar sin esperar). Moverse en la otra dirección lo cancela. */
   const ax = pinAxis(), p0 = ax === "x" ? e.clientX : e.clientY, other0 = ax === "x" ? e.clientY : e.clientX;
   const cancel = () => { clearTimeout(timer); b.removeEventListener("pointermove", early); b.removeEventListener("pointerup", cancel); b.removeEventListener("pointercancel", cancel); };
-  const early = (ev) => {
-    const p = ax === "x" ? ev.clientX : ev.clientY, o = ax === "x" ? ev.clientY : ev.clientX;
-    if (Math.abs(p - p0) > 8 || Math.abs(o - other0) > 8) cancel();   // se movió antes de tiempo: no es mantener
-  };
-  const timer = setTimeout(() => {
+  const begin = (ev) => {
     cancel();
     try { b.setPointerCapture(e.pointerId); } catch {}
     stopPeek(); closePopups(); hidePreviews(); tip(null);
+    // sin efecto lupa mientras se mueve: hacía bailar los iconos y los cambios de sitio
+    targetHoverMix = 0; wakeMag();
     pinDrag = { b, ax, off: pinCenter(b, ax) - p0, moved: false };
     b.classList.add("pin-drag");
     b._noClick = true;
     b.addEventListener("pointermove", pinMove);
     b.addEventListener("pointerup", pinEnd);
     b.addEventListener("pointercancel", pinEnd);
-  }, PIN_HOLD_MS);
+    b.addEventListener("lostpointercapture", pinEnd);
+    if (ev) pinMove(ev);
+  };
+  const early = (ev) => {
+    const p = ax === "x" ? ev.clientX : ev.clientY, o = ax === "x" ? ev.clientY : ev.clientX;
+    if (Math.abs(p - p0) > 8 && Math.abs(p - p0) > Math.abs(o - other0)) begin(ev);
+    else if (Math.abs(o - other0) > 14) cancel();
+  };
+  const timer = setTimeout(() => begin(null), PIN_HOLD_MS);
   b.addEventListener("pointermove", early);
   b.addEventListener("pointerup", cancel);
   b.addEventListener("pointercancel", cancel);
@@ -1071,6 +1079,7 @@ function pinEnd() {
   d.b.removeEventListener("pointermove", pinMove);
   d.b.removeEventListener("pointerup", pinEnd);
   d.b.removeEventListener("pointercancel", pinEnd);
+  d.b.removeEventListener("lostpointercapture", pinEnd);
   d.b.classList.remove("pin-drag");
   d.b.style.transition = "translate .18s cubic-bezier(.2,.8,.2,1)";
   d.b.style.translate = "0px 0px";
@@ -1490,6 +1499,7 @@ async function poll() {
 /* ---------- eventos lupa suaves ---------- */
 $("#apps").addEventListener("mousemove", (e) => {
   appsHover = true;
+  if (pinDrag) return;
   if (D.dockMagnify !== false) {
     if (curHoverMix < 0.02) curMouseX = e.clientX;
     magTargetX = e.clientX;
