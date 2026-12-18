@@ -1006,16 +1006,25 @@ function dragPingEnd() {
 let pinDrag = null;
 const PIN_HOLD_MS = 350;
 function pinAxis() { return $("#dock").classList.contains("vertical") ? "y" : "x"; }
+/* Posiciones en unidades de maquetación (offsetLeft/Top): no cambian con las animaciones de
+   translate ni con el escalado de la barra. Con getBoundingClientRect, un vecino a medio apartarse
+   daba una posición falsa y el icono volvía atrás o se quedaba en un solo cambio. */
 function pinCenter(el, ax) {
-  const r = el.getBoundingClientRect();
-  const t = (el.style.translate || "0px 0px").split(" ").map(parseFloat);
-  return ax === "x" ? r.left + r.width / 2 - (t[0] || 0) : r.top + r.height / 2 - (t[1] || 0);
+  const apps = $("#apps");
+  const base = el.offsetParent === apps ? 0 : (ax === "x" ? apps.offsetLeft : apps.offsetTop);
+  return ax === "x" ? el.offsetLeft - base + el.offsetWidth / 2 : el.offsetTop - base + el.offsetHeight / 2;
+}
+function pinPointer(ev, ax) {
+  const apps = $("#apps"), r = apps.getBoundingClientRect();
+  return ax === "x" ? (ev.clientX - r.left) * (apps.offsetWidth / (r.width || 1))
+                    : (ev.clientY - r.top) * (apps.offsetHeight / (r.height || 1));
 }
 function pinSiblings() { return [...$("#apps").children].filter((x) => (x.dataset.k || "").startsWith("P:")); }
 function pinHoldStart(b, e) {
   /* Empieza a mover si se deja pulsado 350 ms o si se arrastra más de 8 px a lo largo de la barra
      (así vale también pulsar y arrastrar sin esperar). Moverse en la otra dirección lo cancela. */
   const ax = pinAxis(), p0 = ax === "x" ? e.clientX : e.clientY, other0 = ax === "x" ? e.clientY : e.clientX;
+  const l0 = pinPointer(e, ax);
   const cancel = () => { clearTimeout(timer); b.removeEventListener("pointermove", early); b.removeEventListener("pointerup", cancel); b.removeEventListener("pointercancel", cancel); };
   const begin = (ev) => {
     cancel();
@@ -1023,7 +1032,7 @@ function pinHoldStart(b, e) {
     stopPeek(); closePopups(); hidePreviews(); tip(null);
     // sin efecto lupa mientras se mueve: hacía bailar los iconos y los cambios de sitio
     targetHoverMix = 0; wakeMag();
-    pinDrag = { b, ax, off: pinCenter(b, ax) - p0, moved: false };
+    pinDrag = { b, ax, off: pinCenter(b, ax) - l0, moved: false };
     b.classList.add("pin-drag");
     b._noClick = true;
     b.addEventListener("pointermove", pinMove);
@@ -1044,28 +1053,27 @@ function pinHoldStart(b, e) {
 }
 function pinMove(ev) {
   const d = pinDrag; if (!d) return;
-  const p = d.ax === "x" ? ev.clientX : ev.clientY;
-  let want = p + d.off;
+  let want = pinPointer(ev, d.ax) + d.off;
   const sib = pinSiblings();
   if (sib.length > 1) {   // no salir de la zona de anclados
     const first = pinCenter(sib[0], d.ax), last = pinCenter(sib[sib.length - 1], d.ax);
     want = Math.max(Math.min(first, last) - 6, Math.min(Math.max(first, last) + 6, want));
   }
-  // cambiar de sitio con el vecino cuando se pasa su centro
-  const i = sib.indexOf(d.b);
-  const prev = sib[i - 1], next = sib[i + 1];
-  let swap = null;
-  if (next && want > pinCenter(next, d.ax)) swap = [next, next.nextSibling];
-  else if (prev && want < pinCenter(prev, d.ax)) swap = [prev, prev];
-  if (swap) {
-    const n = swap[0];
+  // cambiar de sitio con cada vecino cuyo centro se pase (puede ser más de uno de golpe)
+  for (let guard = 0; guard < 30; guard++) {
+    const cur = pinSiblings(), i = cur.indexOf(d.b);
+    const prev = cur[i - 1], next = cur[i + 1];
+    let n = null, ref = null;
+    if (next && want > pinCenter(next, d.ax)) { n = next; ref = next.nextSibling; }
+    else if (prev && want < pinCenter(prev, d.ax)) { n = prev; ref = prev; }
+    if (!n) break;
     const before = pinCenter(n, d.ax);
-    $("#apps").insertBefore(d.b, swap[1] === n ? n : swap[1]);
+    $("#apps").insertBefore(d.b, ref);
     d.moved = true;
-    const after = pinCenter(n, d.ax);
+    const delta = before - pinCenter(n, d.ax);
     // el vecino salta a su sitio nuevo: se anima desde donde estaba
     n.style.transition = "none";
-    n.style.translate = d.ax === "x" ? `${before - after}px 0px` : `0px ${before - after}px`;
+    n.style.translate = d.ax === "x" ? `${delta}px 0px` : `0px ${delta}px`;
     void n.offsetWidth;
     n.style.transition = "translate .18s cubic-bezier(.2,.8,.2,1)";
     n.style.translate = "0px 0px";
