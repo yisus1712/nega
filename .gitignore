@@ -33,3 +33,4 @@ nucleo/target/
 # copia comprimida de los informes de auditoría
 AUDITORIA_INTEGRAL.zip
 .tmp-*
+datos-dev-copia-*/

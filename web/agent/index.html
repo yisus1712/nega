@@ -170,6 +170,8 @@
   .send svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; fill: none; }
   .btn-y { background: var(--acc); color: var(--acc-fg); font-weight: 700; border: 0; border-radius: 8px; padding: 5px 10px; cursor: pointer; font-size: 11px; }
   .btn-n { background: rgba(255,255,255,.1); color: #fff; border: 0; border-radius: 8px; padding: 5px 10px; cursor: pointer; font-size: 11px; }
+  .ai-link { color: var(--accent, #7cc4ff); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; font-weight: 600; }
+  .ai-link:hover { filter: brightness(1.2); }
 </style>
 </head>
 <body>
@@ -195,7 +197,7 @@
         <button type="button" data-p="groq">Groq</button>
         <button type="button" data-p="local">Solo local</button>
       </div>
-      <div class="ai-hint" id="ai-hint">Obtén tu clave gratis en <b>aistudio.google.com/apikey</b> (0 MB en tu PC).</div>
+      <div class="ai-hint" id="ai-hint">Consigue tu clave gratis: <a class="ai-link" data-url="https://aistudio.google.com/apikey">abrir Google AI Studio ↗</a> (0 MB en tu PC).</div>
       <div class="inrow">
         <input id="ai-key" type="password" placeholder="Pega tu API key gratuita…">
         <button class="btn-y" id="ai-save" type="button">Guardar</button>
@@ -282,9 +284,9 @@ function syncProvUI() {
   document.querySelectorAll("#prov-seg button").forEach((b) => b.classList.toggle("on", b.dataset.p === curProv));
   const keyIn = $("#ai-key"), hint = $("#ai-hint");
   if (curProv === "gemini") {
-    keyIn.style.display = ""; hint.innerHTML = "Clave gratis en <b>aistudio.google.com/apikey</b> (Gemini 3.5 Flash Lite).";
+    keyIn.style.display = ""; hint.innerHTML = `Consigue tu clave gratis: <a class="ai-link" data-url="https://aistudio.google.com/apikey">abrir Google AI Studio ↗</a> (Gemini 3.5 Flash Lite).`;
   } else if (curProv === "groq") {
-    keyIn.style.display = ""; hint.innerHTML = "Clave gratis en <b>console.groq.com/keys</b> (Llama 3.3 70B).";
+    keyIn.style.display = ""; hint.innerHTML = `Consigue tu clave gratis: <a class="ai-link" data-url="https://console.groq.com/keys">abrir Groq ↗</a> (Llama 3.3 70B).`;
   } else {
     keyIn.style.display = "none"; hint.textContent = "Modo local sin internet (limpiar Temp, crear archivos, listas .txt).";
   }
@@ -464,6 +466,15 @@ document.addEventListener("pointermove", (e) => {
 fetch("/api/local/state?lite=1").then((r) => r.json()).then(applyGlassTheme).catch(() => {});
 fetch("/api/local/agent_state").then((r) => r.json()).then((d) => renderState(d.state)).catch(() => {});
 setTimeout(updateShape, 80);
+</script>
+<script>
+/* El enlace de la clave abre el navegador de verdad (Brave, Chrome...) en la página para crearla. */
+document.addEventListener("click", (ev) => {
+  const a = ev.target.closest && ev.target.closest(".ai-link");
+  if (!a) return;
+  ev.preventDefault();
+  fetch("/api/local/action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ a: "open_url", url: a.dataset.url }) });
+});
 </script>
 </body>
 </html>

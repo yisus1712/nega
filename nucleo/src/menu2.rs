@@ -53,6 +53,7 @@ struct Estado {
     raton: Option<(f32, f32)>,
     brillo: Vec<(Zona, f32)>, // resaltados que se encienden/apagan suaves
     apagado_abierto: bool,
+    foco_busca: bool, // se ha pulsado el buscador: borde de color y cursor, para que no parezca colgado
     // animación de apertura/cierre
     abierto_en: Option<Instant>,
     cerrando_desde: Option<Instant>,
@@ -65,7 +66,7 @@ thread_local! {
     static E: RefCell<Estado> = RefCell::new(Estado {
         lienzo: None, vista: Vista::Inicio, busqueda: String::new(), sel: 0, teclado: false,
         scroll: 0.0, scroll_obj: 0.0, contenido: 0.0, planas: vec![], zonas: vec![], raton: None,
-        brillo: vec![], apagado_abierto: false, abierto_en: None, cerrando_desde: None,
+        brillo: vec![], apagado_abierto: false, foco_busca: false, abierto_en: None, cerrando_desde: None,
         y_final: 0, x_final: 0, visible: false,
     });
 }
@@ -204,15 +205,19 @@ fn pintar(e: &mut Estado) {
         // buscador
         let caja_b = rect(28.0, 26.0, ANCHO - 56.0, 42.0);
         l.caja(caja_b, 21.0, p.campo);
-        l.borde(caja_b, 21.0, if !q.is_empty() { p.acento.alfa(0.55) } else { p.campo_borde }, 1.0);
+        let foco = !q.is_empty() || e.foco_busca;
+        if foco { l.caja(caja_b, 21.0, p.hover.alfa(0.5)); }
+        l.borde(caja_b, 21.0, if foco { p.acento.alfa(0.7) } else { p.campo_borde }, if foco { 1.5 } else { 1.0 });
         l.simbolo('\u{E721}', rect(44.0, 26.0, 22.0, 42.0), 15.0, p.tenue);
         if q.is_empty() {
             l.texto("Busca apps, ajustes o archivos", rect(76.0, 26.0, 480.0, 42.0), 14.0, 400, p.tenue, Alinear::Izq);
+            if e.foco_busca { l.linea(75.0, 37.0, 75.0, 57.0, p.acento, 1.5); }
         } else {
             l.texto(&q, rect(76.0, 26.0, 520.0, 42.0), 14.0, 400, p.texto, Alinear::Izq);
             let cx = 76.0 + l.medir(&q, 14.0, 400) + 1.5;
             l.linea(cx, 37.0, cx, 57.0, p.acento, 1.5);
         }
+
 
         // lista
         let arriba = ARRIBA_LISTA;
@@ -236,7 +241,7 @@ fn pintar(e: &mut Estado) {
             *y += 34.0;
         };
         let br = |z: &Zona| brillo_de(e, z);
-        let mut zonas: Vec<(D2D_RECT_F, Zona)> = vec![];
+        let mut zonas: Vec<(D2D_RECT_F, Zona)> = vec![(caja_b, Zona::Boton("buscar"))];
 
         let fila = |l: &Lienzo, zonas: &mut Vec<(D2D_RECT_F, Zona)>, a: &App, yc: f32, idx: usize, sub: Option<String>| {
             let yy = pant(yc);
@@ -386,7 +391,7 @@ fn pintar(e: &mut Estado) {
             let activo = *accion == "power" && e.apagado_abierto;
             if b > 0.0 || activo { l.caja(r, 8.0, p.hover.alfa(if activo { 1.0 } else { b })); }
             if *accion == "ai" {
-                estrellas(l, bx + 8.0, yp + 22.0, 24.0, p.texto2);
+                estrellas(l, bx + 11.5, yp + 25.5, 17.0, p.texto2);
             } else if etiqueta.is_empty() {
                 l.simbolo(*glifo, r, 15.0, p.texto2);
             } else {
@@ -484,6 +489,7 @@ fn boton(h: HWND, e: &mut Estado, b: &str) {
         "all" => { e.vista = Vista::Todas; e.scroll = 0.0; e.scroll_obj = 0.0; e.sel = 0; }
         "back" => { e.vista = Vista::Inicio; e.scroll = 0.0; e.scroll_obj = 0.0; e.sel = 0; }
         "power" => e.apagado_abierto = !e.apagado_abierto,
+        "buscar" => { e.foco_busca = true; e.apagado_abierto = false; }
         "websearch" => { accion("{\"a\":\"key\",\"k\":\"win+s\"}".into()); empezar_cierre(h, e); }
         "settings" => { accion("{\"a\":\"key\",\"k\":\"win+i\"}".into()); empezar_cierre(h, e); }
         "files" => { accion("{\"a\":\"key\",\"k\":\"win+e\"}".into()); empezar_cierre(h, e); }
@@ -508,7 +514,7 @@ fn boton(h: HWND, e: &mut Estado, b: &str) {
 fn mostrar(h: HWND, e: &mut Estado, x: i32, y: i32) {
     *MOSTRADO_EN.lock().unwrap() = Some(Instant::now());
     e.vista = Vista::Inicio; e.busqueda.clear(); e.sel = 0; e.teclado = false; e.scroll = 0.0; e.scroll_obj = 0.0;
-    e.apagado_abierto = false; e.brillo.clear(); e.raton = None;
+    e.apagado_abierto = false; e.foco_busca = false; e.brillo.clear(); e.raton = None;
     e.abierto_en = Some(Instant::now());
     e.cerrando_desde = None;
     e.x_final = x; e.y_final = y;
@@ -726,7 +732,11 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 if desactiva && !pronto && !modo_prueba() { empezar_cierre(h, e); }
                 Some(LRESULT(0))
             }
-            WM_SETCURSOR => { let _ = SetCursor(LoadCursorW(None, IDC_ARROW).ok()); Some(LRESULT(1)) }
+            WM_SETCURSOR => {
+                let en_busca = e.raton.map(|(x, y)| matches!(zona_en(e, x, y), Some(Zona::Boton("buscar")))).unwrap_or(false);
+                let _ = SetCursor(LoadCursorW(None, if en_busca { IDC_IBEAM } else { IDC_ARROW }).ok());
+                Some(LRESULT(1))
+            }
             WM_APP_ORDEN => { atender(h, e); Some(LRESULT(0)) }
             WM_APP_REPINTAR => { if e.visible { pintar(e); } Some(LRESULT(0)) }
             WM_DESTROY => { PostQuitMessage(0); Some(LRESULT(0)) }
@@ -807,6 +817,6 @@ fn estrellas(l: &Lienzo, x: f32, y: f32, tam: f32, color: Color) {
     let pt = |a: f32, b: f32| (x + a * k, y + b * k);
     let grande = [pt(12.0, 3.0), pt(13.9, 7.6), pt(18.5, 9.5), pt(13.9, 11.4), pt(12.0, 16.0), pt(10.1, 11.4), pt(5.5, 9.5), pt(10.1, 7.6)];
     let chica = [pt(5.0, 17.0), pt(5.9, 19.1), pt(8.0, 20.0), pt(5.9, 20.9), pt(5.0, 23.0), pt(4.1, 20.9), pt(2.0, 20.0), pt(4.1, 19.1)];
-    l.poligono(&grande, color, 1.4);
-    l.poligono(&chica, color, 1.4);
+    l.poligono(&grande, color, 1.15);
+    l.poligono(&chica, color, 1.15);
 }

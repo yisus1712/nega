@@ -42,6 +42,9 @@ def _lnk_index():
         if d.exists():
             for p in d.rglob("*.lnk"):
                 idx.setdefault(p.stem.lower(), str(p))
+            # accesos .url (los juegos de Steam, Epic...): su IconFile trae el icono grande
+            for p in d.rglob("*.url"):
+                idx.setdefault(p.stem.lower(), str(p))
     return idx
 
 
@@ -119,6 +122,7 @@ def _shell_icon_file(app_id, size=64):
         data = None
     if not data:
         return ""
+    data = _agrandar_si_enano(data, size)
     try:
         tmp = dest.with_suffix(".tmp")
         tmp.write_bytes(data)
@@ -128,10 +132,76 @@ def _shell_icon_file(app_id, size=64):
     return str(dest)
 
 
+def _ico_png(ico, size=64):
+    """Pasa un .ico a PNG con su imagen más grande (los .ico de Steam traen hasta 256 px)."""
+    import hashlib
+    dest = _icon_cache_dir() / ("ico-" + hashlib.sha1(ico.lower().encode("utf-8")).hexdigest()[:20] + ".png")
+    try:
+        if dest.is_file() and dest.stat().st_size > 0 and dest.stat().st_mtime >= os.path.getmtime(ico):
+            return str(dest)
+        from PIL import Image
+        im = Image.open(ico)
+        tams = sorted(im.info.get("sizes") or [im.size], key=lambda t: t[0] * t[1])
+        im.size = tams[-1]
+        im = im.convert("RGBA")
+        im.thumbnail((size, size), Image.LANCZOS)
+        tmp = dest.with_suffix(".tmp")
+        im.save(tmp, "PNG")
+        os.replace(tmp, dest)
+        return str(dest)
+    except Exception:
+        return ""
+
+
+def _url_icon(url_file):
+    """Icono de un acceso .url (IconFile=...), ya en PNG si es un .ico."""
+    try:
+        with open(url_file, encoding="utf-8", errors="ignore") as f:
+            for linea in f:
+                if linea.lower().startswith("iconfile="):
+                    ruta = os.path.expandvars(linea.split("=", 1)[1].strip().strip('"'))
+                    if ruta and os.path.isfile(ruta):
+                        return _ico_png(ruta) if ruta.lower().endswith(".ico") else ruta
+    except OSError:
+        pass
+    return ""
+
+
+def _agrandar_si_enano(png_bytes, size):
+    """El Shell, para apps cuyo icono solo trae 16 o 32 px, devuelve el dibujo pequeñito en
+    medio de un lienzo de 64 (salía un puntito en el menú). Se recorta al dibujo y se escala."""
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(png_bytes)).convert("RGBA")
+        w, h = im.size
+        # el marco tenue que a veces pinta el Shell (alfa bajo en el borde) no cuenta
+        caja = im.getchannel("A").point(lambda v: 255 if v > 128 else 0).getbbox()
+        if not caja:
+            return png_bytes
+        cw, ch = caja[2] - caja[0], caja[3] - caja[1]
+        if max(cw, ch) >= w * 0.6:
+            return png_bytes
+        lado = max(cw, ch)
+        cx, cy = (caja[0] + caja[2]) / 2, (caja[1] + caja[3]) / 2
+        recorte = im.crop((int(cx - lado / 2), int(cy - lado / 2), int(cx - lado / 2) + lado, int(cy - lado / 2) + lado))
+        grande = recorte.resize((int(size * 0.86),) * 2, Image.LANCZOS)
+        lienzo = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        off = (size - grande.size[0]) // 2
+        lienzo.alpha_composite(grande, (off, off))
+        out = io.BytesIO()
+        lienzo.save(out, "PNG")
+        return out.getvalue()
+    except Exception:
+        return png_bytes
+
+
 def _lnk_icon(lnk):
     """De un acceso directo saca el archivo que tiene el icono bueno (sin la flechita)."""
     if not lnk:
         return ""
+    if lnk.lower().endswith(".url"):
+        return _url_icon(lnk)
     try:
         if "sh" not in _shell:
             import comtypes
@@ -182,6 +252,8 @@ def _build():
                 icon = aid
             if not icon:
                 icon = _lnk_icon(lnks.get(name.lower(), ""))
+                if icon and icon.lower().endswith(".url"):
+                    icon = ""
             if not icon:
                 # accesos sin ruta legible (juegos, apps instaladas por otra cuenta...)
                 icon = _shell_icon_file(aid)
@@ -203,7 +275,7 @@ def _read_disk_cache():
         if p.is_file():
             data = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("apps"), list):
-                return float(data.get("t", 0.0)), data["apps"]
+                return (float(data.get("t", 0.0)) if data.get("v") == 2 else 0.0), data["apps"]
     except Exception:
         pass
     return 0.0, []
@@ -214,7 +286,7 @@ def _write_disk_cache(t, items):
         p = _disk_cache_path()
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"t": t, "apps": items}, ensure_ascii=False), encoding="utf-8")
+        tmp.write_text(json.dumps({"v": 2, "t": t, "apps": items}, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, p)
     except Exception:
         pass
