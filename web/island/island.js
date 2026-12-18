@@ -43,7 +43,10 @@ const RUST_ISLA = new URLSearchParams(location.search).get("rust") === "1";
 let rustRelevoT = 0;
 if (RUST_ISLA) {
   document.documentElement.classList.add("rust-compact");
-  window.__rustAbrir = () => { if (!open) setOpen(true); };
+  // si esta página se recarga estando abierta, la de Rust se había quedado apartada
+  if (host.rustIsla) host.rustIsla("mostrar");
+  // la ventana pudo quedarse escondida (pantalla completa, maximizada): se enseña antes de abrir
+  window.__rustAbrir = () => { if (_islandHideTimer) { clearTimeout(_islandHideTimer); _islandHideTimer = null; } host.visible(true); if (!open) setOpen(true); };
 }
 let hoverTimer = null, leaveTimer = null, toast = null, seenEvents = null, seenNotif = null;
 let lastShape = { x: -1, y: -1, width: 0, height: 0 }, shrinkShapeTimer = null;
