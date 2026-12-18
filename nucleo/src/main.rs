@@ -22,6 +22,8 @@ mod menu;
 mod menu2;
 mod ui;
 mod muelle;
+mod json;
+mod isla2;
 mod d2d;
 mod png;
 mod win;

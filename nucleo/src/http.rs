@@ -119,6 +119,13 @@ impl Drop for Sesion {
 /// GET que devuelve el cuerpo de la respuesta como texto. Para leer JSON del backend.
 impl Sesion {
     pub fn get(&mut self, ruta: &str) -> (u32, String) {
+        let (c, b) = self.get_bytes(ruta);
+        (c, String::from_utf8_lossy(&b).into_owned())
+    }
+
+    /// GET que devuelve el cuerpo tal cual (imágenes). El texto se convierte al final: partirlo en
+    /// trozos de 4 KB rompía las letras con tilde que caían justo en el corte.
+    pub fn get_bytes(&mut self, ruta: &str) -> (u32, Vec<u8>) {
         unsafe {
             let conexion = self.conexion;
             let verbo = ancho("GET");
@@ -134,7 +141,7 @@ impl Sesion {
                 0,
             );
             if peticion.is_null() {
-                return (0, String::new());
+                return (0, Vec::new());
             }
             let ok = HttpSendRequestW(peticion, ptr::null(), 0, ptr::null(), 0);
             let mut codigo: u32 = 0;
@@ -154,7 +161,7 @@ impl Sesion {
                     codigo = String::from_utf16_lossy(&buf[..fin]).trim().parse().unwrap_or(0);
                 }
             }
-            let mut cuerpo = String::new();
+            let mut cuerpo: Vec<u8> = Vec::new();
             if codigo > 0 {
                 let mut trozo = [0u8; 4096];
                 loop {
@@ -169,15 +176,11 @@ impl Sesion {
                     {
                         break;
                     }
-                    cuerpo.push_str(&String::from_utf8_lossy(&trozo[..leidos as usize]));
+                    cuerpo.extend_from_slice(&trozo[..leidos as usize]);
                 }
             }
             InternetCloseHandle(peticion);
-            if ok == 0 {
-                (0, String::new())
-            } else {
-                (codigo, cuerpo)
-            }
+            if ok == 0 { (0, Vec::new()) } else { (codigo, cuerpo) }
         }
     }
 }

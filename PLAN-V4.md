@@ -50,7 +50,7 @@ Ahora cada ventana Rust carga su propio Direct3D (~45 MB cada una). Juntas en un
 
 Hoy son 2.939 líneas de JS y 1.181 de CSS, con 12 pestañas.
 
-- [ ] **Isla compacta:** píldora con hora, notificación, música y llamada, y la animación de crecer/encoger con muelle. Es lo que se ve siempre, así que va primero.
+- [~] (18-12: prototipo `nucleo/src/isla2.rs` dentro de `--ui`, solo con NEGA_ISLA_RUST=1: muesca con orejas, hora, música con ecualizador, avisos y muelle; probar con «isla probar Título|Cuerpo». Falta: temas/cristal líquido, fuente Nunito, píldora «slim» al maximizar, monitor elegido, letra de canciones, colores de marca de cada app, y el paso a la isla abierta de Electron sin salto) **Isla compacta:** píldora con hora, notificación, música y llamada, y la animación de crecer/encoger con muelle. Es lo que se ve siempre, así que va primero.
 - [ ] **Pestañas por orden de uso:**
   1. notificaciones y música;
   2. llamadas y teléfono;
@@ -113,3 +113,4 @@ Es una WebView que muestra `web/phone` servida por el PC.
 - 18-12 mediodía: plan V4 escrito; motor partido en Motor (compartido) + Lienzo (por ventana); menú sigue igual (49 MB).
 - 18-12 tarde: Don prueba la copia de trabajo; arreglos (estrellitas, enlace de clave IA, iconos .url de Steam, foco del buscador, segundo zoom de la isla). Publicada la 1.3.18 en GitHub (main + v1.3.18 + instalador). OJO: el instalador y la actualización NO llevan nega-nucleo.exe (nucleo/target está en .gitignore): los amigos usan el menú HTML. Empaquetar el exe es tarea de la fase 7.
 - 18-12: barra: mover iconos dejando pulsado o arrastrando, anclados y abiertos mezclados (orden en localStorage `nega.dockOrder`, anclados también en config). Cerrar ventanas de administrador con EndTask. Fase 1: menú nítido al 125 %, `--ui` en marcha (Electron ya lo usa), muelle con pruebas. Siguiente: isla compacta en Rust dentro de `--ui` (fase 2).
+- 18-12 (tarde): fase 2 empezada. `json.rs` (lector), `http.rs` con `get_bytes` (arreglado el corte de tildes cada 4 KB), `d2d.rs` con formas/degradados/capas con máscara/imágenes desde bytes, `isla2.rs` prototipo. RAM del proceso `--ui` con menú + isla: ~48 MB privados. Problema abierto: la isla HTML hace compacta y abierta en la misma ventana; para cambiar solo la compacta hay que coordinar el paso a la abierta (Electron) sin salto, o hacer también la abierta en Rust.

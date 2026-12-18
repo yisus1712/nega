@@ -7,11 +7,12 @@
 //!
 //! Órdenes por stdin, una por línea, con la pieza delante:
 //!   menu alternar X Y [W H]   menu mostrar X Y   menu ocultar   menu recargar
+//!   isla ocultar   isla mostrar
 //!   cerrar                      (termina todo)
 //! Una orden sin pieza conocida va al menú, para seguir entendiendo el protocolo de `--menu-vivo`.
 //! Lo que una pieza pide a Electron sale por stdout, también una línea por petición.
 
-use crate::menu2;
+use crate::{isla2, menu2};
 
 /// Reparte una línea a su pieza.
 pub fn repartir(linea: &str) {
@@ -23,6 +24,7 @@ pub fn repartir(linea: &str) {
     };
     match pieza {
         "menu" => menu2::orden(resto),
+        "isla" => isla2::orden(resto),
         "cerrar" => menu2::orden("cerrar"),
         _ => menu2::orden(linea),
     }
@@ -30,6 +32,8 @@ pub fn repartir(linea: &str) {
 
 pub fn correr(puerto: u16) -> ! {
     menu2::crear(puerto);
+    // isla compacta en Rust: de momento solo si se pide (NEGA_ISLA_RUST=1), mientras se iguala a la HTML
+    if std::env::var("NEGA_ISLA_RUST").map(|v| v == "1").unwrap_or(false) { isla2::crear(puerto); }
     std::thread::spawn(|| {
         use std::io::BufRead;
         for linea in std::io::stdin().lock().lines() {

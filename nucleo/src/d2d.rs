@@ -386,6 +386,102 @@ impl Lienzo {
         }
     }
 
+    /// Construye una forma con líneas, arcos y curvas (la muesca de la isla, por ejemplo).
+    pub fn forma(&self, x0: f32, y0: f32, f: impl FnOnce(&Trazo)) -> Option<ID2D1PathGeometry> {
+        unsafe {
+            let fab = self.m.ctx.GetFactory().ok()?;
+            let geo = fab.CreatePathGeometry().ok()?;
+            let sink = geo.Open().ok()?;
+            sink.BeginFigure(Vector2 { X: x0, Y: y0 }, D2D1_FIGURE_BEGIN_FILLED);
+            f(&Trazo { s: &sink });
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close().ok()?;
+            Some(geo)
+        }
+    }
+
+    pub fn rellenar(&self, g: &ID2D1PathGeometry, c: Color) {
+        unsafe { self.m.ctx.FillGeometry(g, self.pincel(c), None); }
+    }
+
+    pub fn contorno(&self, g: &ID2D1PathGeometry, c: Color, grosor: f32) {
+        unsafe { self.m.ctx.DrawGeometry(g, self.pincel(c), grosor, None); }
+    }
+
+    fn paradas(&self, paradas: &[(f32, Color)]) -> Option<ID2D1GradientStopCollection> {
+        let v: Vec<D2D1_GRADIENT_STOP> = paradas.iter().map(|(p, c)| D2D1_GRADIENT_STOP { position: *p, color: c.d2d() }).collect();
+        unsafe { self.m.ctx.cast::<ID2D1RenderTarget>().ok()?.CreateGradientStopCollection(&v, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).ok() }
+    }
+
+    /// Rellena la forma con un degradado lineal de (x0,y0) a (x1,y1).
+    pub fn rellenar_lineal(&self, g: &ID2D1PathGeometry, x0: f32, y0: f32, x1: f32, y1: f32, paradas: &[(f32, Color)]) {
+        unsafe {
+            let Some(col) = self.paradas(paradas) else { return };
+            let p = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: x0, Y: y0 }, endPoint: Vector2 { X: x1, Y: y1 } };
+            if let Ok(b) = self.m.ctx.CreateLinearGradientBrush(&p, None, &col) { self.m.ctx.FillGeometry(g, &b, None); }
+        }
+    }
+
+    /// Rellena la forma con un degradado radial (un «resplandor» de color centrado en cx,cy).
+    pub fn rellenar_radial(&self, g: &ID2D1PathGeometry, cx: f32, cy: f32, rx: f32, ry: f32, paradas: &[(f32, Color)]) {
+        unsafe {
+            let Some(col) = self.paradas(paradas) else { return };
+            let p = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: Vector2 { X: cx, Y: cy }, gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 }, radiusX: rx, radiusY: ry };
+            if let Ok(b) = self.m.ctx.CreateRadialGradientBrush(&p, None, &col) { self.m.ctx.FillGeometry(g, &b, None); }
+        }
+    }
+
+    /// Todo lo que se pinte hasta `fin_capa` queda recortado por la forma y con esa opacidad.
+    pub fn capa_forma(&self, g: &ID2D1PathGeometry, opacidad: f32) {
+        unsafe {
+            let p = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: D2D_RECT_F { left: -1e6, top: -1e6, right: 1e6, bottom: 1e6 },
+                geometricMask: std::mem::ManuallyDrop::new(g.cast().ok()),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: opacidad.clamp(0.0, 1.0),
+                ..Default::default()
+            };
+            self.m.ctx.PushLayer(&p, None);
+            std::mem::ManuallyDrop::drop(&mut { p }.geometricMask);
+        }
+    }
+
+    /// Texto con otra fuente (la isla usa la que el usuario elige).
+    pub fn texto_con(&self, fuente: &str, s: &str, r: D2D_RECT_F, tam: f32, peso: u32, color: Color, alinear: Alinear) {
+        self.texto_fuente(fuente, s, r, tam, peso, color, alinear);
+    }
+
+    pub fn medir_con(&self, fuente: &str, s: &str, tam: f32, peso: u32) -> f32 {
+        let Some(f) = self.formato(fuente, tam, peso, Alinear::Izq) else { return 0.0 };
+        let u: Vec<u16> = s.encode_utf16().collect();
+        unsafe {
+            let Ok(lay) = self.m.dwrite.CreateTextLayout(&u, &f, 4000.0, 100.0) else { return 0.0 };
+            let mut m = DWRITE_TEXT_METRICS::default();
+            if lay.GetMetrics(&mut m).is_ok() { m.widthIncludingTrailingWhitespace } else { 0.0 }
+        }
+    }
+
+    /// Imagen desde bytes en memoria (carátulas e iconos que da el servidor), guardada con su clave.
+    pub fn imagen_de_bytes(&self, clave: &str, datos: &[u8]) -> Option<ID2D1Bitmap1> {
+        if let Some(b) = self.m.imagenes.borrow().get(clave) { return b.clone(); }
+        let b = unsafe {
+            (|| {
+                let st = self.m.wic.CreateStream().ok()?;
+                st.InitializeFromMemory(datos).ok()?;
+                let dec = self.m.wic.CreateDecoderFromStream(&st, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+                let fr = dec.GetFrame(0).ok()?;
+                self.bitmap_de_wic(&fr.cast().ok()?)
+            })()
+        };
+        self.m.imagenes.borrow_mut().insert(clave.to_string(), b.clone());
+        b
+    }
+
+    /// Ya hay una imagen guardada con esa clave (aunque sea «no se pudo»).
+    pub fn tiene_imagen(&self, clave: &str) -> bool { self.m.imagenes.borrow().contains_key(clave) }
+    pub fn imagen_guardada(&self, clave: &str) -> Option<ID2D1Bitmap1> { self.m.imagenes.borrow().get(clave).cloned().flatten() }
+
     pub fn imagen(&self, b: &ID2D1Bitmap1, r: D2D_RECT_F, opacidad: f32) {
         unsafe {
             self.m.ctx.DrawBitmap(b, Some(&r), opacidad, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
@@ -400,3 +496,25 @@ pub fn rect_win(r: &RECT) -> D2D_RECT_F { D2D_RECT_F { left: r.left as f32, top:
 
 #[allow(dead_code)]
 fn _sin_usar(_: PCWSTR) {}
+
+/// Pasos de una forma: línea, arco circular y curva de Bézier cúbica.
+pub struct Trazo<'a> { s: &'a ID2D1GeometrySink }
+
+impl Trazo<'_> {
+    pub fn linea(&self, x: f32, y: f32) { unsafe { self.s.AddLine(Vector2 { X: x, Y: y }); } }
+    /// Arco de radio `r` hasta (x,y); `horario` marca el sentido.
+    pub fn arco(&self, x: f32, y: f32, r: f32, horario: bool) {
+        let a = D2D1_ARC_SEGMENT {
+            point: Vector2 { X: x, Y: y },
+            size: D2D_SIZE_F { width: r, height: r },
+            rotationAngle: 0.0,
+            sweepDirection: if horario { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE },
+            arcSize: D2D1_ARC_SIZE_SMALL,
+        };
+        unsafe { self.s.AddArc(&a); }
+    }
+    pub fn curva(&self, c1: (f32, f32), c2: (f32, f32), p: (f32, f32)) {
+        let b = D2D1_BEZIER_SEGMENT { point1: Vector2 { X: c1.0, Y: c1.1 }, point2: Vector2 { X: c2.0, Y: c2.1 }, point3: Vector2 { X: p.0, Y: p.1 } };
+        unsafe { self.s.AddBezier(&b); }
+    }
+}
