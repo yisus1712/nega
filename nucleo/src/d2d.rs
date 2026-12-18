@@ -568,3 +568,45 @@ impl Trazo<'_> {
         unsafe { self.s.AddBezier(&b); }
     }
 }
+
+/// Los dos tonos principales de un icono (para teñir el aviso con los colores de la app), con el
+/// mismo método que `iconColors` de la isla HTML: se reduce a 24×24, se agrupan los píxeles con
+/// color por tono en 12 cajones y se toma el más fuerte y otro alejado. Sirve en cualquier hilo.
+pub fn colores_icono(datos: &[u8]) -> Option<(Color, Option<Color>)> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let st = wic.CreateStream().ok()?;
+        st.InitializeFromMemory(datos).ok()?;
+        let dec = wic.CreateDecoderFromStream(&st, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+        let fr = dec.GetFrame(0).ok()?;
+        let esc = wic.CreateBitmapScaler().ok()?;
+        esc.Initialize(&fr, 24, 24, WICBitmapInterpolationModeFant).ok()?;
+        let conv = wic.CreateFormatConverter().ok()?;
+        conv.Initialize(&esc, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
+        let mut px = vec![0u8; 24 * 24 * 4];
+        conv.CopyPixels(std::ptr::null(), 24 * 4, &mut px).ok()?;
+        // (peso, cuenta, r, g, b) por cajón de tono
+        let mut cajones = [(0f32, 0f32, 0f32, 0f32, 0f32); 12];
+        for c in px.chunks_exact(4) {
+            let (b, g, r, a) = (c[0] as f32, c[1] as f32, c[2] as f32, c[3]);
+            if a < 140 { continue; }
+            let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+            let sat = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
+            if mx < 40.0 || sat < 0.22 { continue; }
+            let mut hh = 0.0;
+            if mx != mn {
+                hh = if mx == r { ((g - b) / (mx - mn)) % 6.0 } else if mx == g { (b - r) / (mx - mn) + 2.0 } else { (r - g) / (mx - mn) + 4.0 };
+            }
+            let k = ((((hh * 60.0 + 360.0) % 360.0) / 30.0).round() as usize) % 12;
+            let e = &mut cajones[k];
+            e.0 += 1.0 + sat; e.1 += 1.0; e.2 += r; e.3 += g; e.4 += b;
+        }
+        let mut orden: Vec<usize> = (0..12).filter(|&k| cajones[k].1 > 0.0).collect();
+        orden.sort_by(|a, b| cajones[*b].0.partial_cmp(&cajones[*a].0).unwrap());
+        let color = |k: usize| { let e = cajones[k]; let f = |v: f32| ((v / e.1) * 1.2).min(255.0) as u8; Color::rgb(f(e.2), f(e.3), f(e.4)) };
+        let &k1 = orden.first()?;
+        let k2 = orden.iter().copied().find(|&k| { let d = (k as i32 - k1 as i32).abs(); d.min(12 - d) >= 3 });
+        Some((color(k1), k2.map(color)))
+    }
+}

@@ -11,7 +11,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -69,6 +69,7 @@ struct Datos {
     evento_texto: String,
     arte: Option<(String, Vec<u8>)>,
     iconos: Vec<(String, Vec<u8>)>,
+    colores_icono: Vec<(String, (Color, Option<Color>))>,
     fuente_datos: Option<Vec<u8>>,
 }
 
@@ -84,6 +85,30 @@ fn hex(h: &str) -> Option<Color> {
     let h = h.trim().trim_start_matches('#');
     if h.len() != 6 { return None; }
     Some(Color::rgb(u8::from_str_radix(&h[0..2], 16).ok()?, u8::from_str_radix(&h[2..4], 16).ok()?, u8::from_str_radix(&h[4..6], 16).ok()?))
+}
+
+/// Colores de marca de las apps conocidas (BRAND_CATALOG de la isla HTML): (palabras, color, segundo color).
+const MARCAS: &[(&[&str], &str, &str)] = &[
+    (&["claude", "anthropic"], "#e07a4f", "#3b82f6"),
+    (&["chatgpt", "openai"], "#10a37f", "#7dd3fc"),
+    (&["antigravity", "gemini"], "#4f8cff", "#a855f7"),
+    (&["visual studio code", "vscode", "code.exe"], "#2f9bf0", "#1e40af"),
+    (&["notion"], "#e5e7eb", "#64748b"),
+    (&["whatsapp"], "#25d366", ""), (&["discord"], "#5865f2", ""), (&["telegram"], "#29b6f6", ""),
+    (&["instagram"], "#e4405f", ""), (&["spotify"], "#1db954", ""), (&["youtube"], "#ff0033", ""),
+    (&["twitch"], "#9146ff", ""), (&["gmail", "google mail"], "#ea4335", ""),
+    (&["outlook", "thunderbird", "correo", "mail"], "#0a84ff", ""), (&["teams", "slack"], "#7c6ff6", ""),
+    (&["steam"], "#66c0f4", ""), (&["xbox"], "#22c55e", ""), (&["brave"], "#fb542b", ""),
+    (&["chrome", "edge", "firefox", "opera", "vivaldi"], "#4285f4", ""), (&["messenger", "facebook"], "#0084ff", ""),
+    (&["code", "orca", "terminal", "powershell", "nega", "notch"], "#3ddc97", ""),
+];
+
+fn marca(app: &str) -> Option<(Color, Color)> {
+    let a = app.to_lowercase();
+    MARCAS.iter().find(|(p, _, _)| p.iter().any(|x| a.contains(x))).and_then(|(_, c, c2)| {
+        let c = hex(c)?;
+        Some((c, hex(c2).unwrap_or(c)))
+    })
 }
 
 fn fuente_de(clave: &str) -> String {
@@ -118,6 +143,7 @@ fn leer_datos(v: &Valor) -> Datos {
         esquina: (v.get("cornerScale").num().unwrap_or(100.0) as f32 / 100.0).clamp(0.3, 2.0),
         fuente: fuente_de(v.get("font").texto()),
         fuente_datos: None,
+        colores_icono: Vec::new(),
         acento: hex(v.get("accent").texto()).unwrap_or_default(),
         titulo_cerrada: v.get("closedTitle").bool_o(true),
         musica_viva: v.get("liveMusic").bool_o(true),
@@ -149,7 +175,7 @@ fn leer_datos(v: &Valor) -> Datos {
 enum Modo {
     Reposo(String),
     Musica(Musica),
-    Aviso { titulo: String, cuerpo: String, icono: String },
+    Aviso { titulo: String, cuerpo: String, icono: String, app: String },
 }
 
 struct Isla {
@@ -165,6 +191,7 @@ struct Isla {
     orejas: Muelle,   // 1 = muesca con orejas, 0 = píldora
     forma: Forma,
     forzar_forma: Option<Forma>,
+    tonos: HashMap<String, (Color, Option<Color>)>,
     raton_en: Option<(f32, f32)>,
     brillo: Muelle,   // reflejo que sigue al ratón (0 fuera, 1 encima)
     aviso: Option<(Modo, Instant)>,
@@ -232,7 +259,7 @@ impl Isla {
         let mut nuevo: Option<Modo> = None;
         for a in &self.datos.avisos {
             if self.vistos.insert(a.id.clone()) && !self.primera && nuevo.is_none() {
-                nuevo = Some(Modo::Aviso { titulo: if a.titulo.is_empty() { a.app.clone() } else { a.titulo.clone() }, cuerpo: a.cuerpo.clone(), icono: a.icono.clone() });
+                nuevo = Some(Modo::Aviso { titulo: if a.titulo.is_empty() { a.app.clone() } else { a.titulo.clone() }, cuerpo: a.cuerpo.clone(), icono: a.icono.clone(), app: a.app.clone() });
             }
         }
         let top = self.datos.eventos_top;
@@ -243,7 +270,7 @@ impl Isla {
                 let t = self.datos.evento_texto.clone();
                 if nuevo.is_none() && !t.starts_with("Conectado") {
                     let (a, b) = t.split_once(" · ").map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or(("Nega".into(), t));
-                    nuevo = Some(Modo::Aviso { titulo: a, cuerpo: b, icono: String::new() });
+                    nuevo = Some(Modo::Aviso { app: a.clone(), titulo: a, cuerpo: b, icono: String::new() });
                 }
             }
             _ => {}
@@ -354,6 +381,7 @@ fn pintar(i: &mut Isla) {
     let (cristal, opac, inten, ccol, tema) = (d.cristal, d.opacidad, d.intensidad, d.color_cristal, d.tema);
     let brillo = i.brillo.valor_en(ahora).clamp(0.0, 1.0);
     let raton = i.raton_en;
+    let tonos = &i.tonos;
     // la rayita fina no lleva contenido
     let op = if i.forma == Forma::Fina { 0.0 } else { op };
     l.fotograma(|l| {
@@ -412,20 +440,34 @@ fn pintar(i: &mut Isla) {
                     l.texto_con(&fuente, &txt, rect(x, 0.0, (eq_x - 8.0 * s - x).max(0.0), h), 12.0 * s, 400, Color::rgb(245, 246, 247).alfa(op * 0.92), Alinear::Izq);
                 }
             }
-            Modo::Aviso { titulo, cuerpo, icono } => {
-                // resplandor del color del acento a la izquierda, como el «wash» de la isla HTML
-                l.rellenar_radial(&g, izq + 49.0 * s, 40.0 * s, 185.0 * s, 185.0 * s, &[(0.0, acento.alfa(0.16 * op)), (0.52, acento.alfa(0.05 * op)), (1.0, acento.alfa(0.0))]);
+            Modo::Aviso { titulo, cuerpo, icono, app } => {
+                // colores de la app: los del catálogo de marcas o, si no, los del propio icono;
+                // dos resplandores como la isla HTML (uno arriba a la izquierda y otro abajo a la derecha)
+                let (c1, c2) = marca(app).or_else(|| tonos.get(icono).map(|(a, b)| (*a, b.unwrap_or(Color::rgb(0x3b, 0x6f, 0xd8)))))
+                    .unwrap_or((acento, acento));
+                // la silueta `g` ya lleva el hueco de arriba: se pinta sin desplazar (si no, se
+                // quedaba una franja oscura arriba sin teñir)
+                l.desplazar(0.0, 0.0);
+                l.rellenar_radial(&g, izq + 30.0 * s, y0 + h * 0.42, (w * 0.62).max(190.0 * s), (w * 0.62).max(190.0 * s),
+                    &[(0.0, c1.alfa(0.42 * op)), (0.52, c1.alfa(0.14 * op)), (1.0, c1.alfa(0.0))]);
+                l.rellenar_radial(&g, izq + w - 40.0 * s, y0 + h * 0.95, (w * 0.6).max(200.0 * s), (w * 0.6).max(200.0 * s),
+                    &[(0.0, c2.alfa(0.34 * op)), (0.55, c2.alfa(0.10 * op)), (1.0, c2.alfa(0.0))]);
+                l.desplazar(0.0, y0);
                 let lado = 46.0 * s;
                 let x0 = izq + 14.0 * s;
                 let mut x = x0;
+                let caja = rect(x, (h - lado) / 2.0, lado, lado);
                 if let Some(b) = l.imagen_guardada(&format!("icono:{icono}")) {
                     l.capa(op);
-                    l.imagen(&b, rect(x, (h - lado) / 2.0, lado, lado), 1.0);
+                    l.imagen(&b, caja, 1.0);
                     l.fin_capa();
-                    x += lado + 12.0 * s;
                 } else {
-                    x += 6.0 * s;
+                    // sin icono: insignia con el color de la app y sus iniciales
+                    l.caja(caja, 13.0 * s, c1.alfa(0.22 * op));
+                    let ini: String = app.chars().filter(|c| c.is_alphanumeric()).take(2).collect::<String>().to_uppercase();
+                    l.texto_con(&fuente, &ini, caja, 16.0 * s, 800, c1.alfa(op), Alinear::Centro);
                 }
+                x += lado + 12.0 * s;
                 let ancho_txt = (izq + w - 16.0 * s - x).max(0.0);
                 l.texto_con(&fuente, titulo, rect(x, h / 2.0 - 19.0 * s, ancho_txt, 20.0 * s), 14.5 * s, 700, Color::rgb(245, 246, 247).alfa(op), Alinear::Izq);
                 l.texto_con(&fuente, cuerpo, rect(x, h / 2.0 + 1.0 * s, ancho_txt, 18.0 * s), 12.8 * s, 400, Color::rgba(235, 238, 242, 0.84 * op), Alinear::Izq);
@@ -486,7 +528,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         for (k, b) in &d.iconos { let _ = l.imagen_de_bytes(&format!("icono:{k}"), b); }
                         if let Some(f) = &d.fuente_datos { let _ = l.cargar_fuente(&d.fuente, f); }
                     }
-                    i.datos = Datos { arte: None, iconos: Vec::new(), fuente_datos: None, ..d };
+                    for (k, c) in &d.colores_icono { i.tonos.insert(k.clone(), *c); }
+                    i.datos = Datos { arte: None, iconos: Vec::new(), colores_icono: Vec::new(), fuente_datos: None, ..d };
                     i.mirar_avisos();
                     i.actualizar(h);
                 }
@@ -524,7 +567,9 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         o if o.starts_with("probar ") => {
                             // aviso de prueba sin pasar por el servidor: «isla probar Título|Cuerpo»
                             let (a, b) = o[7..].split_once('|').unwrap_or((&o[7..], ""));
-                            i.aviso = Some((Modo::Aviso { titulo: a.into(), cuerpo: b.into(), icono: String::new() }, Instant::now() + Duration::from_millis(5500)));
+                            let app = a.split(" · ").next().unwrap_or("").to_string();
+                            let (b, ic) = b.split_once('|').unwrap_or((b, ""));
+                            i.aviso = Some((Modo::Aviso { titulo: a.into(), cuerpo: b.into(), icono: ic.into(), app }, Instant::now() + Duration::from_millis(5500)));
                             i.actualizar(h);
                         }
                         o if o.starts_with("forma ") => {
@@ -581,7 +626,7 @@ pub fn crear(puerto: u16) {
         I.with(|c| *c.borrow_mut() = Some(Isla {
             lienzo, escala_pantalla: sp, datos, modo,
             ancho: Muelle::suave(w0 * 0.9), alto: Muelle::suave(h0 * 0.9), radio: Muelle::suave(r0 * 0.9), fundido: Muelle::new(1.0, 260.0, 1.0),
-            arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0),
+            arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
@@ -614,7 +659,10 @@ fn sondear(puerto: u16, hh: isize, mx: i32, my: i32) {
                 for a in &d.avisos {
                     if !a.icono.is_empty() && iconos_vistos.insert(a.icono.clone()) {
                         let (c2, b) = s.get_bytes(&format!("/api/notif-icon/{}", a.icono));
-                        if c2 == 200 { d.iconos.push((a.icono.clone(), b)); }
+                        if c2 == 200 {
+                            if let Some(c) = crate::d2d::colores_icono(&b) { d.colores_icono.push((a.icono.clone(), c)); }
+                            d.iconos.push((a.icono.clone(), b));
+                        }
                     }
                 }
                 // fuentes que la isla HTML trae en la web y Windows no tiene (Nunito, Quicksand…)
