@@ -89,6 +89,8 @@ pub struct Motor {
     pincel: ID2D1SolidColorBrush,
     formatos: RefCell<HashMap<(u32, u32, u8), IDWriteTextFormat>>,
     imagenes: RefCell<HashMap<String, Option<ID2D1Bitmap1>>>,
+    /// Fuentes que no están instaladas en Windows (la Nunito de la isla), por nombre.
+    fuentes: RefCell<HashMap<String, IDWriteFontCollection>>,
 }
 
 thread_local! {
@@ -125,7 +127,7 @@ impl Motor {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let pincel = ctx.CreateSolidColorBrush(&Color(1.0, 1.0, 1.0, 1.0).d2d(), None)?;
-            Ok(Motor { d3d, fabrica_dxgi, ctx, dcomp, dwrite, wic, pincel, formatos: RefCell::new(HashMap::new()), imagenes: RefCell::new(HashMap::new()) })
+            Ok(Motor { d3d, fabrica_dxgi, ctx, dcomp, dwrite, wic, pincel, formatos: RefCell::new(HashMap::new()), imagenes: RefCell::new(HashMap::new()), fuentes: RefCell::new(HashMap::new()) })
         }
     }
 }
@@ -284,10 +286,12 @@ impl Lienzo {
     }
 
     fn formato(&self, fuente: &str, tam: f32, peso: u32, alinear: Alinear) -> Option<IDWriteTextFormat> {
-        let clave = ((tam * 10.0) as u32, peso + if fuente.starts_with("Segoe Fluent") { 100000 } else { 0 }, alinear as u8);
+        let extra = if fuente.starts_with("Segoe Fluent") { 100000 } else if fuente.starts_with("Segoe UI") { 0 } else { 200000 + fuente.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32)) % 100000 * 1000 };
+        let clave = ((tam * 10.0) as u32, peso + extra, alinear as u8);
         if let Some(f) = self.m.formatos.borrow().get(&clave) { return Some(f.clone()); }
         let f = unsafe {
-            self.m.dwrite.CreateTextFormat(&HSTRING::from(fuente), None, DWRITE_FONT_WEIGHT(peso as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, tam, w!("es-es")).ok()?
+            let col = self.m.fuentes.borrow().get(fuente).cloned();
+            self.m.dwrite.CreateTextFormat(&HSTRING::from(fuente), col.as_ref(), DWRITE_FONT_WEIGHT(peso as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, tam, w!("es-es")).ok()?
         };
         unsafe {
             let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -431,6 +435,15 @@ impl Lienzo {
         }
     }
 
+    /// Contorno de la forma con un degradado radial (el reflejo del cristal que sigue al ratón).
+    pub fn contorno_radial(&self, g: &ID2D1PathGeometry, cx: f32, cy: f32, radio: f32, paradas: &[(f32, Color)], grosor: f32) {
+        unsafe {
+            let Some(col) = self.paradas(paradas) else { return };
+            let p = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: Vector2 { X: cx, Y: cy }, gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 }, radiusX: radio, radiusY: radio };
+            if let Ok(b) = self.m.ctx.CreateRadialGradientBrush(&p, None, &col) { self.m.ctx.DrawGeometry(g, &b, grosor, None); }
+        }
+    }
+
     /// Todo lo que se pinte hasta `fin_capa` queda recortado por la forma y con esa opacidad.
     pub fn capa_forma(&self, g: &ID2D1PathGeometry, opacidad: f32) {
         unsafe {
@@ -477,6 +490,43 @@ impl Lienzo {
         self.m.imagenes.borrow_mut().insert(clave.to_string(), b.clone());
         b
     }
+
+    /// Registra una fuente desde un archivo .woff2/.ttf en memoria con el nombre de familia `nombre`.
+    /// No hace falta instalarla en Windows. Devuelve si se pudo.
+    pub fn cargar_fuente(&self, nombre: &str, datos: &[u8]) -> bool {
+        if self.m.fuentes.borrow().contains_key(nombre) { return true; }
+        let r = unsafe {
+            (|| -> Result<IDWriteFontCollection> {
+                let f5: IDWriteFactory5 = self.m.dwrite.cast()?;
+                // .woff2 → fuente normal (DirectWrite sabe desempaquetarla)
+                let ttf: Vec<u8> = if datos.starts_with(b"wOF2") || datos.starts_with(b"wOFF") {
+                    let tipo = if datos.starts_with(b"wOF2") { DWRITE_CONTAINER_TYPE_WOFF2 } else { DWRITE_CONTAINER_TYPE_WOFF };
+                    let st = f5.UnpackFontFile(tipo, datos.as_ptr() as *const _, datos.len() as u32)?;
+                    let tam = st.GetFileSize()?;
+                    let mut frag: *mut std::ffi::c_void = std::ptr::null_mut();
+                    let mut ctx: *mut std::ffi::c_void = std::ptr::null_mut();
+                    st.ReadFileFragment(&mut frag, 0, tam, &mut ctx)?;
+                    let v = std::slice::from_raw_parts(frag as *const u8, tam as usize).to_vec();
+                    st.ReleaseFileFragment(ctx);
+                    v
+                } else { datos.to_vec() };
+                let cargador = f5.CreateInMemoryFontFileLoader()?;
+                f5.RegisterFontFileLoader(&cargador)?;
+                let archivo = cargador.CreateInMemoryFontFileReference(&f5, ttf.as_ptr() as *const _, ttf.len() as u32, None)?;
+                let b = f5.CreateFontSetBuilder()?;
+                b.AddFontFile(&archivo)?;
+                let set = b.CreateFontSet()?;
+                let col = f5.CreateFontCollectionFromFontSet(&set)?;
+                Ok(col.cast()?)
+            })()
+        };
+        match r {
+            Ok(c) => { self.m.fuentes.borrow_mut().insert(nombre.to_string(), c); self.m.formatos.borrow_mut().clear(); true }
+            Err(e) => { eprintln!("fuente {nombre}: {e}"); false }
+        }
+    }
+
+    pub fn tiene_fuente(&self, nombre: &str) -> bool { self.m.fuentes.borrow().contains_key(nombre) }
 
     /// Ya hay una imagen guardada con esa clave (aunque sea «no se pudo»).
     pub fn tiene_imagen(&self, clave: &str) -> bool { self.m.imagenes.borrow().contains_key(clave) }

@@ -21,6 +21,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::d2d::{rect, Alinear, Color, Lienzo};
@@ -50,12 +51,25 @@ struct Datos {
     titulo_cerrada: bool,
     musica_viva: bool,
     oculta: bool,        // pantalla completa, isla apagada…
+    forma_reposo: String,   // shapeIdle: escritorio sin ventana delante
+    forma_ventana: String,  // shapeWindowed
+    forma_max: String,      // shapeMax: ventana maximizada («slim» = rayita)
+    fg_grande: bool,
+    fg_ventana: bool,
+    hueco: f32,             // topGap
+    ancho_fino: f32,        // slimWidth
+    cristal: bool,
+    opacidad: f32,
+    intensidad: f32,
+    color_cristal: Color,
+    tema: Color,
     musica: Option<Musica>,
     avisos: Vec<Aviso>,
     eventos_top: f64,
     evento_texto: String,
     arte: Option<(String, Vec<u8>)>,
     iconos: Vec<(String, Vec<u8>)>,
+    fuente_datos: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -103,10 +117,23 @@ fn leer_datos(v: &Valor) -> Datos {
         escala: (v.get("islandScale").num().unwrap_or(100.0) as f32 / 100.0).clamp(0.6, 1.6),
         esquina: (v.get("cornerScale").num().unwrap_or(100.0) as f32 / 100.0).clamp(0.3, 2.0),
         fuente: fuente_de(v.get("font").texto()),
+        fuente_datos: None,
         acento: hex(v.get("accent").texto()).unwrap_or_default(),
         titulo_cerrada: v.get("closedTitle").bool_o(true),
         musica_viva: v.get("liveMusic").bool_o(true),
         oculta: !v.get("island").bool_o(true) || (v.get("hideInFullscreen").bool_o(true) && v.get("fgFull").bool_o(false)),
+        forma_reposo: { let b = v.get("mode").texto(); let x = v.get("shapeIdle").texto(); (if x.is_empty() { if b.is_empty() { "flotante" } else { b } } else { x }).to_string() },
+        forma_ventana: { let b = v.get("mode").texto(); let x = v.get("shapeWindowed").texto(); (if x.is_empty() { if b.is_empty() { "flotante" } else { b } } else { x }).to_string() },
+        forma_max: { let x = v.get("shapeMax").texto(); if !x.is_empty() { x.to_string() } else if v.get("slimWhenMax").bool_o(true) { "slim".into() } else { v.get("mode").texto().to_string() } },
+        fg_grande: v.get("fgBig").bool_o(false),
+        fg_ventana: !v.get("fgExe").texto().is_empty(),
+        hueco: v.get("topGap").num().unwrap_or(6.0) as f32,
+        ancho_fino: v.get("slimWidth").num().unwrap_or(142.0) as f32,
+        cristal: v.get("liquidGlass").bool_o(true),
+        opacidad: (v.get("glassOpacity").num().unwrap_or(88.0) as f32 / 100.0).clamp(0.2, 1.0),
+        intensidad: (v.get("glassIntensity").num().unwrap_or(22.0) as f32 / 100.0).clamp(0.0, 1.0),
+        color_cristal: hex(v.get("glassColor").texto()).unwrap_or(Color::rgb(255, 255, 255)),
+        tema: match v.get("theme").texto() { "negro_puro" => Color::rgb(0, 0, 0), "grafito" => Color::rgb(28, 29, 32), _ => Color::rgb(13, 13, 14) },
         musica,
         avisos,
         eventos_top: ev.get("time").num().unwrap_or(0.0),
@@ -134,6 +161,12 @@ struct Isla {
     alto: Muelle,
     radio: Muelle,
     fundido: Muelle,
+    arriba: Muelle,   // hueco con el borde de arriba (flotante)
+    orejas: Muelle,   // 1 = muesca con orejas, 0 = píldora
+    forma: Forma,
+    forzar_forma: Option<Forma>,
+    raton_en: Option<(f32, f32)>,
+    brillo: Muelle,   // reflejo que sigue al ratón (0 fuera, 1 encima)
     aviso: Option<(Modo, Instant)>,
     vistos: HashSet<String>,
     evento_visto: Option<f64>,
@@ -153,12 +186,32 @@ fn hora_y_fecha() -> String {
     format!("{:02}:{:02} · {} {}", t.wHour, t.wMinute, DIAS[(t.wDayOfWeek % 7) as usize], t.wDay)
 }
 
-/// Tamaño (ancho, alto, radio de abajo) de cada modo, en píxeles lógicos antes de la escala de la isla.
-fn medidas(m: &Modo, d: &Datos) -> (f32, f32, f32) {
-    match m {
-        Modo::Reposo(_) => (162.0, 34.0, 14.0),
-        Modo::Musica(_) => if d.titulo_cerrada { (250.0, 34.0, 14.0) } else { (144.0, 34.0, 14.0) },
-        Modo::Aviso { .. } => (444.0, 68.0, 24.0),
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Forma { Muesca, Flotante, Fina }
+
+/// La forma según lo que hay delante, como `resolveIslandShape` de la isla HTML.
+fn forma_de(d: &Datos, aviso: bool) -> Forma {
+    let f = |x: &str| if x == "muesca" { Forma::Muesca } else { Forma::Flotante };
+    if d.fg_grande {
+        if aviso { return if d.forma_max == "muesca" { Forma::Muesca } else { Forma::Flotante }; }
+        if d.forma_max == "slim" { return Forma::Fina; }
+        return f(&d.forma_max);
+    }
+    if d.fg_ventana { return f(&d.forma_ventana); }
+    f(&d.forma_reposo)
+}
+
+/// (ancho, alto, radio) de cada modo y forma, en píxeles lógicos antes de la escala de la isla.
+/// Son los tamaños de island.css («tamaños reales», medidos a 1920×1080).
+fn medidas(m: &Modo, d: &Datos, f: Forma) -> (f32, f32, f32) {
+    let c = d.esquina;
+    match (f, m) {
+        (_, Modo::Aviso { .. }) => if f == Forma::Muesca { (444.0, 68.0, 24.0 * c) } else { (456.0, 68.0, 26.0 * c) },
+        (Forma::Fina, _) => (d.ancho_fino, 6.0, 3.0),
+        (Forma::Flotante, Modo::Reposo(_)) => (146.0, 42.0, 21.0),
+        (Forma::Flotante, Modo::Musica(_)) => (if d.titulo_cerrada { 296.0 } else { 246.0 }, 44.0, 22.0),
+        (Forma::Muesca, Modo::Reposo(_)) => (162.0, 30.0, 14.0 * c),
+        (Forma::Muesca, Modo::Musica(_)) => (if d.titulo_cerrada { 250.0 } else { 144.0 }, 30.0, 14.0 * c),
     }
 }
 
@@ -204,8 +257,13 @@ impl Isla {
 
     fn actualizar(&mut self, h: HWND) {
         let m = self.modo_deseado();
-        let (w, hh, r) = medidas(&m, &self.datos);
+        let forma = self.forzar_forma.filter(|f| *f != Forma::Fina || !matches!(m, Modo::Aviso { .. }))
+            .unwrap_or_else(|| forma_de(&self.datos, matches!(m, Modo::Aviso { .. })));
+        let (w, hh, r) = medidas(&m, &self.datos, forma);
         let s = self.datos.escala;
+        self.forma = forma;
+        self.arriba.ir_a(if forma == Forma::Flotante { self.datos.hueco } else { 0.0 });
+        self.orejas.ir_a(if forma == Forma::Muesca { 1.0 } else { 0.0 });
         let cambia_tipo = std::mem::discriminant(&m) != std::mem::discriminant(&self.modo)
             || matches!((&m, &self.modo), (Modo::Aviso { titulo: a, .. }, Modo::Aviso { titulo: b, .. }) if a != b)
             || matches!((&m, &self.modo), (Modo::Musica(a), Modo::Musica(b)) if a.titulo != b.titulo);
@@ -216,7 +274,7 @@ impl Isla {
         self.modo = m;
         self.ancho.ir_a(w * s);
         self.alto.ir_a(hh * s);
-        self.radio.ir_a(r * s * self.datos.esquina);
+        self.radio.ir_a(r * s);
         self.mostrar_u_ocultar(h);
         despertar(h);
     }
@@ -231,7 +289,8 @@ impl Isla {
 
     fn animando(&self) -> bool {
         let ahora = Instant::now();
-        !(self.ancho.quieto_en(ahora) && self.alto.quieto_en(ahora) && self.radio.quieto_en(ahora) && self.fundido.quieto_en(ahora))
+        !(self.ancho.quieto_en(ahora) && self.alto.quieto_en(ahora) && self.radio.quieto_en(ahora) && self.fundido.quieto_en(ahora)
+            && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora))
             || matches!(&self.modo, Modo::Musica(m) if m.sonando)
             || self.aviso.is_some()
     }
@@ -239,23 +298,40 @@ impl Isla {
 
 fn despertar(h: HWND) { unsafe { SetTimer(Some(h), TEMPORIZADOR, 8, None); } }
 
-/// Forma de la muesca: cuerpo de `w`×`h` centrado en `cx`, esquinas de abajo de radio `r` y dos
-/// orejas cóncavas arriba que la funden con el borde de la pantalla.
-fn muesca(l: &Lienzo, cx: f32, w: f32, h: f32, r: f32) -> Option<windows::Win32::Graphics::Direct2D::ID2D1PathGeometry> {
-    let e = OREJA.min(h * 0.5);
-    let r = r.min(h - e).min(w * 0.5).max(0.0);
+/// Silueta de la isla: cuerpo de `w`×`h` centrado en `cx` y bajado `y0`. Con `orejas` = 1 es la
+/// muesca (esquinas de abajo de radio `r` y dos orejas cóncavas que la funden con el borde de la
+/// pantalla, la misma curva que la isla HTML); con 0 es una píldora con las cuatro esquinas
+/// redondeadas. Los valores intermedios mezclan las dos, para pasar de una a otra con el muelle.
+fn silueta(l: &Lienzo, cx: f32, y0: f32, w: f32, h: f32, r: f32, orejas: f32) -> Option<windows::Win32::Graphics::Direct2D::ID2D1PathGeometry> {
+    let r = r.min(h / 2.0).min(w / 2.0).max(0.5);
     let izq = cx - w / 2.0;
     let der = cx + w / 2.0;
-    let k = 0.552; // curva de Bézier que imita un cuarto de círculo
-    l.forma(izq - e, 0.0, |t| {
-        t.curva((izq - e + e * k, 0.0), (izq, e - e * k), (izq, e));
-        t.linea(izq, h - r);
-        if r > 0.1 { t.arco(izq + r, h, r, false); }
-        t.linea(der - r, h);
-        if r > 0.1 { t.arco(der, h - r, r, false); }
-        t.linea(der, e);
-        t.curva((der, e - e * k), (der + e - e * k, 0.0), (der + e, 0.0));
-    })
+    let fin = y0 + h;
+    let o = orejas.clamp(0.0, 1.0);
+    let e = (14.0 * o).min((h - r - 1.0).max(0.0));
+    let rt = r * (1.0 - o); // radio de arriba: 0 en la muesca, r en la píldora
+    if e > 0.3 {
+        l.forma(izq - e, y0, |t| {
+            t.curva((izq - e * 0.42, y0), (izq, y0 + e * 0.42), (izq, y0 + e));
+            t.linea(izq, fin - r);
+            t.arco(izq + r, fin, r, false);
+            t.linea(der - r, fin);
+            t.arco(der, fin - r, r, false);
+            t.linea(der, y0 + e);
+            t.curva((der, y0 + e * 0.42), (der + e * 0.42, y0), (der + e, y0));
+        })
+    } else {
+        l.forma(izq + rt, y0, |t| {
+            t.linea(der - rt, y0);
+            if rt > 0.3 { t.arco(der, y0 + rt, rt, true); }
+            t.linea(der, fin - r);
+            t.arco(der - r, fin, r, true);
+            t.linea(izq + r, fin);
+            t.arco(izq, fin - r, r, true);
+            t.linea(izq, y0 + rt);
+            if rt > 0.3 { t.arco(izq + rt, y0, rt, true); }
+        })
+    }
 }
 
 fn pintar(i: &mut Isla) {
@@ -272,13 +348,40 @@ fn pintar(i: &mut Isla) {
     // el contenido se coloca ya con el tamaño final y la forma lo va descubriendo al crecer
     // (como la isla HTML): así el texto no se recorta con «…» a mitad de animación
     let (wf, hf) = (i.ancho.objetivo(), i.alto.objetivo());
+    let y0 = i.arriba.valor_en(ahora);
+    let orejas = i.orejas.valor_en(ahora);
+    let d = &i.datos;
+    let (cristal, opac, inten, ccol, tema) = (d.cristal, d.opacidad, d.intensidad, d.color_cristal, d.tema);
+    let brillo = i.brillo.valor_en(ahora).clamp(0.0, 1.0);
+    let raton = i.raton_en;
+    // la rayita fina no lleva contenido
+    let op = if i.forma == Forma::Fina { 0.0 } else { op };
     l.fotograma(|l| {
-        let Some(g) = muesca(l, cx, w, h, r) else { return };
-        // fondo: negro con un leve brillo arriba, como la isla «negro»
-        l.rellenar_lineal(&g, 0.0, 0.0, 0.0, h, &[(0.0, Color::rgb(14, 14, 16)), (1.0, Color::rgb(0, 0, 0))]);
+        let Some(g) = silueta(l, cx, y0, w, h, r, orejas) else { return };
+        let (izq0, der0) = (cx - w / 2.0, cx + w / 2.0);
+        // cuerpo: cristal líquido (el color del tema con la opacidad de Ajustes, un poco más
+        // transparente abajo a la derecha) o el color del tema sin más
+        if cristal {
+            l.rellenar_lineal(&g, izq0, y0, der0, y0 + h, &[(0.0, tema.alfa(opac)), (1.0, tema.alfa((opac - 0.04).max(0.18)))]);
+        } else {
+            l.rellenar(&g, tema);
+        }
+        // borde de cristal y reflejo que sigue al ratón (los valores de syncLightGradient)
+        let k = brillo;
+        let a0 = (0.22 + inten * 0.65) * k + 0.08 * (1.0 - k);
+        let a1 = (0.09 + inten * 0.28) * k + 0.07 * (1.0 - k);
+        let a2 = 0.07 + inten * 0.14;
+        if cristal {
+            let (mx, my) = raton.unwrap_or((-999.0, -999.0));
+            l.contorno_radial(&g, mx, my, 145.0, &[(0.0, ccol.alfa(a0)), (0.55, ccol.alfa(a1)), (1.0, ccol.alfa(a2))], 1.15);
+        } else {
+            l.contorno(&g, Color::rgba(255, 255, 255, 0.09), 1.0);
+        }
         let (w, h) = (wf, hf);
         let izq = cx - w / 2.0;
         l.capa_forma(&g, 1.0);
+        l.desplazar(0.0, y0);
+        let flotante = orejas < 0.5;
         match &modo {
             Modo::Reposo(txt) => {
                 l.texto_con(&fuente, txt, rect(izq, 0.0, w, h), 12.0 * s, 600, Color::rgb(245, 246, 247).alfa(op * 0.95), Alinear::Centro);
@@ -288,7 +391,7 @@ fn pintar(i: &mut Isla) {
                 let mut x = izq + pad;
                 let arte = l.imagen_guardada(&format!("arte:{}", m.arte));
                 if let Some(b) = arte {
-                    let lado = 18.0 * s;
+                    let lado = if flotante { 26.0 } else { 18.0 } * s;
                     l.capa(op);
                     l.imagen(&b, rect(x, (h - lado) / 2.0, lado, lado), 1.0);
                     l.fin_capa();
@@ -325,9 +428,10 @@ fn pintar(i: &mut Isla) {
                 }
                 let ancho_txt = (izq + w - 16.0 * s - x).max(0.0);
                 l.texto_con(&fuente, titulo, rect(x, h / 2.0 - 19.0 * s, ancho_txt, 20.0 * s), 14.5 * s, 700, Color::rgb(245, 246, 247).alfa(op), Alinear::Izq);
-                l.texto_con(&fuente, cuerpo, rect(x, h / 2.0 + 1.0 * s, ancho_txt, 18.0 * s), 13.0 * s, 400, Color::rgba(235, 238, 242, 0.62 * op), Alinear::Izq);
+                l.texto_con(&fuente, cuerpo, rect(x, h / 2.0 + 1.0 * s, ancho_txt, 18.0 * s), 12.8 * s, 400, Color::rgba(235, 238, 242, 0.84 * op), Alinear::Izq);
             }
         }
+        l.desplazar(0.0, 0.0);
         l.fin_capa();
     });
 }
@@ -344,7 +448,8 @@ fn escala_en(x: i32, y: i32) -> f32 {
 fn ajustar_region(h: HWND, i: &mut Isla) {
     let sp = i.escala_pantalla;
     let w = ((i.ancho.valor() + 2.0 * OREJA) * sp).round() as i32;
-    let hh = (i.alto.valor() * sp).round() as i32;
+    // la región incluye el hueco de arriba (flotante): sin él se cortaba el borde de abajo
+    let hh = ((i.alto.valor() + i.arriba.valor() + 2.0) * sp).round() as i32;
     if (w - i.region.0).abs() <= 1 && (hh - i.region.1).abs() <= 1 { return; }
     i.region = (w, hh);
     let x0 = ((VENT_W * sp).round() as i32 - w) / 2;
@@ -379,11 +484,30 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     if let Some(l) = &i.lienzo {
                         if let Some((k, b)) = &d.arte { let _ = l.imagen_de_bytes(&format!("arte:{k}"), b); }
                         for (k, b) in &d.iconos { let _ = l.imagen_de_bytes(&format!("icono:{k}"), b); }
+                        if let Some(f) = &d.fuente_datos { let _ = l.cargar_fuente(&d.fuente, f); }
                     }
-                    i.datos = Datos { arte: None, iconos: Vec::new(), ..d };
+                    i.datos = Datos { arte: None, iconos: Vec::new(), fuente_datos: None, ..d };
                     i.mirar_avisos();
                     i.actualizar(h);
                 }
+                Some(LRESULT(0))
+            }
+            WM_MOUSEMOVE => {
+                // el reflejo del borde sigue al ratón, como en la isla HTML
+                let sp = i.escala_pantalla;
+                let (x, y) = ((l.0 & 0xFFFF) as i16 as f32 / sp, ((l.0 >> 16) & 0xFFFF) as i16 as f32 / sp);
+                if i.raton_en.is_none() {
+                    let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+                    let _ = TrackMouseEvent(&mut t);
+                }
+                i.raton_en = Some((x, y));
+                i.brillo.ir_a(1.0);
+                despertar(h);
+                Some(LRESULT(0))
+            }
+            0x02A3 /* WM_MOUSELEAVE */ => {
+                i.brillo.ir_a(0.0);
+                despertar(h);
                 Some(LRESULT(0))
             }
             WM_LBUTTONUP => {
@@ -401,6 +525,11 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                             // aviso de prueba sin pasar por el servidor: «isla probar Título|Cuerpo»
                             let (a, b) = o[7..].split_once('|').unwrap_or((&o[7..], ""));
                             i.aviso = Some((Modo::Aviso { titulo: a.into(), cuerpo: b.into(), icono: String::new() }, Instant::now() + Duration::from_millis(5500)));
+                            i.actualizar(h);
+                        }
+                        o if o.starts_with("forma ") => {
+                            // pruebas: «isla forma slim|flotante|muesca|auto»
+                            i.forzar_forma = match &o[6..] { "slim" => Some(Forma::Fina), "flotante" => Some(Forma::Flotante), "muesca" => Some(Forma::Muesca), _ => None };
                             i.actualizar(h);
                         }
                         _ => {}
@@ -448,10 +577,11 @@ pub fn crear(puerto: u16) {
         };
         let datos = Datos { escala: 0.9, esquina: 1.0, fuente: "Segoe UI Variable Text".into(), acento: Color::default(), titulo_cerrada: true, musica_viva: true, oculta: true, ..Default::default() };
         let modo = Modo::Reposo(hora_y_fecha());
-        let (w0, h0, r0) = medidas(&modo, &datos);
+        let (w0, h0, r0) = medidas(&modo, &datos, Forma::Fina);
         I.with(|c| *c.borrow_mut() = Some(Isla {
             lienzo, escala_pantalla: sp, datos, modo,
             ancho: Muelle::suave(w0 * 0.9), alto: Muelle::suave(h0 * 0.9), radio: Muelle::suave(r0 * 0.9), fundido: Muelle::new(1.0, 260.0, 1.0),
+            arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
@@ -465,6 +595,7 @@ fn sondear(puerto: u16, hh: isize, mx: i32, my: i32) {
     let mut ses: Option<crate::http::Sesion> = None;
     let mut arte_visto = String::new();
     let mut iconos_vistos: HashSet<String> = HashSet::new();
+    let mut fuente_pedida = String::new();
     loop {
         if ses.is_none() { ses = crate::http::Sesion::nueva(if puerto == 0 { 8765 } else { puerto }); }
         let mut espera = 1500;
@@ -485,6 +616,12 @@ fn sondear(puerto: u16, hh: isize, mx: i32, my: i32) {
                         let (c2, b) = s.get_bytes(&format!("/api/notif-icon/{}", a.icono));
                         if c2 == 200 { d.iconos.push((a.icono.clone(), b)); }
                     }
+                }
+                // fuentes que la isla HTML trae en la web y Windows no tiene (Nunito, Quicksand…)
+                if !d.fuente.starts_with("Segoe") && d.fuente != fuente_pedida {
+                    fuente_pedida = d.fuente.clone();
+                    let (c2, b) = s.get_bytes(&format!("/static/fonts/{}.woff2", d.fuente.to_lowercase()));
+                    if c2 == 200 { d.fuente_datos = Some(b); }
                 }
                 *DATOS.lock().unwrap() = Some(d);
                 unsafe { let _ = PostMessageW(Some(HWND(hh as *mut _)), WM_APP_DATOS, WPARAM(0), LPARAM(0)); }
