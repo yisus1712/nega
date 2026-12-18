@@ -94,6 +94,16 @@ def _spawn_island(exe, root, port, cfg, args, island_on=None):
     ]
     if cfg.get("island_cpu"):
         extra.append("--cpu")
+    # Menú de Inicio nativo en Rust (≈4 MB frente a 100-145 MB del de Electron). Si el núcleo no
+    # está compilado o se apaga con menu_rust=false, Electron sigue usando el menú HTML.
+    if cfg.get("menu_rust", True):
+        try:
+            from . import nucleo
+            exe_menu = nucleo.ruta_exe()
+        except Exception:
+            exe_menu = None
+        if exe_menu is not None:
+            extra.append(f"--menu-rust={exe_menu}")
     if getattr(args, "abrir_ajustes", False):
         extra.append("--open-settings")
         args.abrir_ajustes = False

@@ -658,7 +658,12 @@ fn icono_de(ruta: &str) -> isize {
     let mut hicon: isize = 0;
     unsafe {
         let wpath: Vec<u16> = ruta.encode_utf16().chain(std::iter::once(0)).collect();
-        ExtractIconExW(wpath.as_ptr(), 0, &mut hicon, std::ptr::null_mut(), 1);
+        // 48 px de verdad: ExtractIconEx da el de 32 y a 42 px se veía borroso
+        let mut id: u32 = 0;
+        if PrivateExtractIconsW(wpath.as_ptr(), 0, 48, 48, &mut hicon, &mut id, 1, 0) == 0 || hicon == -1 {
+            hicon = 0;
+            ExtractIconExW(wpath.as_ptr(), 0, &mut hicon, std::ptr::null_mut(), 1);
+        }
     }
     let mut c = icon_cache().lock().unwrap();
     c.insert(ruta.to_string(), hicon);
@@ -670,6 +675,7 @@ fn png_cache() -> &'static Mutex<std::collections::HashMap<String, (u32, u32, Ve
     PNG_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
+/// PNG decodificado (BGRA, alfa sin premultiplicar), una vez por archivo.
 fn png_decodificado(ruta: &str) -> Option<(u32, u32, Vec<u8>)> {
     {
         let c = png_cache().lock().unwrap();
@@ -687,53 +693,102 @@ fn png_decodificado(ruta: &str) -> Option<(u32, u32, Vec<u8>)> {
     }
 }
 
-pub fn dibujar_png_pub(hdc: HDC, x: i32, y: i32, tam: i32, ruta: &str) { dibujar_png(hdc, x, y, tam, ruta) }
-fn dibujar_png(hdc: HDC, x: i32, y: i32, tam: i32, ruta: &str) {
-    if let Some((w, h, px)) = png_decodificado(ruta) {
-        // escalar nearest-neighbor a tam x tam
-        let mut buf = vec![0u8; (tam as usize) * (tam as usize) * 4];
-        for dy in 0..tam as usize {
-            for dx in 0..tam as usize {
-                let sx = (dx * w as usize) / tam as usize;
-                let sy = (dy * h as usize) / tam as usize;
-                let si = (sy * w as usize + sx) * 4;
-                let di = (dy * tam as usize + dx) * 4;
-                buf[di] = px[si];
-                buf[di + 1] = px[si + 1];
-                buf[di + 2] = px[si + 2];
-                buf[di + 3] = px[si + 3];
+/// Reduce a `tam`×`tam` promediando todos los píxeles que caen en cada uno (no «vecino más
+/// próximo», que dejaba los iconos dentados) y premultiplica el alfa, que es lo que pide AlphaBlend.
+fn escalar_premultiplicado(w: u32, h: u32, px: &[u8], tam: u32) -> Vec<u8> {
+    let (w, h, tam) = (w as usize, h as usize, tam as usize);
+    let mut out = vec![0u8; tam * tam * 4];
+    for dy in 0..tam {
+        let y0 = dy * h / tam;
+        let y1 = (((dy + 1) * h + tam - 1) / tam).max(y0 + 1).min(h);
+        for dx in 0..tam {
+            let x0 = dx * w / tam;
+            let x1 = (((dx + 1) * w + tam - 1) / tam).max(x0 + 1).min(w);
+            let (mut b, mut g, mut r, mut al, mut n) = (0u32, 0u32, 0u32, 0u32, 0u32);
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let i = (sy * w + sx) * 4;
+                    let a = px[i + 3] as u32;
+                    b += px[i] as u32 * a;
+                    g += px[i + 1] as u32 * a;
+                    r += px[i + 2] as u32 * a;
+                    al += a;
+                    n += 1;
+                }
+            }
+            let o = (dy * tam + dx) * 4;
+            if n > 0 {
+                out[o] = (b / 255 / n) as u8;
+                out[o + 1] = (g / 255 / n) as u8;
+                out[o + 2] = (r / 255 / n) as u8;
+                out[o + 3] = (al / n) as u8;
             }
         }
-        let bih = BitmapInfoHeader {
-            size: std::mem::size_of::<BitmapInfoHeader>() as u32,
-            width: tam,
-            height: -tam,
-            planes: 1,
-            bit_count: 32,
-            compression: 0,
-            size_image: 0,
-            x_pels_per_meter: 0,
-            y_pels_per_meter: 0,
-            clr_used: 0,
-            clr_important: 0,
-        };
-        unsafe {
-            SetDIBitsToDevice(
-                hdc,
-                x,
-                y,
-                tam as u32,
-                tam as u32,
-                0,
-                0,
-                0,
-                tam as u32,
-                buf.as_ptr() as *const c_void,
-                &bih as *const BitmapInfoHeader as *const c_void,
-                0,
-            );
+    }
+    out
+}
+
+#[link(name = "msimg32")]
+extern "system" {
+    fn AlphaBlend(dest: HDC, xd: i32, yd: i32, wd: i32, hd: i32, src: HDC, xs: i32, ys: i32, ws: i32, hs: i32, mezcla: u32) -> i32;
+}
+#[link(name = "gdi32")]
+extern "system" {
+    fn CreateDIBSection(hdc: HDC, bmi: *const c_void, uso: u32, bits: *mut *mut c_void, seccion: isize, desplazamiento: u32) -> HGDIOBJ;
+    fn CreateCompatibleBitmap(hdc: HDC, w: i32, h: i32) -> HGDIOBJ;
+}
+#[link(name = "user32")]
+extern "system" {
+    fn PrivateExtractIconsW(archivo: *const u16, indice: i32, cx: i32, cy: i32, iconos: *mut isize, ids: *mut u32, n: u32, flags: u32) -> u32;
+}
+
+// mapa de bits ya escalado y premultiplicado, por (ruta, tamaño): pintar un icono es un AlphaBlend
+static BMP_CACHE: std::sync::OnceLock<Mutex<std::collections::HashMap<(String, i32), isize>>> = std::sync::OnceLock::new();
+
+fn bitmap_png(ruta: &str, tam: i32) -> isize {
+    let cache = BMP_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let clave = (ruta.to_string(), tam);
+    if let Some(&b) = cache.lock().unwrap().get(&clave) { return b; }
+    let mut bmp: isize = 0;
+    if let Some((w, h, px)) = png_decodificado(ruta) {
+        if w > 0 && h > 0 && px.len() >= (w * h * 4) as usize {
+            let datos = escalar_premultiplicado(w, h, &px, tam as u32);
+            let bih = BitmapInfoHeader {
+                size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                width: tam, height: -tam, planes: 1, bit_count: 32, compression: 0,
+                size_image: 0, x_pels_per_meter: 0, y_pels_per_meter: 0, clr_used: 0, clr_important: 0,
+            };
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            unsafe {
+                bmp = CreateDIBSection(0, &bih as *const BitmapInfoHeader as *const c_void, 0, &mut bits, 0, 0);
+                if bmp != 0 && !bits.is_null() {
+                    std::ptr::copy_nonoverlapping(datos.as_ptr(), bits as *mut u8, datos.len());
+                }
+            }
         }
     }
+    cache.lock().unwrap().insert(clave, bmp);
+    bmp
+}
+
+pub fn dibujar_png_pub(hdc: HDC, x: i32, y: i32, tam: i32, ruta: &str) { dibujar_png(hdc, x, y, tam, ruta) }
+fn dibujar_png(hdc: HDC, x: i32, y: i32, tam: i32, ruta: &str) {
+    let bmp = bitmap_png(ruta, tam);
+    if bmp == 0 { return; }
+    unsafe {
+        let mem = CreateCompatibleDC(hdc);
+        let viejo = SelectObject(mem, bmp);
+        // AC_SRC_OVER, opacidad 255, AC_SRC_ALPHA: respeta la transparencia del PNG
+        AlphaBlend(hdc, x, y, tam, tam, mem, 0, 0, tam, tam, 0x01FF_0000);
+        SelectObject(mem, viejo);
+        DeleteDC(mem);
+    }
+}
+
+/// ¿Tiene esta app un icono que se pueda dibujar? Si no, se pinta la letra sobre su color.
+fn tiene_icono(ruta: &str) -> bool {
+    let low = ruta.to_lowercase();
+    if low.ends_with(".png") { bitmap_png(ruta, 42) != 0 } else { icono_de(ruta) != 0 }
 }
 
 fn dibujar_item(hdc: HDC, a: &(String, String, String), x: i32, y: i32, _tam_icono: i32, sel: bool, flat_idx: usize) {
@@ -741,9 +796,12 @@ fn dibujar_item(hdc: HDC, a: &(String, String, String), x: i32, y: i32, _tam_ico
     if sel {
         caja(hdc, win::RECT { left: x + 20, top: y - 5, right: x + 80, bottom: y + 55 }, 20, rgb(40, 46, 56), None);
     }
-    caja(hdc, win::RECT { left: x + 25, top: y, right: x + 75, bottom: y + 50 }, 16, rgb(cr, cg, cb), None);
+    // la ficha de color solo cuando no hay icono: debajo de un icono real asomaba como un marco
+    if !tiene_icono(&a.2) {
+        caja(hdc, win::RECT { left: x + 25, top: y, right: x + 75, bottom: y + 50 }, 16, rgb(cr, cg, cb), None);
+    }
     let low = a.2.to_lowercase();
-    if low.ends_with(".png") {
+    if low.ends_with(".png") && bitmap_png(&a.2, 42) != 0 {
         dibujar_png(hdc, x + 29, y + 4, 42, &a.2);
     } else {
         let hicon = icono_de(&a.2);
@@ -932,7 +990,17 @@ unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> i
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(h, &mut ps);
             let r = win::rect(h).unwrap_or(win::RECT { left: 0, top: 0, right: 660, bottom: 700 });
-            pintar_real(hdc, r.right - r.left, r.bottom - r.top);
+            let (ancho_v, alto_v) = (r.right - r.left, r.bottom - r.top);
+            // se pinta entero en memoria y se copia de una vez: sin parpadeo al teclear o al pasar
+            // de Ancladas a Todas las apps
+            let mem = CreateCompatibleDC(hdc);
+            let lienzo = CreateCompatibleBitmap(hdc, ancho_v, alto_v);
+            let viejo = SelectObject(mem, lienzo);
+            pintar_real(mem, ancho_v, alto_v);
+            BitBlt(hdc, 0, 0, ancho_v, alto_v, mem, 0, 0, 0x00CC_0020);
+            SelectObject(mem, viejo);
+            DeleteObject(lienzo);
+            DeleteDC(mem);
             EndPaint(h, &ps);
             0
         }
@@ -960,7 +1028,7 @@ unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> i
                 unsafe { InvalidateRect(h, std::ptr::null(), 0); }
                 0
             } else {
-                DestroyWindow(h); 0
+                cerrar_menu(h); 0
             }
         }
         WM_KEYDOWN if w == VK_BACK => {
@@ -986,7 +1054,7 @@ unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> i
         }
         WM_KEYDOWN if w == VK_RETURN => {
             lanzar_seleccionada();
-            DestroyWindow(h);
+            cerrar_menu(h);
             0
         }
         WM_LBUTTONUP => {
@@ -1011,7 +1079,7 @@ unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> i
                             let cuerpo = format!("{{\"a\":\"power\",\"v\":\"{}\",\"now\":true}}", v);
                             let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
                         }
-                        unsafe { DestroyWindow(h); }
+                        cerrar_menu(h);
                         return 0;
                     }
                     else if action == "settings" || action == "ai" {
@@ -1020,7 +1088,7 @@ unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> i
                             let cuerpo = if action == "settings" { "{\"a\":\"key\",\"k\":\"win+i\"}".to_string() } else { "{\"a\":\"openpanel\"}".to_string() };
                             let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
                         }
-                        unsafe { DestroyWindow(h); }
+                        cerrar_menu(h);
                         return 0;
                     }
                     else if action == "files" {
@@ -1028,7 +1096,7 @@ unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> i
                         if let Some(mut sesion) = http::Sesion::nueva(puerto) {
                             let _ = sesion.post("/api/local/action", "Content-Type: application/json\r\n", b"{\"a\":\"key\",\"k\":\"win+e\"}");
                         }
-                        unsafe { DestroyWindow(h); }
+                        cerrar_menu(h);
                         return 0;
                     }
                     unsafe { InvalidateRect(h, std::ptr::null(), 0); }
@@ -1041,7 +1109,7 @@ unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> i
                 if x >= *x1 && x <= *x2 && y >= *y1 && y <= *y2 {
                     *SELECCION.lock().unwrap() = *idx;
                     lanzar_seleccionada();
-                    DestroyWindow(h);
+                    cerrar_menu(h);
                     return 0;
                 }
             }
@@ -1072,7 +1140,14 @@ unsafe extern "system" fn wndproc_real(h: HWND, m: u32, w: usize, l: isize) -> i
             }
             0
         }
-        WM_CLOSE => { DestroyWindow(h); 0 }
+        WM_CLOSE => { cerrar_menu(h); 0 }
+        WM_APP_ORDEN => { atender_ordenes(h); 0 }
+        // perder el foco (Alt+Tab, tecla Windows, otra ventana) cierra el menú, como el de Electron
+        WM_ACTIVATE_MENU if (w & 0xFFFF) == 0 && *VIVO.lock().unwrap()
+            && MOSTRADO_EN.lock().unwrap().map(|t| t.elapsed() > Duration::from_millis(350)).unwrap_or(true) => {
+            cerrar_menu(h); 0
+        }
+        WM_APP_REPINTAR => { InvalidateRect(h, std::ptr::null(), 0); 0 }
         WM_DESTROY => { PostQuitMessage(0); 0 }
         _ => DefWindowProcW(h, m, w, l),
     }
@@ -1083,7 +1158,7 @@ unsafe extern "system" fn hook_proc(code: i32, w: usize, l: isize) -> isize {
         let pt_x = *(l as *const i32);
         let pt_y = *((l as *const i32).add(1));
         let h = *HWND_MENU.lock().unwrap();
-        if h != 0 {
+        if h != 0 && IsWindowVisible(h) != 0 {
             let mut r: win::RECT = std::mem::zeroed();
             if unsafe { GetWindowRect(h, &mut r) } != 0 {
                 if pt_x < r.left || pt_x > r.right || pt_y < r.top || pt_y > r.bottom {
@@ -1199,4 +1274,215 @@ mod pruebas_json {
         assert_eq!(extraer_cadena_objeto(j, "icon"), r"C:\Apps\a.png");
         assert_eq!(extraer_cadena_objeto(j, "falta"), "");
     }
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Menú residente (`--menu-vivo`). Electron lo arranca una vez y le manda por stdin:
+//   alternar X Y ANCHO ALTO   abre el menú en ese rectángulo, o lo cierra si ya está abierto
+//   mostrar X Y ANCHO ALTO    lo abre siempre
+//   ocultar                   lo cierra
+//   recargar                  vuelve a pedir la lista de apps
+// Si stdin se cierra (Electron se fue), el proceso termina. Cerrar el menú solo lo esconde: abrirlo
+// otra vez es instantáneo, sin crear ventana ni volver a cargar iconos.
+
+const WM_APP_ORDEN: u32 = 0x8000 + 1;
+const WM_APP_REPINTAR: u32 = 0x8000 + 2;
+const SW_HIDE: i32 = 0;
+const HWND_TOPMOST: isize = -1;
+const SWP_SHOWWINDOW: u32 = 0x0040;
+
+static VIVO: Mutex<bool> = Mutex::new(false);
+static ORDENES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static OCULTO_EN: Mutex<Option<Instant>> = Mutex::new(None);
+static GANCHO: Mutex<isize> = Mutex::new(0);
+static MOSTRADO_EN: Mutex<Option<Instant>> = Mutex::new(None);
+const WM_ACTIVATE_MENU: u32 = 0x0006;
+
+#[link(name = "user32")]
+extern "system" {
+    fn IsWindowVisible(h: HWND) -> i32;
+    fn SetWindowPos(h: HWND, despues: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    fn SetForegroundWindow(h: HWND) -> i32;
+    fn GetForegroundWindow() -> HWND;
+    fn GetWindowThreadProcessId(h: HWND, pid: *mut u32) -> u32;
+    fn AttachThreadInput(de: u32, a: u32, unir: i32) -> i32;
+    fn SetFocus(h: HWND) -> HWND;
+    fn BringWindowToTop(h: HWND) -> i32;
+    fn GetMessageW(m: *mut Msg, h: HWND, min: u32, max: u32) -> i32;
+}
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentThreadId() -> u32;
+}
+
+/// Cierra el menú: en modo residente lo esconde y deja todo listo para la próxima vez; en el modo
+/// de prueba (`--menu`) destruye la ventana como antes.
+fn cerrar_menu(h: HWND) {
+    if !*VIVO.lock().unwrap() {
+        unsafe { DestroyWindow(h); }
+        return;
+    }
+    unsafe {
+        if IsWindowVisible(h) == 0 { return; }
+        ShowWindow(h, SW_HIDE);
+    }
+    *OCULTO_EN.lock().unwrap() = Some(Instant::now());
+    BUSQUEDA.lock().unwrap().clear();
+    *SELECCION.lock().unwrap() = 0;
+    *VIEW_ALL.lock().unwrap() = false;
+    *POWER_MENU_OPEN.lock().unwrap() = false;
+    let mut g = GANCHO.lock().unwrap();
+    if *g != 0 {
+        unsafe { UnhookWindowsHookEx(*g); }
+        *g = 0;
+    }
+}
+
+fn mostrar_menu(h: HWND, x: i32, y: i32, ancho_v: i32, alto_v: i32) {
+    *MOSTRADO_EN.lock().unwrap() = Some(Instant::now());
+    unsafe {
+        let region = CreateRoundRectRgn(0, 0, ancho_v + 1, alto_v + 1, 44, 44);
+        if region != 0 { SetWindowRgn(h, region, 0); }
+        SetWindowPos(h, HWND_TOPMOST, x, y, ancho_v, alto_v, SWP_SHOWWINDOW);
+        // Windows solo deja traer al frente a quien tiene la entrada: se une un momento al hilo de
+        // la ventana de delante (la barra de Nega, que es donde se hizo clic) para poder escribir
+        // en el buscador sin un clic más.
+        let delante = GetForegroundWindow();
+        let hilo_delante = GetWindowThreadProcessId(delante, std::ptr::null_mut());
+        let hilo_mio = GetCurrentThreadId();
+        let unido = hilo_delante != 0 && hilo_delante != hilo_mio && AttachThreadInput(hilo_mio, hilo_delante, 1) != 0;
+        BringWindowToTop(h);
+        SetForegroundWindow(h);
+        SetFocus(h);
+        if unido { AttachThreadInput(hilo_mio, hilo_delante, 0); }
+        InvalidateRect(h, std::ptr::null(), 0);
+    }
+    let mut g = GANCHO.lock().unwrap();
+    if *g == 0 {
+        *g = unsafe { SetWindowsHookExW(WH_MOUSE_LL, hook_proc as *const c_void, GetModuleHandleW(std::ptr::null()), 0) };
+    }
+    drop(g);
+    // la lista se refresca detrás, sin hacer esperar la apertura
+    std::thread::spawn(move || {
+        recargar_apps();
+        unsafe { PostMessageW(h, WM_APP_REPINTAR, 0, 0); }
+    });
+}
+
+fn numeros(partes: &[&str]) -> Option<(i32, i32, i32, i32)> {
+    if partes.len() < 5 { return None; }
+    let n: Vec<i32> = partes[1..5].iter().filter_map(|p| p.parse::<f64>().ok().map(|v| v.round() as i32)).collect();
+    if n.len() == 4 && n[2] > 100 && n[3] > 100 { Some((n[0], n[1], n[2], n[3])) } else { None }
+}
+
+fn atender_ordenes(h: HWND) {
+    let ordenes: Vec<String> = std::mem::take(&mut *ORDENES.lock().unwrap());
+    for orden in ordenes {
+        let partes: Vec<&str> = orden.split_whitespace().collect();
+        match partes.first().copied().unwrap_or("") {
+            "alternar" => {
+                if unsafe { IsWindowVisible(h) } != 0 {
+                    cerrar_menu(h);
+                } else {
+                    // El clic en el botón de Inicio que acaba de cerrar el menú (por clic fuera) no
+                    // debe volver a abrirlo.
+                    let reciente = OCULTO_EN.lock().unwrap().map(|t| t.elapsed() < Duration::from_millis(300)).unwrap_or(false);
+                    if !reciente {
+                        if let Some((x, y, w, al)) = numeros(&partes) { mostrar_menu(h, x, y, w, al); }
+                    }
+                }
+            }
+            "mostrar" => {
+                if let Some((x, y, w, al)) = numeros(&partes) { mostrar_menu(h, x, y, w, al); }
+            }
+            "ocultar" => cerrar_menu(h),
+            "recargar" => {
+                std::thread::spawn(move || {
+                    recargar_apps();
+                    unsafe { PostMessageW(h, WM_APP_REPINTAR, 0, 0); }
+                });
+            }
+            "cerrar" => unsafe { PostQuitMessage(0); },
+            _ => {}
+        }
+    }
+}
+
+pub fn vivo(puerto: u16) -> ! {
+    let puerto = if puerto == 0 { 8765 } else { puerto };
+    *PUERTO_REAL.lock().unwrap() = puerto;
+    *VIVO.lock().unwrap() = true;
+    *THEME.lock().unwrap() = "negro".to_string();
+    *ACCENT.lock().unwrap() = "#eef3f8".to_string();
+    recargar_apps();
+    let clase = ancho("NegaMenuVivo");
+    let titulo = ancho("Nega · Inicio");
+    let inst = unsafe { GetModuleHandleW(std::ptr::null()) };
+    let wc = WNDCLASSW {
+        estilo: 0,
+        wndproc: wndproc_real as *const () as usize,
+        clase_extra: 0,
+        ventana_extra: 0,
+        instancia: inst,
+        icono: 0,
+        cursor: unsafe { LoadCursorW(0, 32512 as *const u16) },
+        fondo: 0,
+        menu: std::ptr::null(),
+        nombre_clase: clase.as_ptr(),
+    };
+    unsafe { RegisterClassW(&wc); }
+    // creada oculta: no se ve nada hasta el primer «alternar»
+    let h = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            clase.as_ptr(), titulo.as_ptr(),
+            WS_POPUP,
+            0, 0, 660, 700,
+            0, 0, inst, std::ptr::null_mut(),
+        )
+    };
+    if h == 0 { eprintln!("no pude crear la ventana"); std::process::exit(1); }
+    *HWND_MENU.lock().unwrap() = h;
+
+    // Los iconos se cargan detrás nada más arrancar (ExtractIconEx de ~130 exe y ~70 PNG): si no, el
+    // primer clic esperaba a que se cargaran todos antes de pintar el menú.
+    std::thread::spawn(|| {
+        let mut todas: Vec<(String, String, String)> = PINNED_REAL.lock().unwrap().clone();
+        todas.extend(RECENT_REAL.lock().unwrap().iter().cloned());
+        todas.extend(APPS_REAL.lock().unwrap().iter().cloned());
+        for (_, _, icono) in todas {
+            let low = icono.to_lowercase();
+            if low.ends_with(".png") { let _ = bitmap_png(&icono, 42); let _ = bitmap_png(&icono, 26); } else { let _ = icono_de(&icono); }
+        }
+    });
+
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let entrada = std::io::stdin();
+        for linea in entrada.lock().lines() {
+            let Ok(l) = linea else { break };
+            let l = l.trim().to_string();
+            if l.is_empty() { continue; }
+            ORDENES.lock().unwrap().push(l);
+            unsafe { PostMessageW(h, WM_APP_ORDEN, 0, 0); }
+        }
+        // Electron se ha ido: el menú se va con él
+        ORDENES.lock().unwrap().push("cerrar".to_string());
+        unsafe { PostMessageW(h, WM_APP_ORDEN, 0, 0); }
+    });
+    println!(
+        "{{\"t\":\"menu\",\"momento\":\"listo\",\"memoria_mb\":{:.1},\"apps\":{}}}",
+        win::mem_mb_propia(),
+        APPS_REAL.lock().unwrap().len()
+    );
+    let mut msg: Msg = unsafe { std::mem::zeroed() };
+    loop {
+        let r = unsafe { GetMessageW(&mut msg, 0, 0, 0) };
+        if r <= 0 { break; }
+        unsafe { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    }
+    let g = *GANCHO.lock().unwrap();
+    if g != 0 { unsafe { UnhookWindowsHookEx(g); } }
+    std::process::exit(0)
 }

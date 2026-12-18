@@ -243,9 +243,9 @@ extern "system" {
     fn GetObjectW(obj: isize, tam: i32, datos: *mut c_void) -> i32;
     fn CreateDIBSection(
         dc: isize,
-        cabecera: *const BitmapInfoHeader,
+        cabecera: *const c_void,
         uso: u32,
-        bits: *mut *mut u8,
+        bits: *mut *mut c_void,
         seccion: isize,
         offset: u32,
     ) -> isize;
@@ -587,7 +587,7 @@ fn pixeles(hicon: isize) -> Option<(i32, i32, Vec<u8>)> {
 
         let dc = GetDC(0);
         let mem = CreateCompatibleDC(dc);
-        let mut cab = BitmapInfoHeader {
+        let cab = BitmapInfoHeader {
             tam: std::mem::size_of::<BitmapInfoHeader>() as u32,
             ancho: w,
             alto: -h,
@@ -601,7 +601,7 @@ fn pixeles(hicon: isize) -> Option<(i32, i32, Vec<u8>)> {
             importantes: 0,
         };
         let mut bits: *mut u8 = ptr::null_mut();
-        let mapa = CreateDIBSection(mem, &mut cab, 0, &mut bits, 0, 0);
+        let mapa = CreateDIBSection(mem, &cab as *const BitmapInfoHeader as *const c_void, 0, &mut bits as *mut *mut u8 as *mut *mut c_void, 0, 0);
         if mapa == 0 || bits.is_null() {
             DeleteDC(mem);
             ReleaseDC(0, dc);

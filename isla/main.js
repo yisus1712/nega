@@ -614,16 +614,13 @@ function createStart() {
   });
   start.on("closed", () => { clearTimeout(startDestroyTimer); start = null; });
 }
-function toggleStart(e) {
-  clearTimeout(startDestroyTimer);
-  const isNew = !start || start.isDestroyed();
-  if (isNew) createStart();
-  if (start.isVisible()) { start._wantShow = false; start.hide(); startHiddenAt = Date.now(); scheduleStartCleanup(); return; }
-  if (Date.now() - startHiddenAt < 300) return; // el clic que lo cerró al perder el foco
+/* Dónde va el menú: centrado en la pantalla de la barra que lo pidió y apoyado ENCIMA de la barra
+   de Nega (nunca debajo ni tapado por ella). En píxeles lógicos (DIP), los mismos que usa el menú
+   en Rust, que no es «DPI aware» y Windows le da esas mismas coordenadas en cada monitor. */
+function startRect(e) {
   let srcWin = null;
   try { srcWin = e && e.sender ? BrowserWindow.fromWebContents(e.sender) : null; } catch {}
   const d = srcWin ? screen.getDisplayMatching(srcWin.getBounds()) : screen.getPrimaryDisplay();
-  // el menú se apoya ENCIMA de la barra de Nega (nunca debajo ni tapado por ella)
   const dockReserve = dockOn && !dockBelow && dockPos === "abajo" ? 62 : 0;
   const bottom = Math.min(d.workArea.y + d.workArea.height, d.bounds.y + d.bounds.height - dockReserve);
   const avail = bottom - d.workArea.y;
@@ -631,7 +628,45 @@ function toggleStart(e) {
   const w = Math.min(660, Math.max(340, d.workArea.width - 16));
   const x = Math.max(d.bounds.x, Math.min(d.bounds.x + d.bounds.width - w, d.bounds.x + Math.round((d.bounds.width - w) / 2)));
   const y = Math.max(d.bounds.y, Math.min(d.bounds.y + d.bounds.height - h, Math.max(d.workArea.y, bottom - h)));
-  const rect = { x, y, width: w, height: h };
+  return { x, y, width: w, height: h };
+}
+
+/* ---------- menú de Inicio nativo (Rust) ----------
+   Un proceso de ~4 MB que vive escondido y se abre al instante; el de Electron cuesta 100-145 MB.
+   Si no está compilado, si se cae más de 3 veces o si se apaga en Ajustes (menu_rust), se usa el
+   menú HTML de siempre, sin que el usuario note nada. */
+const MENU_RUST_EXE = arg("menu-rust", "");
+let menuRust = null, menuRustFallos = 0;
+function menuRustVivo() {
+  if (menuRust && menuRust.exitCode === null && !menuRust.killed && menuRust.stdin && menuRust.stdin.writable) return menuRust;
+  if (!MENU_RUST_EXE || menuRustFallos >= 3) return null;
+  try {
+    const { spawn } = require("child_process");
+    const p = spawn(MENU_RUST_EXE, ["--menu-vivo", "--port", PORT], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+    p.on("error", () => { menuRustFallos++; if (menuRust === p) menuRust = null; });
+    p.on("exit", (code) => { if (code) menuRustFallos++; if (menuRust === p) menuRust = null; });
+    p.stdin.on("error", () => {});
+    menuRust = p;
+    return p;
+  } catch { menuRustFallos++; return null; }
+}
+function menuRustOrden(linea) {
+  const p = menuRustVivo();
+  if (!p) return false;
+  try { p.stdin.write(linea + "\n"); return true; } catch { return false; }
+}
+
+function toggleStart(e) {
+  if (MENU_RUST_EXE && menuRustFallos < 3) {
+    const r = startRect(e);
+    if (menuRustOrden(`alternar ${r.x} ${r.y} ${r.width} ${r.height}`)) return;
+  }
+  clearTimeout(startDestroyTimer);
+  const isNew = !start || start.isDestroyed();
+  if (isNew) createStart();
+  if (start.isVisible()) { start._wantShow = false; start.hide(); startHiddenAt = Date.now(); scheduleStartCleanup(); return; }
+  if (Date.now() - startHiddenAt < 300) return; // el clic que lo cerró al perder el foco
+  const rect = startRect(e);
   const showIt = () => {
     if (!start || start.isDestroyed()) return;
     start._wantShow = false;
@@ -659,7 +694,11 @@ function toggleStart(e) {
   }
 }
 ipcMain.on("toggle-start", (e) => { if (isLocalSender(e)) toggleStart(e); });
-ipcMain.on("hide-start", (e) => { if (isLocalSender(e) && start) { start.hide(); startHiddenAt = Date.now(); scheduleStartCleanup(); } });
+ipcMain.on("hide-start", (e) => {
+  if (!isLocalSender(e)) return;
+  if (menuRust) menuRustOrden("ocultar");
+  if (start) { start.hide(); startHiddenAt = Date.now(); scheduleStartCleanup(); }
+});
 
 /* ---------- icono en la bandeja (iconos ocultos) ---------- */
 function refreshTray() {
@@ -695,6 +734,8 @@ app.on("web-contents-created", (_e, contents) => {
 });
 
 app.whenReady().then(async () => {
+  // el menú de Inicio nativo se arranca escondido al poco de abrir, así el primer clic ya es instantáneo
+  if (MENU_RUST_EXE) setTimeout(() => menuRustVivo(), 1500);
   // Solo la app local puede pedir permisos, y solo cámara/micro (vista previa de Llamada)
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => {
     const url = wc ? wc.getURL() : "";

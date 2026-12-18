@@ -933,6 +933,7 @@ class Server:
                                   "callTimer": bool(cfg.get("call_timer", True)),
                                                                      "dockTrayAll": bool(cfg.get("dock_tray_all", False)),
                                    "bandejaRust": bool(cfg.get("bandeja_rust", False)),
+                                   "menuRust": bool(cfg.get("menu_rust", True)),
                                    "trayHidden": cfg.get("tray_hidden", []),
                                   "trayPinned": cfg.get("tray_pinned", []),
                                   "trayUnpinned": cfg.get("tray_unpinned", []),
@@ -2030,6 +2031,7 @@ class Server:
             "obs": self.state.get("obs", {}),
             "dockTrayAll": bool(cfg.get("dock_tray_all", False)),
             "bandejaRust": bool(cfg.get("bandeja_rust", False)),
+            "menuRust": bool(cfg.get("menu_rust", True)),
             "trayHidden": cfg.get("tray_hidden", []),
             "notifExactTime": bool(cfg.get("notif_exact_time", False)),
             "notifDnd": bool(cfg.get("notif_dnd", False)),
@@ -2183,6 +2185,10 @@ class Server:
             elif k == "start_menu" and v in ("nega", "windows"):
                 self.store.config[k] = v
             elif k == "auto_update":
+                self.store.config[k] = bool(v)
+            elif k == "menu_rust":
+                # Menú de Inicio en Rust o HTML. Se aplica al volver a abrir la isla (Electron lo
+                # recibe al arrancar), igual que las demás opciones de arranque.
                 self.store.config[k] = bool(v)
             elif k == "bandeja_rust":
                 # Interruptor del receptor de iconos: Rust (nuevo) o Python (el de siempre).

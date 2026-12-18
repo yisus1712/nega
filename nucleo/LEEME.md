@@ -154,3 +154,24 @@ La ventana lleva contorno redondeado por región, así que no hay marco de Windo
 que salía con Electron no puede aparecer. Código en `src/menu.rs`; captura en
 `perf/prototipo_menu.png`. Para compilarlo sin pisar el exe que Nega tiene en marcha:
 `CARGO_TARGET_DIR=target/proto cargo build --release`.
+
+## Menú de Inicio residente (`--menu-vivo`) · conectado a Nega
+
+Es el menú de Inicio que usa Nega cuando `menu_rust` está encendido (por defecto). Electron lo
+arranca escondido al abrir la isla y le manda órdenes por stdin:
+
+| Orden | Qué hace |
+|---|---|
+| `alternar X Y ANCHO ALTO` | lo abre en ese rectángulo (píxeles lógicos), o lo cierra si está abierto |
+| `mostrar X Y ANCHO ALTO` | lo abre siempre |
+| `ocultar` | lo cierra (solo lo esconde: la próxima apertura es instantánea) |
+| `recargar` | vuelve a pedir la lista de apps al backend |
+
+Si stdin se cierra (Electron se fue) el proceso termina. Si se cae más de 3 veces, o el exe no
+está compilado, Electron vuelve solo al menú HTML. Se apaga en Ajustes con «Menú de Inicio nativo
+(Rust)».
+
+Medido en este PC con 235 apps: abre en 16-35 ms, 5,5 MB privados (frente a 100-145 MB del menú
+en Electron). Los iconos se cargan detrás al arrancar; los PNG se dibujan con su transparencia
+(AlphaBlend), escalados por promedio, y los exe a 48 px. El menú se pinta en memoria y se copia de
+una vez, sin parpadeo.

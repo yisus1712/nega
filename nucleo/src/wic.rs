@@ -252,9 +252,7 @@ pub fn decode(path: &str) -> Result<(u32, u32, Vec<u8>), HRESULT> {
     }
 
     result?;
-    // BGRA -> RGBA
-    for px in pixels.chunks_exact_mut(4) {
-        px.swap(0, 2);
-    }
+    // Se devuelve en BGRA, que es el orden de GDI (DIB de 32 bits). Antes se pasaba a RGBA y el
+    // menú pintaba el rojo y el azul cambiados (el icono naranja de Claude salía azul).
     Ok((width, height, pixels))
 }

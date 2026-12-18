@@ -38,6 +38,7 @@ enum Modo {
     Bandeja,
     Prototipo,
     Menu,
+    MenuVivo,
     Dock,
     Isla,
     Ajustes,
@@ -155,6 +156,8 @@ fn main() {
             // Prototipo del menú de Inicio en Rust, para medir memoria sin Chromium.
             "--prototipo" => modo = Modo::Prototipo,
             "--menu" => modo = Modo::Menu,
+            // Menú de Inicio residente: lo abre y lo cierra Electron por stdin (alternar/ocultar).
+            "--menu-vivo" => modo = Modo::MenuVivo,
             "--dock" => modo = Modo::Dock,
             "--isla" => modo = Modo::Isla,
             "--ajustes" => modo = Modo::Ajustes,
@@ -217,6 +220,9 @@ fn main() {
     }
     if modo == Modo::Menu {
         menu::real(if segundos_dicho { segundos } else { 0.0 }, puerto);
+    }
+    if modo == Modo::MenuVivo {
+        menu::vivo(puerto);
     }
     if modo == Modo::Dock {
         dock::prototipo(if segundos_dicho { segundos } else { 6.0 }, puerto);
