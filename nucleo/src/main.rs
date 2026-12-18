@@ -21,6 +21,7 @@ mod http;
 mod menu;
 mod menu2;
 mod ui;
+mod muelle;
 mod d2d;
 mod png;
 mod win;

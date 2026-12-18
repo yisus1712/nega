@@ -41,10 +41,10 @@
 Ahora cada ventana Rust carga su propio Direct3D (~45 MB cada una). Juntas en un proceso comparten un solo dispositivo.
 
 - [x] Motor compartido por hilo (`Motor::del_hilo`): cada ventana nueva solo añade su cadena de intercambio.
-- [ ] `nega-nucleo --ui`: un proceso con un hilo de ventanas que hospeda menú, isla y barra, con un solo `Lienzo` compartido (mismo dispositivo D3D/D2D y una cadena de intercambio por ventana).
-- [ ] Protocolo por stdin/stdout con Electron/Python: `menu alternar …`, `isla …`, `barra …`.
-- [ ] Animaciones de ventana comunes: muelle (*spring*) en lugar de curvas fijas, para que se sientan naturales.
-- [ ] DPI por monitor: pintar a la escala de cada pantalla (el segundo monitor está al 125 %) para que no salga borroso.
+- [x] `nega-nucleo --ui` (18-12, hospeda el menú; la isla y la barra entrarán aquí): un proceso con un hilo de ventanas que hospeda menú, isla y barra, con un solo `Lienzo` compartido (mismo dispositivo D3D/D2D y una cadena de intercambio por ventana).
+- [x] Protocolo por stdin/stdout (18-12: «menu …», «cerrar»; falta «isla …» y «barra …») con Electron/Python: `menu alternar …`, `isla …`, `barra …`.
+- [x] (18-12, `nucleo/src/muelle.rs`, solución exacta por tiempo) Animaciones de ventana comunes: muelle (*spring*) en lugar de curvas fijas, para que se sientan naturales.
+- [x] (18-12, menú) DPI por monitor: pintar a la escala de cada pantalla (el segundo monitor está al 125 %) para que no salga borroso.
 
 ## Fase 2: la isla en Rust (2–3 sesiones, la más importante)
 
@@ -112,3 +112,4 @@ Es una WebView que muestra `web/phone` servida por el PC.
   - motor Direct2D y menú nuevo con acrílico (fase 0 terminada).
 - 18-12 mediodía: plan V4 escrito; motor partido en Motor (compartido) + Lienzo (por ventana); menú sigue igual (49 MB).
 - 18-12 tarde: Don prueba la copia de trabajo; arreglos (estrellitas, enlace de clave IA, iconos .url de Steam, foco del buscador, segundo zoom de la isla). Publicada la 1.3.18 en GitHub (main + v1.3.18 + instalador). OJO: el instalador y la actualización NO llevan nega-nucleo.exe (nucleo/target está en .gitignore): los amigos usan el menú HTML. Empaquetar el exe es tarea de la fase 7.
+- 18-12: barra: mover iconos dejando pulsado o arrastrando, anclados y abiertos mezclados (orden en localStorage `nega.dockOrder`, anclados también en config). Cerrar ventanas de administrador con EndTask. Fase 1: menú nítido al 125 %, `--ui` en marcha (Electron ya lo usa), muelle con pruebas. Siguiente: isla compacta en Rust dentro de `--ui` (fase 2).
