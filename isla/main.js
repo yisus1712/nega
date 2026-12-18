@@ -670,7 +670,12 @@ function menuRustVivo() {
       }
     });
     p.on("error", () => { menuRustFallos++; if (menuRust === p) menuRust = null; });
-    p.on("exit", (code) => { if (code) menuRustFallos++; if (menuRust === p) menuRust = null; });
+    p.on("exit", (code) => {
+      if (code) menuRustFallos++;
+      if (menuRust === p) menuRust = null;
+      // la isla Rust tiene que estar siempre: se vuelve a lanzar (como mucho 3 caídas)
+      if (ISLA_RUST) setTimeout(() => { try { menuRustVivo(); } catch {} }, 800);
+    });
     p.stdin.on("error", () => {});
     menuRust = p;
     return p;

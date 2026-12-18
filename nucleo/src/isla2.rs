@@ -62,13 +62,75 @@ fn icono_instalado<'a>(apps: &'a [(String, String, String)], app: &str, aumid: &
     a.map(|x| x.2.as_str()).filter(|x| !x.is_empty())
 }
 
+fn clave_icono_actividad(ruta: &str) -> String { format!("act:{}", ruta.to_lowercase()) }
+
 fn codificar_url(t: &str) -> String {
     t.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Estados «en vivo» que la isla compacta enseña por encima de la música (renderCompact de la HTML).
+#[derive(Clone, Default)]
+struct EnVivo {
+    luz: String,                                   // nightlightWarnActive
+    obs: Option<(bool, bool, String, String)>,     // grabando, en pausa, escena, tiempo
+    agente: Option<(String, String)>,              // app, estado (un agente esperando)
+    mic: Option<f64>,                              // micrófono silenciado desde
+    actividad: Option<(String, String, f64, String)>, // título, estado, desde, icono
+    alarma: bool,                                  // ringing
+    temporizador: Option<(String, f64)>,           // texto, fin
+    crono_llamada: bool,                           // callTimer
+}
+
+/// Una línea de la isla compacta: punto de color, texto (con parte en negrita) e insignia a la derecha.
+#[derive(Clone, PartialEq)]
+struct Linea { punto: Option<Color>, negrita: String, texto: String, insignia: String, color_ins: Color, icono: String, ancha: bool }
+
+fn ahora_unix() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0) }
+
+/// Igual que `fmt` de la isla HTML: m:ss o h:mm:ss.
+fn reloj(seg: f64) -> String {
+    let s = seg.max(0.0).round() as u64;
+    let (h, m, x) = (s / 3600, s % 3600 / 60, s % 60);
+    if h > 0 { format!("{h}:{m:02}:{x:02}") } else { format!("{m}:{x:02}") }
+}
+
+const ROJO: Color = Color::rgb(0xff, 0x5f, 0x5f);
+const AMBAR: Color = Color::rgb(0xff, 0xc8, 0x57);
+const APAGADO: Color = Color(235.0 / 255.0, 238.0 / 255.0, 242.0 / 255.0, 0.55);
+
+fn linea_viva(v: &EnVivo, acento: Color) -> Option<Linea> {
+    let base = Linea { punto: None, negrita: String::new(), texto: String::new(), insignia: String::new(), color_ins: APAGADO, icono: String::new(), ancha: true };
+    let t = ahora_unix();
+    if !v.luz.is_empty() {
+        return Some(Linea { punto: Some(ROJO), texto: format!("⚠ Luz nocturna en {}", v.luz), insignia: "COLOR".into(), color_ins: AMBAR, ..base });
+    }
+    if let Some((rec, pausa, escena, tiempo)) = &v.obs {
+        let esc = if escena.is_empty() { "OBS" } else { escena };
+        let texto = if *rec { format!("REC{} · {esc}", if *pausa { " (pausa)" } else { "" }) } else { format!("EN VIVO · {esc}") };
+        return Some(Linea { punto: Some(ROJO), texto, insignia: tiempo.clone(), color_ins: ROJO, ..base });
+    }
+    if let Some((app, estado)) = &v.agente {
+        return Some(Linea { punto: Some(acento), negrita: app.clone(), texto: estado.clone(), insignia: "ESPERA".into(), color_ins: AMBAR, ancha: false, ..base });
+    }
+    if let Some(desde) = v.mic {
+        return Some(Linea { punto: Some(ROJO), texto: "Micrófono silenciado".into(), insignia: if v.crono_llamada { reloj(t - desde) } else { String::new() }, color_ins: ROJO, ..base });
+    }
+    if let Some((titulo, estado, desde, icono)) = &v.actividad {
+        return Some(Linea { negrita: titulo.clone(), texto: estado.clone(), insignia: reloj(t - desde), icono: icono.clone(), ancha: false, ..base });
+    }
+    if v.alarma {
+        return Some(Linea { punto: Some(ROJO), texto: "⏰ ¡Tiempo! · clic para silenciar".into(), insignia: "FIN".into(), color_ins: AMBAR, ..base });
+    }
+    if let Some((texto, fin)) = &v.temporizador {
+        return Some(Linea { texto: format!("⏰ {texto}"), insignia: reloj(fin - t), color_ins: AMBAR, ..base });
+    }
+    None
 }
 
 /// Lo que la isla necesita del estado del servidor, ya leído.
 #[derive(Clone, Default)]
 struct Datos {
+    vivo: EnVivo,
     escala: f32,         // islandScale / 100
     esquina: f32,        // cornerScale / 100
     fuente: String,
@@ -165,7 +227,28 @@ fn leer_datos(v: &Valor) -> Datos {
         icono: n.get("icon").texto().to_string(),
     }).collect();
     let ev = v.get("events").idx(0);
+    let vivo = {
+        let o = v.get("obs");
+        let acts: Vec<&Valor> = v.get("activities").lista().iter().filter(|x| !x.get("done").bool_o(false)).collect();
+        let agente = v.get("activities").lista().iter().find(|x| x.get("kind").texto() == "agent" && x.get("waiting").bool_o(false));
+        let a = v.get("audio");
+        let tm = v.get("timers").idx(0);
+        EnVivo {
+            luz: v.get("nightlightWarnActive").texto().to_string(),
+            obs: if o.get("connected").bool_o(false) && (o.get("recording").bool_o(false) || o.get("streaming").bool_o(false)) {
+                let rec = o.get("recording").bool_o(false);
+                Some((rec, o.get("paused").bool_o(false), o.get("scene").texto().to_string(), o.get(if rec { "recTime" } else { "streamTime" }).texto().to_string()))
+            } else { None },
+            agente: agente.map(|x| (x.get("app").texto().to_string(), x.get("status").texto().to_string())),
+            mic: if a.get("micMuted").bool_o(false) { Some(a.get("micSince").num().unwrap_or_else(ahora_unix)) } else { None },
+            actividad: acts.first().map(|x| (x.get("title").texto().to_string(), x.get("status").texto().to_string(), x.get("since").num().unwrap_or_else(ahora_unix), x.get("icon").texto().to_string())),
+            alarma: v.get("ringing").bool_o(false),
+            temporizador: if tm.es_nulo() { None } else { Some((tm.get("text").texto().to_string(), tm.get("at").num().unwrap_or(0.0))) },
+            crono_llamada: v.get("callTimer").bool_o(true),
+        }
+    };
     Datos {
+        vivo,
         escala: (v.get("islandScale").num().unwrap_or(100.0) as f32 / 100.0).clamp(0.6, 1.6),
         esquina: (v.get("cornerScale").num().unwrap_or(100.0) as f32 / 100.0).clamp(0.3, 2.0),
         fuente: fuente_de(v.get("font").texto()),
@@ -204,6 +287,7 @@ enum Modo {
     Reposo(String),
     Musica(Musica),
     Aviso { titulo: String, cuerpo: String, icono: String, app: String },
+    Linea(Linea),
 }
 
 struct Isla {
@@ -220,6 +304,7 @@ struct Isla {
     forma: Forma,
     forzar_forma: Option<Forma>,
     cedida: bool,
+    vivo_prueba: Option<EnVivo>,
     tonos: HashMap<String, (Color, Option<Color>)>,
     raton_en: Option<(f32, f32)>,
     brillo: Muelle,   // reflejo que sigue al ratón (0 fuera, 1 encima)
@@ -267,6 +352,8 @@ fn medidas(m: &Modo, d: &Datos, f: Forma) -> (f32, f32, f32) {
         (Forma::Flotante, Modo::Reposo(_)) => (146.0, 42.0, 21.0),
         (Forma::Flotante, Modo::Musica(_)) => (if d.titulo_cerrada { 296.0 } else { 246.0 }, 44.0, 22.0),
         (Forma::Muesca, Modo::Reposo(_)) => (162.0, 30.0, 14.0 * c),
+        (Forma::Flotante, Modo::Linea(l)) => (if l.ancha { 330.0 } else { 300.0 }, 44.0, 22.0),
+        (Forma::Muesca, Modo::Linea(l)) => (if l.ancha { 330.0 } else { 300.0 }, 30.0, 14.0 * c),
         (Forma::Muesca, Modo::Musica(_)) => (if d.titulo_cerrada { 250.0 } else { 144.0 }, 30.0, 14.0 * c),
     }
 }
@@ -277,6 +364,7 @@ impl Isla {
             if Instant::now() < *hasta { return m.clone(); }
         }
         self.aviso = None;
+        if let Some(l) = linea_viva(self.vivo_prueba.as_ref().unwrap_or(&self.datos.vivo), self.datos.acento) { return Modo::Linea(l); }
         if let Some(mu) = &self.datos.musica {
             if self.datos.musica_viva { return Modo::Musica(mu.clone()); }
         }
@@ -323,7 +411,8 @@ impl Isla {
         self.orejas.ir_a(if forma == Forma::Muesca { 1.0 } else { 0.0 });
         let cambia_tipo = std::mem::discriminant(&m) != std::mem::discriminant(&self.modo)
             || matches!((&m, &self.modo), (Modo::Aviso { titulo: a, .. }, Modo::Aviso { titulo: b, .. }) if a != b)
-            || matches!((&m, &self.modo), (Modo::Musica(a), Modo::Musica(b)) if a.titulo != b.titulo);
+            || matches!((&m, &self.modo), (Modo::Musica(a), Modo::Musica(b)) if a.titulo != b.titulo)
+            || matches!((&m, &self.modo), (Modo::Linea(a), Modo::Linea(b)) if a.texto != b.texto || a.negrita != b.negrita);
         if cambia_tipo {
             self.fundido.fijar(0.0);
             self.fundido.ir_a(1.0);
@@ -457,6 +546,37 @@ fn pintar(i: &mut Isla) {
             Modo::Reposo(txt) => {
                 l.texto_con(&fuente, txt, rect(izq, 0.0, w, h), 12.0 * s, 600, Color::rgb(245, 246, 247).alfa(op * 0.95), Alinear::Centro);
             }
+            Modo::Linea(li) => {
+                let pad = 14.0 * s;
+                let mut x = izq + pad;
+                if let Some(c) = li.punto {
+                    let d = 8.0 * s;
+                    l.caja(rect(x, (h - d) / 2.0, d, d), d / 2.0, c.alfa(op));
+                    x += d + 10.0 * s;
+                }
+                if !li.icono.is_empty() {
+                    if let Some(b) = l.imagen_guardada(&format!("icono:{}", clave_icono_actividad(&li.icono))) {
+                        let d = 20.0 * s;
+                        l.capa(op);
+                        l.imagen(&b, rect(x, (h - d) / 2.0, d, d), 1.0);
+                        l.fin_capa();
+                        x += d + 8.0 * s;
+                    }
+                }
+                let ancho_ins = if li.insignia.is_empty() { 0.0 } else { l.medir_con(&fuente, &li.insignia, 12.0 * s, 600) + 10.0 * s };
+                let fin_txt = izq + w - pad - ancho_ins;
+                if !li.negrita.is_empty() {
+                    let wb = l.medir_con(&fuente, &li.negrita, 12.5 * s, 700).min((fin_txt - x) * 0.6);
+                    l.texto_con(&fuente, &li.negrita, rect(x, 0.0, wb, h), 12.5 * s, 700, Color::rgb(245, 246, 247).alfa(op), Alinear::Izq);
+                    x += wb + 8.0 * s;
+                    l.texto_con(&fuente, &li.texto, rect(x, 0.0, (fin_txt - x).max(0.0), h), 12.5 * s, 400, APAGADO.alfa(op), Alinear::Izq);
+                } else {
+                    l.texto_con(&fuente, &li.texto, rect(x, 0.0, (fin_txt - x).max(0.0), h), 12.0 * s, 500, Color::rgb(245, 246, 247).alfa(op * 0.95), Alinear::Izq);
+                }
+                if !li.insignia.is_empty() {
+                    l.texto_con(&fuente, &li.insignia, rect(fin_txt, 0.0, ancho_ins, h), 12.0 * s, 600, li.color_ins.alfa(op), Alinear::Der);
+                }
+            }
             Modo::Musica(m) => {
                 let pad = 10.0 * s;
                 let mut x = izq + pad;
@@ -566,7 +686,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     SetTimer(Some(h), TEMPORIZADOR + 1, 1000, None);
                 }
                 if w.0 == TEMPORIZADOR + 1 {
-                    if let Modo::Reposo(t) = &i.modo { if *t != hora_y_fecha() { i.actualizar(h); } }
+                    // hora, cuentas atrás y cronómetros: se repinta si cambió lo que hay que enseñar
+                    if i.aviso.is_none() { let m = i.modo_deseado(); if m != i.modo { i.actualizar(h); } }
                 }
                 Some(LRESULT(0))
             }
@@ -628,6 +749,21 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                             i.aviso = Some((Modo::Aviso { titulo: a.into(), cuerpo: b.into(), icono: ic, app }, Instant::now() + Duration::from_millis(5500)));
                             i.actualizar(h);
                         }
+                        o if o.starts_with("vivo ") => {
+                            // pruebas sin tocar el estado real: «isla vivo temp|mic|obs|act|agente|nada»
+                            let t = ahora_unix();
+                            let mut v = EnVivo { crono_llamada: true, ..Default::default() };
+                            match &o[5..] {
+                                "temp" => v.temporizador = Some(("Pasta".into(), t + 487.0)),
+                                "mic" => v.mic = Some(t - 75.0),
+                                "obs" => v.obs = Some((true, false, "Juego".into(), "00:12:31".into())),
+                                "act" => v.actividad = Some(("Descarga".into(), "nega-4.0.zip · 62 %".into(), t - 14.0, String::new())),
+                                "agente" => v.agente = Some(("Claude".into(), "Espera tu respuesta".into())),
+                                _ => {}
+                            }
+                            i.vivo_prueba = if &o[5..] == "nada" { None } else { Some(v) };
+                            i.actualizar(h);
+                        }
                         o if o.starts_with("forma ") => {
                             // pruebas: «isla forma slim|flotante|muesca|auto»
                             i.forzar_forma = match &o[6..] { "slim" => Some(Forma::Fina), "flotante" => Some(Forma::Flotante), "muesca" => Some(Forma::Muesca), _ => None };
@@ -682,7 +818,7 @@ pub fn crear(puerto: u16) {
         I.with(|c| *c.borrow_mut() = Some(Isla {
             lienzo, escala_pantalla: sp, datos, modo,
             ancho: Muelle::suave(w0 * 0.9), alto: Muelle::suave(h0 * 0.9), radio: Muelle::suave(r0 * 0.9), fundido: Muelle::new(1.0, 260.0, 1.0),
-            arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0),
+            arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, vivo_prueba: None, tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
@@ -736,6 +872,13 @@ fn sondear(puerto: u16, hh: isize, mx: i32, my: i32) {
                             if let Some(c) = crate::d2d::colores_icono(&b) { d.colores_icono.push((k.clone(), c)); }
                             d.iconos.push((k, b));
                         }
+                    }
+                }
+                if let Some((_, _, _, ruta)) = &d.vivo.actividad {
+                    let k = clave_icono_actividad(ruta);
+                    if !ruta.is_empty() && iconos_vistos.insert(k.clone()) {
+                        let (c2, b) = s.get_bytes(&format!("/api/appicon?p={}", codificar_url(ruta)));
+                        if c2 == 200 { d.iconos.push((k, b)); }
                     }
                 }
                 for a in &d.avisos {
