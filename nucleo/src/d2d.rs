@@ -137,6 +137,9 @@ pub struct Lienzo {
     _destino: IDCompositionTarget,
     _visual: IDCompositionVisual,
     objetivo: RefCell<Option<ID2D1Bitmap1>>,
+    /// Escala de la pantalla (1.0 = 96 ppp, 1.25 = 125 %). Se pinta en píxeles lógicos y Direct2D
+    /// lo lleva a píxeles reales, así el texto sale nítido en cualquier monitor.
+    pub escala: std::cell::Cell<f32>,
     #[allow(dead_code)]
     pub ancho: u32,
     #[allow(dead_code)]
@@ -164,7 +167,7 @@ impl Lienzo {
             visual.SetContent(&cadena)?;
             destino.SetRoot(&visual)?;
             m.dcomp.Commit()?;
-            let l = Lienzo { m, cadena, _destino: destino, _visual: visual, objetivo: RefCell::new(None), ancho, alto };
+            let l = Lienzo { m, cadena, _destino: destino, _visual: visual, objetivo: RefCell::new(None), escala: std::cell::Cell::new(1.0), ancho, alto };
             l.atar()?;
             Ok(l)
         }
@@ -202,6 +205,8 @@ impl Lienzo {
     pub fn fotograma(&self, f: impl FnOnce(&Lienzo)) {
         unsafe {
             if let Some(o) = self.objetivo.borrow().as_ref() { self.m.ctx.SetTarget(o); }
+            let ppp = 96.0 * self.escala.get();
+            self.m.ctx.SetDpi(ppp, ppp);
             self.m.ctx.BeginDraw();
             self.m.ctx.SetTransform(&Matrix3x2::identity());
             self.m.ctx.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));

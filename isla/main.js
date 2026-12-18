@@ -675,7 +675,10 @@ function menuRustOrden(linea) {
 function toggleStart(e) {
   if (MENU_RUST_EXE && menuRustFallos < 3) {
     const r = startRect(e);
-    if (menuRustOrden(`alternar ${r.x} ${r.y} ${r.width} ${r.height}`)) return;
+    // el menú Rust trabaja en píxeles reales (nítido en monitores al 125 %): se le pasa la esquina convertida
+    let p = { x: r.x, y: r.y };
+    try { p = screen.dipToScreenPoint(p); } catch {}
+    if (menuRustOrden(`alternar ${p.x} ${p.y} ${r.width} ${r.height}`)) return;
   }
   clearTimeout(startDestroyTimer);
   const isNew = !start || start.isDestroyed();

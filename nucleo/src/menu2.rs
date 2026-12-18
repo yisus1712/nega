@@ -15,6 +15,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -75,6 +76,18 @@ static OCULTO_EN: Mutex<Option<Instant>> = Mutex::new(None);
 static MOSTRADO_EN: Mutex<Option<Instant>> = Mutex::new(None);
 static HWND_MENU: Mutex<isize> = Mutex::new(0);
 static GANCHO: Mutex<isize> = Mutex::new(0);
+/// Escala del monitor donde está abierto el menú (bits de un f32), para pasar el ratón a píxeles lógicos.
+static ESCALA: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
+fn escala() -> f32 { f32::from_bits(ESCALA.load(std::sync::atomic::Ordering::Relaxed)) }
+
+/// Escala del monitor que contiene el punto (en píxeles reales): 1.0, 1.25, 1.5…
+fn escala_en(x: i32, y: i32) -> f32 {
+    unsafe {
+        let m = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let (mut dx, mut dy) = (96u32, 96u32);
+        if GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() && dx >= 48 { dx as f32 / 96.0 } else { 1.0 }
+    }
+}
 
 // ---------- aspecto ----------
 
@@ -519,9 +532,18 @@ fn mostrar(h: HWND, e: &mut Estado, x: i32, y: i32) {
     e.cerrando_desde = None;
     e.x_final = x; e.y_final = y;
     e.visible = true;
+    // el menú se pinta a la escala del monitor donde se abre (nítido también al 125 % o 150 %)
+    let s = escala_en(x, y);
+    ESCALA.store(s.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    if let Some(l) = e.lienzo.as_mut() {
+        if (l.escala.get() - s).abs() > 0.01 {
+            let _ = l.redimensionar((ANCHO * s).round() as u32, (ALTO * s).round() as u32);
+            l.escala.set(s);
+        }
+    }
     pintar(e); // primer fotograma ya listo (transparente) antes de enseñar la ventana
     unsafe {
-        let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, ANCHO as i32, ALTO as i32, SWP_SHOWWINDOW);
+        let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, (ANCHO * s).round() as i32, (ALTO * s).round() as i32, SWP_SHOWWINDOW);
         let delante = GetForegroundWindow();
         let hilo_delante = GetWindowThreadProcessId(delante, None);
         let hilo_mio = GetCurrentThreadId();
@@ -631,7 +653,10 @@ fn zona_en(e: &Estado, x: f32, y: f32) -> Option<Zona> {
     e.zonas.iter().find(|(r, _)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom).map(|(_, z)| z.clone())
 }
 
-fn xy(l: LPARAM) -> (f32, f32) { ((l.0 & 0xFFFF) as i16 as f32, ((l.0 >> 16) & 0xFFFF) as i16 as f32) }
+fn xy(l: LPARAM) -> (f32, f32) {
+    let s = escala();
+    ((l.0 & 0xFFFF) as i16 as f32 / s, ((l.0 >> 16) & 0xFFFF) as i16 as f32 / s)
+}
 
 unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let r = E.with(|c| {
@@ -751,6 +776,9 @@ pub fn vivo(puerto: u16) -> ! {
     *THEME.lock().unwrap() = "negro".to_string();
     menu::recargar_apps();
     unsafe {
+        // coordenadas en píxeles reales en todos los monitores: sin esto Windows estira el menú
+        // (borroso) en las pantallas que no están al 100 %
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let inst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         let wc = WNDCLASSW { lpfnWndProc: Some(proc_ventana), hInstance: inst, lpszClassName: w!("NegaMenuVivo"), hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() };
         RegisterClassW(&wc);
