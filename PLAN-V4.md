@@ -86,6 +86,12 @@ Es una WebView que muestra `web/phone` servida por el PC.
 - [ ] Rediseño con el mismo lenguaje visual que el PC (cristal, Segoe/Inter, animaciones suaves).
 - [ ] Revisar arranque, reconexión y modo oscuro nativo.
 
+## Avisos de los amigos (con la 1.3.17)
+
+- [x] Foto de la cuenta de Windows en el menú de Inicio, en vez de la inicial (18-12).
+- [x] Iconos ocultos de la bandeja que salían como «App» sin icono: arreglado el 13-12 en la copia de desarrollo (`_apply_tap`, `_ficha_vacia`), pero no está en la 1.3.17.
+- [ ] Iconos que «se rayan» y no salen: falta una captura para saber cuáles (¿barra o bandeja?).
+
 ## Fase 7: versión 4.0 estable (1 sesión)
 
 - [ ] Pruebas completas en el PC de Don durante unos días (él la usa a diario).
