@@ -229,7 +229,7 @@ function makeIslandWindow(disp) {
   w.webContents.on("did-fail-load", () => setTimeout(() => {
     try {
       const [mx, my] = String(w._monKey || "").split(",");
-      const qs = mx && my ? `?mx=${encodeURIComponent(mx)}&my=${encodeURIComponent(my)}&v=${BOOT_V}` : `?v=${BOOT_V}`;
+      const qs = (mx && my ? `?mx=${encodeURIComponent(mx)}&my=${encodeURIComponent(my)}&v=${BOOT_V}` : `?v=${BOOT_V}`) + (w._rust ? "&rust=1" : "");
       w.loadURL(`${BASE}/island${qs}`);
     } catch {}
   }, 150));
