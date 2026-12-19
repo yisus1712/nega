@@ -32,7 +32,9 @@
   .apps { display: flex; align-items: center; gap: 2px; }
   /* el icono no se arrastra como imagen: eso cancelaba el «dejar pulsado para mover» */
   .apps > button, .apps > button img { -webkit-user-drag: none; user-select: none; touch-action: none; }
-  .apps > button.pin-drag { z-index: 5; filter: drop-shadow(0 6px 10px rgba(0,0,0,.45)); opacity: .92; cursor: grabbing; }
+  /* al cumplirse la pulsación larga el icono se levanta y crece un 8 % (150 ms): señal de que ya se puede mover */
+  .apps > button.pin-drag { z-index: 5; filter: drop-shadow(0 6px 10px rgba(0,0,0,.45)); opacity: .92; cursor: grabbing;
+    transform: translateY(-6px) scale(1.08); transition: transform .15s cubic-bezier(.22, 1, .36, 1), background .15s; }
   .app, .sys { position: relative; height: 42px; min-width: 40px; border-radius: 11px; display: grid; place-items: center; transition: background .15s; }
   .sys:hover { background: rgba(255,255,255,.09); }
   .app:active { transform: scale(.94); }
@@ -1011,11 +1013,13 @@ function dragPingEnd() {
   try { host.dragging && host.dragging(false); } catch {}
 }
 
-/* ---------- reordenar anclados: dejar pulsado un icono y moverlo ----------
-   Tras 350 ms pulsado sin moverse, el icono se «despega», sigue al ratón y los demás anclados se
-   apartan con una animación corta. Al soltar se guarda el orden nuevo. Solo entre anclados. */
+/* ---------- reordenar iconos: dejar pulsado un icono y moverlo ----------
+   Tras 400 ms pulsado sin moverse, el icono se levanta y crece un 8 % (150 ms), sigue al ratón y los
+   demás se apartan con una animación corta. Si antes de los 400 ms el ratón se mueve más de 6 px se
+   cancela la espera y no hay arrastre ni clic. Al soltar se guarda el orden nuevo. */
 let pinDrag = null;
-const PIN_HOLD_MS = 350;
+const PIN_HOLD_MS = 400;
+const PIN_CANCEL_PX = 6;
 function pinAxis() { return $("#dock").classList.contains("vertical") ? "y" : "x"; }
 /* Posiciones en unidades de maquetación (offsetLeft/Top): no cambian con las animaciones de
    translate ni con el escalado de la barra. Con getBoundingClientRect, un vecino a medio apartarse
@@ -1033,13 +1037,27 @@ function pinPointer(ev, ax) {
 /* Cualquier icono pasa por encima de cualquier otro: anclados y apps abiertas se mezclan. */
 function pinSiblings() { return [...$("#apps").children].filter((x) => x.dataset.k); }
 function pinHoldStart(b, e) {
-  /* Empieza a mover si se deja pulsado 350 ms o si se arrastra más de 8 px a lo largo de la barra
-     (así vale también pulsar y arrastrar sin esperar). Moverse en la otra dirección lo cancela. */
-  const ax = pinAxis(), p0 = ax === "x" ? e.clientX : e.clientY, other0 = ax === "x" ? e.clientY : e.clientX;
+  /* Solo empieza a mover manteniendo pulsado 400 ms sin moverse. Antes de ese tiempo, mover el ratón
+     más de 6 px cancela la espera: ni arrastre ni clic. */
+  if (b._noClickTimer) {
+    clearTimeout(b._noClickTimer);
+    b._noClickTimer = 0;
+    b.style.transition = "";
+  }
+  b._noClick = false;
+  const ax = pinAxis();
   const l0 = pinPointer(e, ax);
-  const cancel = () => { clearTimeout(timer); b.removeEventListener("pointermove", early); b.removeEventListener("pointerup", cancel); b.removeEventListener("pointercancel", cancel); };
+  const x0 = e.clientX, y0 = e.clientY;
+  let timer = 0;
+  const limpiar = () => {
+    clearTimeout(timer);
+    window.removeEventListener("pointermove", temprano);
+    window.removeEventListener("pointerup", soltar);
+    window.removeEventListener("pointercancel", soltar);
+  };
   const begin = (ev) => {
-    cancel();
+    limpiar();
+    clearTimeout(b._noClickTimer);
     try { b.setPointerCapture(e.pointerId); } catch {}
     stopPeek(); closePopups(); hidePreviews(); tip(null);
     // sin efecto lupa mientras se mueve: hacía bailar los iconos y los cambios de sitio
@@ -1054,15 +1072,19 @@ function pinHoldStart(b, e) {
     window.addEventListener("pointercancel", pinEnd);
     if (ev) pinMove(ev);
   };
-  const early = (ev) => {
-    const p = ax === "x" ? ev.clientX : ev.clientY, o = ax === "x" ? ev.clientY : ev.clientX;
-    if (Math.abs(p - p0) > 8 && Math.abs(p - p0) > Math.abs(o - other0)) begin(ev);
-    else if (Math.abs(o - other0) > 14) cancel();
+  const temprano = (ev) => {
+    const dx = ev.clientX - x0, dy = ev.clientY - y0;
+    if (dx * dx + dy * dy <= PIN_CANCEL_PX * PIN_CANCEL_PX) return;
+    // el usuario aparta el ratón: ni espera, ni arrastre, ni clic (se limpia al soltar o en la
+    // siguiente pulsación; así un clic de este gesto no se cuela)
+    limpiar();
+    b._noClick = true;
   };
-  const timer = setTimeout(() => begin(null), PIN_HOLD_MS);
-  b.addEventListener("pointermove", early);
-  b.addEventListener("pointerup", cancel);
-  b.addEventListener("pointercancel", cancel);
+  const soltar = () => limpiar();
+  timer = setTimeout(() => begin(null), PIN_HOLD_MS);
+  window.addEventListener("pointermove", temprano);
+  window.addEventListener("pointerup", soltar);
+  window.addEventListener("pointercancel", soltar);
 }
 function pinMove(ev) {
   const d = pinDrag; if (!d) return;
@@ -1103,9 +1125,9 @@ function pinEnd() {
   window.removeEventListener("pointerup", pinEnd);
   window.removeEventListener("pointercancel", pinEnd);
   d.b.classList.remove("pin-drag");
-  d.b.style.transition = "translate .18s cubic-bezier(.2,.8,.2,1)";
+  d.b.style.transition = "translate .18s cubic-bezier(.2,.8,.2,1), transform .15s cubic-bezier(.22, 1, .36, 1)";
   d.b.style.translate = "0px 0px";
-  setTimeout(() => { d.b.style.transition = ""; d.b._noClick = false; }, 220);
+  d.b._noClickTimer = setTimeout(() => { d.b.style.transition = ""; d.b._noClick = false; }, 220);
   if (!d.moved) return;
   const ahora = pinSiblings().map((x) => x.dataset.k);
   const vivos = new Set(ahora);
@@ -1168,7 +1190,7 @@ async function render() {
         if (e.button === 0 && cur) pinHoldStart(b, e);
       };
       b.onclick = () => {
-        if (b._noClick) { b._noClick = false; return; }
+        if (b._noClick) { clearTimeout(b._noClickTimer); b._noClick = false; b._noClickTimer = 0; return; }
         const cur = itemData.get(b); if (!cur) return;
         const wasActive = !!(b._wasActive || (cur.wins.length === 1 && cur.wins[0].active));
         b._wasActive = false;
