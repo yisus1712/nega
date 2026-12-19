@@ -221,8 +221,10 @@ function makeIslandWindow(disp) {
   w._label = "isla";
   postMetric(w._wid, w._label, "created");
   placeWinOn(w, disp);
-  // con la isla compacta en Rust, la de Electron del monitor principal solo se ve abierta
-  w._rust = ISLA_RUST && disp && disp.id === screen.getPrimaryDisplay().id;
+  // con la isla compacta en Rust, la de Electron de SU monitor (el principal, o el elegido en
+  // island_monitor) solo se ve abierta; las demás pantallas (modo «all») siguen en HTML
+  const rustDisp = islandMonitor === "all" ? screen.getPrimaryDisplay() : targetDisplays()[0];
+  w._rust = ISLA_RUST && !!disp && !!rustDisp && disp.id === rustDisp.id;
   w.loadURL(`${BASE}/island?mx=${scPt.x}&my=${scPt.y}&wid=${encodeURIComponent(w._wid)}&v=${BOOT_V}${w._rust ? "&rust=1" : ""}`);
   // No se muestra aqui: se muestra cuando la pagina avisa de que tiene datos ("data").
   w.webContents.on("did-finish-load", () => markReady(w, "dom"));
@@ -401,8 +403,15 @@ ipcMain.on("island-config", (e, cfg) => {
   const monChanged = nextMon !== islandMonitor;
   const posChanged = nextPos !== pos || nextSh !== sideHeightPct;
   pos = nextPos; islandMonitor = nextMon; sideHeightPct = nextSh;
-  if (monChanged) syncIslands();
-  else if (posChanged) place();
+  if (monChanged) {
+    // con la isla Rust, la ventana HTML que hace de isla abierta cambia de monitor: se rehace
+    // para que ?rust=1 quede en la ventana del monitor nuevo y no en la anterior
+    if (ISLA_RUST) {
+      for (const w of islandWins) { try { if (!w.isDestroyed()) w.destroy(); } catch {} }
+      islandWins = [];
+      syncIslands();
+    } else syncIslands();
+  } else if (posChanged) place();
 });
 ipcMain.on("visible", (e, v) => {
   if (!isLocalSender(e)) return;

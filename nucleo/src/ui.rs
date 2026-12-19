@@ -8,6 +8,10 @@
 //! Órdenes por stdin, una por línea, con la pieza delante:
 //!   menu alternar X Y [W H]   menu mostrar X Y   menu ocultar   menu recargar
 //!   isla ocultar   isla mostrar
+//!   isla probar Título|Cuerpo|icono   isla forma slim|flotante|muesca|auto
+//!   isla vivo temp|mic|obs|act|agente|nada
+//!   isla canto Título|Artista|Frase 1|Frase 2   isla canto off   (letra de prueba en la compacta)
+//!   isla silenciar              (prueba: lo mismo que el clic en la alarma, manda timer_ack)
 //!   cerrar                      (termina todo)
 //! Una orden sin pieza conocida va al menú, para seguir entendiendo el protocolo de `--menu-vivo`.
 //! Lo que una pieza pide a Electron sale por stdout, también una línea por petición.

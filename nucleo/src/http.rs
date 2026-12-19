@@ -58,7 +58,17 @@ extern "system" {
     ) -> i32;
     fn InternetReadFile(h: HINTERNET, buf: *mut c_void, pedir: u32, leidos: *mut u32) -> i32;
     fn InternetCloseHandle(h: HINTERNET) -> i32;
+    fn InternetOpenUrlW(
+        sesion: HINTERNET,
+        url: *const u16,
+        cabeceras: *const u16,
+        largo_cabeceras: u32,
+        flags: u32,
+        contexto: usize,
+    ) -> HINTERNET;
 }
+
+const INTERNET_FLAG_SECURE: u32 = 0x0080_0000;
 
 const HTTP_QUERY_STATUS_CODE: u32 = 19;
 
@@ -253,4 +263,43 @@ pub fn post(&mut self, ruta: &str, cabeceras: &str, cuerpo: &[u8]) -> u32 {
         }
     }
 }
+}
+
+/// GET a una URL completa (con https, para el tiempo de open-meteo). Devuelve (código, cuerpo).
+/// La isla solo lo usa cuando el reposo enseña el clima; se hace cada 20 minutos.
+pub fn get_url(url: &str) -> (u32, Vec<u8>) {
+    unsafe {
+        let agente = ancho("NegaNucleo");
+        let sesion = InternetOpenW(agente.as_ptr(), INTERNET_OPEN_TYPE_PRECONFIG, ptr::null(), ptr::null(), 0);
+        if sesion.is_null() { return (0, Vec::new()); }
+        let url_w = ancho(url);
+        let mut flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_NO_UI;
+        if url.starts_with("https://") { flags |= INTERNET_FLAG_SECURE; }
+        let h = InternetOpenUrlW(sesion, url_w.as_ptr(), ptr::null(), 0, flags, 0);
+        if h.is_null() {
+            InternetCloseHandle(sesion);
+            return (0, Vec::new());
+        }
+        let mut codigo: u32 = 0;
+        let mut buf = [0u16; 32];
+        let mut largo = (buf.len() * 2) as u32;
+        let mut indice: u32 = 0;
+        let info = HttpQueryInfoW(h, HTTP_QUERY_STATUS_CODE, buf.as_mut_ptr() as *mut c_void, &mut largo, &mut indice);
+        if info != 0 {
+            let fin = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            codigo = String::from_utf16_lossy(&buf[..fin]).trim().parse().unwrap_or(0);
+        }
+        let mut cuerpo: Vec<u8> = Vec::new();
+        if codigo > 0 {
+            let mut trozo = [0u8; 4096];
+            loop {
+                let mut leidos = 0u32;
+                if InternetReadFile(h, trozo.as_mut_ptr() as *mut c_void, trozo.len() as u32, &mut leidos) == 0 || leidos == 0 { break; }
+                cuerpo.extend_from_slice(&trozo[..leidos as usize]);
+            }
+        }
+        InternetCloseHandle(h);
+        InternetCloseHandle(sesion);
+        (codigo, cuerpo)
+    }
 }

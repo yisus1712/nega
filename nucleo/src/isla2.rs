@@ -42,6 +42,9 @@ static DATOS: Mutex<Option<Datos>> = Mutex::new(None);
 static ORDENES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Apps cuyo icono instalado hace falta (avisos de prueba o eventos sin icono propio).
 static PEDIR_ICONOS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Órdenes para el servidor que no nacen de un clic normal (p. ej. silenciar la alarma):
+/// las manda el hilo de sondeo, que ya tiene la conexión abierta.
+static ACCIONES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Clave del icono de la app instalada para un aviso que no trae icono.
 fn clave_app(app: &str) -> String { format!("app:{}", app.trim().to_lowercase()) }
@@ -151,6 +154,20 @@ struct Datos {
     intensidad: f32,
     color_cristal: Color,
     tema: Color,
+    texto: Color,
+    suave: Color,
+    apagado: Color,
+    borde: Color,
+    idle: String,            // idleShow: qué enseña en reposo
+    hud_cpu: bool,
+    cpu: f32,
+    ram: f32,
+    reloj24: String,         // clock24: "12", "24" o "sistema"
+    temp_unit: String,       // "C" o "F"
+    clima: Option<Clima>,
+    letras: Option<Letras>,
+    monitor: Option<MonitorDestino>,
+    server_time: f64,
     musica: Option<Musica>,
     avisos: Vec<Aviso>,
     eventos_top: f64,
@@ -162,12 +179,134 @@ struct Datos {
 }
 
 #[derive(Clone, Default, PartialEq)]
-struct Musica { titulo: String, artista: String, sonando: bool, arte: String }
+struct Musica {
+    titulo: String, artista: String, sonando: bool, arte: String,
+    pos: f64, dur: f64, pos_at: f64,
+    /// Línea de la letra que se está cantando (vacía si no hay letra sincronizada).
+    letra: String, letra_t0: f64, letra_fin: f64,
+}
 
 #[derive(Clone, Default, PartialEq)]
 struct Aviso { id: String, app: String, aumid: String, titulo: String, cuerpo: String, icono: String }
 
+/// Tiempo actual del sitio del usuario (open-meteo), para el reposo «hora y clima».
+#[derive(Clone, PartialEq)]
+struct Clima { icono: String, temp: f32 }
+
+/// Letra sincronizada de la canción que suena, tal como la manda el servidor en `lyricsData`.
+#[derive(Clone, Default, PartialEq)]
+struct Letras { clave: String, filas: Vec<(f64, String)> }
+
+impl Letras {
+    /// Última frase que ha empezado en `pos` (-1 si aún no ha empezado ninguna).
+    fn indice(&self, pos: f64) -> isize {
+        let mut i: isize = -1;
+        for (k, (t, _)) in self.filas.iter().enumerate() {
+            if *t <= pos { i = k as isize; } else { break; }
+        }
+        i
+    }
+}
+
+/// Frase que empieza en `pos` (aunque esté vacía: así se sabe cuándo empieza la siguiente).
+fn letra_en(l: &Letras, pos: f64) -> Option<(String, f64, f64)> {
+    let i = l.indice(pos);
+    if i < 0 { return None; }
+    let (t0, txt) = &l.filas[i as usize];
+    let t1 = l.filas.get(i as usize + 1).map(|(t, _)| *t).unwrap_or(t0 + 4.5);
+    Some((txt.trim().to_string(), *t0, t1))
+}
+
 impl Default for Color { fn default() -> Self { Color::rgb(238, 243, 248) } }
+
+/// Colores de un tema, los mismos que `THEMES` y `island.css` de la isla HTML.
+#[derive(Clone, Copy)]
+struct Tema { fondo: Color, texto: Color, suave: Color, apagado: Color, borde: Color }
+
+fn tema_de(nombre: &str) -> Tema {
+    let claro = Color::rgb(245, 246, 247);
+    if nombre == "blanco" {
+        return Tema {
+            fondo: Color::rgb(0xf3, 0xf4, 0xf7),
+            texto: Color::rgb(0x11, 0x13, 0x18),
+            suave: Color(17.0 / 255.0, 19.0 / 255.0, 24.0 / 255.0, 0.68),
+            apagado: Color(17.0 / 255.0, 19.0 / 255.0, 24.0 / 255.0, 0.58),
+            borde: Color(0.0, 0.0, 0.0, 0.14),
+        };
+    }
+    let fondo = match nombre {
+        "negro_puro" => Color::rgb(0, 0, 0),
+        "grafito" => Color::rgb(0x1c, 0x1d, 0x20),
+        "medianoche" => Color::rgb(0x0e, 0x15, 0x30),
+        "cristal" => Color::rgb(0x28, 0x2c, 0x34),
+        "lavanda" => Color::rgb(0x2a, 0x23, 0x42),
+        "melocoton" => Color::rgb(0x3b, 0x25, 0x1e),
+        "sakura" => Color::rgb(0x3a, 0x22, 0x2d),
+        "caramelo" => Color::rgb(0x3a, 0x2b, 0x1c),
+        _ => Color::rgb(0x0d, 0x0d, 0x0e),
+    };
+    let borde = match nombre {
+        "medianoche" => Color(120.0 / 255.0, 150.0 / 255.0, 255.0 / 255.0, 0.18),
+        "cristal" => Color(1.0, 1.0, 1.0, 0.18),
+        "lavanda" => Color(190.0 / 255.0, 165.0 / 255.0, 255.0 / 255.0, 0.22),
+        "melocoton" => Color(1.0, 180.0 / 255.0, 145.0 / 255.0, 0.22),
+        "sakura" => Color(1.0, 170.0 / 255.0, 205.0 / 255.0, 0.22),
+        "caramelo" => Color(1.0, 205.0 / 255.0, 140.0 / 255.0, 0.22),
+        _ => Color(1.0, 1.0, 1.0, 0.09),
+    };
+    Tema {
+        fondo,
+        texto: claro,
+        suave: Color(235.0 / 255.0, 238.0 / 255.0, 242.0 / 255.0, 0.84),
+        apagado: Color(235.0 / 255.0, 238.0 / 255.0, 242.0 / 255.0, 0.55),
+        borde,
+    }
+}
+
+/// Monitor donde va la isla y cuándo cambió (para no recolocar en cada sondeo).
+#[derive(Clone, Default, PartialEq)]
+struct MonitorDestino { clave: String, x: i32, y: i32, w: i32, h: i32 }
+
+/// El monitor elegido por `island_monitor` dentro de la lista `displays` del estado.
+/// «all» deja la isla compacta de Rust en el principal (las demás pantallas siguen en HTML).
+fn monitor_de(v: &Valor) -> Option<MonitorDestino> {
+    let mon = v.get("islandMonitor").texto();
+    let disps = v.get("displays").lista();
+    if disps.is_empty() { return None; }
+    let elegido = if let Some(rest) = mon.strip_prefix("disp:") {
+        rest.parse::<usize>().ok().and_then(|i| disps.get(i))
+    } else {
+        disps.iter().find(|d| d.get("primary").bool_o(false))
+    };
+    let d = elegido.or_else(|| disps.first())?;
+    let x = d.get("x").num().unwrap_or(0.0) as i32;
+    let y = d.get("y").num().unwrap_or(0.0) as i32;
+    let w = d.get("width").num().unwrap_or(0.0) as i32;
+    let h = d.get("height").num().unwrap_or(0.0) as i32;
+    Some(MonitorDestino { clave: format!("{mon}:{x}:{y}:{w}:{h}"), x, y, w, h })
+}
+
+fn ciudad_clima(v: &Valor) -> Option<(String, f64, f64)> {
+    let c = v.get("weatherCity");
+    if c.es_nulo() { return None; }
+    let lat = c.get("lat").num()?;
+    let lon = c.get("lon").num()?;
+    Some((c.get("name").texto().to_string(), lat, lon))
+}
+
+/// Pide el tiempo actual a open-meteo (el mismo servicio que usa la isla HTML).
+fn pedir_clima(lat: f64, lon: f64) -> Option<Clima> {
+    let url = format!("https://api.open-meteo.com/v1/forecast?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,weather_code&timezone=auto&forecast_days=1");
+    let (c, b) = crate::http::get_url(&url);
+    if c != 200 { return None; }
+    let txt = String::from_utf8_lossy(&b);
+    let v = json::leer(&txt);
+    let cur = v.get("current");
+    let temp = cur.get("temperature_2m").num()? as f32;
+    let code = cur.get("weather_code").num().unwrap_or(0.0) as i32;
+    let icono = match code { 0 => "☀", 1..=2 => "⛅", 3 => "☁", 4..=48 => "🌫", 49..=57 => "🌦", 58..=67 => "🌧", 68..=77 => "❄", 78..=82 => "🌧", _ => "⛈" };
+    Some(Clima { icono: icono.to_string(), temp })
+}
 
 fn hex(h: &str) -> Option<Color> {
     let h = h.trim().trim_start_matches('#');
@@ -216,8 +355,25 @@ fn leer_datos(v: &Valor) -> Datos {
             artista: m.get("artist").texto().to_string(),
             sonando: m.get("playing").bool_o(false),
             arte: if m.get("hasArt").verdad() { m.get("artKey").texto().to_string() } else { String::new() },
+            pos: m.get("position").num().unwrap_or(0.0),
+            dur: m.get("duration").num().unwrap_or(0.0),
+            pos_at: m.get("posAt").num().unwrap_or(0.0),
+            letra: String::new(), letra_t0: 0.0, letra_fin: 0.0,
         })
     };
+    // letra sincronizada: solo vale si está encendida, cargada y es de la canción que suena
+    let letras = if v.get("lyrics").verdad() {
+        let ld = v.get("lyricsData");
+        if !ld.es_nulo() && !ld.get("loading").bool_o(false) {
+            let filas: Vec<(f64, String)> = ld.get("synced").lista().iter().filter_map(|r| {
+                let t = r.idx(0).num()?;
+                Some((t, r.idx(1).texto().trim().to_string()))
+            }).collect();
+            if filas.is_empty() { None } else { Some(Letras { clave: ld.get("key").texto().to_string(), filas }) }
+        } else { None }
+    } else { None };
+    let stats = v.get("stats");
+    let tema = tema_de(v.get("theme").texto());
     let avisos = v.get("notifs").lista().iter().take(5).map(|n| Aviso {
         id: format!("{}-{}", match n.get("id") { Valor::Num(x) => format!("{x}"), o => o.texto().to_string() }, n.get("time").num().unwrap_or(0.0)),
         app: n.get("app").texto().to_string(),
@@ -270,7 +426,21 @@ fn leer_datos(v: &Valor) -> Datos {
         opacidad: (v.get("glassOpacity").num().unwrap_or(88.0) as f32 / 100.0).clamp(0.2, 1.0),
         intensidad: (v.get("glassIntensity").num().unwrap_or(22.0) as f32 / 100.0).clamp(0.0, 1.0),
         color_cristal: hex(v.get("glassColor").texto()).unwrap_or(Color::rgb(255, 255, 255)),
-        tema: match v.get("theme").texto() { "negro_puro" => Color::rgb(0, 0, 0), "grafito" => Color::rgb(28, 29, 32), _ => Color::rgb(13, 13, 14) },
+        tema: tema.fondo,
+        texto: tema.texto,
+        suave: tema.suave,
+        apagado: tema.apagado,
+        borde: tema.borde,
+        idle: { let s = v.get("idleShow").texto(); if s.is_empty() { "time_only".into() } else { s.to_string() } },
+        hud_cpu: v.get("hudCpu").bool_o(false),
+        cpu: stats.get("cpu").num().unwrap_or(0.0) as f32,
+        ram: stats.get("ram").num().unwrap_or(0.0) as f32,
+        reloj24: v.get("clock24").texto().to_string(),
+        temp_unit: v.get("tempUnit").texto().to_string(),
+        clima: None,
+        letras,
+        monitor: monitor_de(v),
+        server_time: v.get("serverTime").num().unwrap_or(0.0),
         musica,
         avisos,
         eventos_top: ev.get("time").num().unwrap_or(0.0),
@@ -290,6 +460,15 @@ enum Modo {
     Linea(Linea),
 }
 
+/// Reloj local de la canción, copia de `compactPos` de la isla HTML: entre estado y estado el
+/// tiempo corre por su cuenta y solo se corrige poco a poco, sin dar saltitos hacia atrás.
+#[derive(Clone, Default)]
+struct RelojCancion { iniciado: bool, base: f64, en: Option<Instant>, ultimo: Option<f64>, prev_sonando: bool, prev_titulo: String, prev_artista: String }
+
+/// Canción de prueba por stdin («isla canto Título|Artista|Frase 1|Frase 2») para ver la letra
+/// en la compacta sin depender de la música del usuario.
+struct PruebaCancion { titulo: String, artista: String, filas: Vec<(f64, String)>, inicio: Instant, total: f64 }
+
 struct Isla {
     lienzo: Option<Lienzo>,
     escala_pantalla: f32,
@@ -305,6 +484,12 @@ struct Isla {
     forzar_forma: Option<Forma>,
     cedida: bool,
     vivo_prueba: Option<EnVivo>,
+    cm: RelojCancion,
+    letra_fade: Muelle, // fundido de cada frase nueva de la letra
+    letra_y: Muelle,    // entrada de la frase desde abajo, como el karaoke
+    desliz: Muelle,     // desplazamiento de la frase larga siguiendo lo que se canta
+    monitor: MonitorDestino,
+    prueba_cancion: Option<PruebaCancion>,
     tonos: HashMap<String, (Color, Option<Color>)>,
     raton_en: Option<(f32, f32)>,
     brillo: Muelle,   // reflejo que sigue al ratón (0 fuera, 1 encima)
@@ -321,10 +506,39 @@ thread_local! {
     static I: std::cell::RefCell<Option<Isla>> = const { std::cell::RefCell::new(None) };
 }
 
-fn hora_y_fecha() -> String {
+fn fecha_corta() -> String {
     let t = unsafe { GetLocalTime() };
     const DIAS: [&str; 7] = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
-    format!("{:02}:{:02} · {} {}", t.wHour, t.wMinute, DIAS[(t.wDayOfWeek % 7) as usize], t.wDay)
+    format!("{} {}", DIAS[(t.wDayOfWeek % 7) as usize], t.wDay)
+}
+
+/// ¿Windows está en formato de 24 horas? (LOCALE_ITIME: 1 = 24 h, 0 = 12 h)
+fn sistema_24h() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" { fn GetLocaleInfoEx(locale: *const u16, tipo: u32, buf: *mut u16, largo: i32) -> i32; }
+    unsafe {
+        let mut buf = [0u16; 4];
+        let n = GetLocaleInfoEx(std::ptr::null(), 0x23, buf.as_mut_ptr(), 4);
+        !(n > 0 && buf[0] == b'0' as u16)
+    }
+}
+
+/// La hora como `clockStr` de la isla HTML: "20:05" o "08:05 p. m.".
+fn clock_str(reloj24: &str) -> String {
+    let t = unsafe { GetLocalTime() };
+    let es24 = match reloj24 { "24" => true, "12" => false, _ => sistema_24h() };
+    if es24 { format!("{:02}:{:02}", t.wHour, t.wMinute) }
+    else {
+        let h12 = if t.wHour % 12 == 0 { 12 } else { t.wHour % 12 };
+        format!("{:02}:{:02} {}", h12, t.wMinute, if t.wHour < 12 { "a. m." } else { "p. m." })
+    }
+}
+
+fn hora_y_fecha() -> String { format!("{} · {}", clock_str("sistema"), fecha_corta()) }
+
+/// Temperatura como `fmtTemp` de la isla HTML: "14°" o "57°F".
+fn temp_fmt(c: f32, unidad: &str) -> String {
+    if unidad == "F" { format!("{}°F", (c * 9.0 / 5.0 + 32.0).round() as i32) } else { format!("{}°", c.round() as i32) }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -349,9 +563,20 @@ fn medidas(m: &Modo, d: &Datos, f: Forma) -> (f32, f32, f32) {
     match (f, m) {
         (_, Modo::Aviso { .. }) => if f == Forma::Muesca { (444.0, 68.0, 24.0 * c) } else { (456.0, 68.0, 26.0 * c) },
         (Forma::Fina, _) => (d.ancho_fino, 6.0, 3.0),
-        (Forma::Flotante, Modo::Reposo(_)) => (146.0, 42.0, 21.0),
+        // en reposo el ancho depende de lo que se enseña (targetBox de la isla HTML)
+        (Forma::Flotante, Modo::Reposo(_)) => match d.idle.as_str() {
+            "time_only" => (146.0, 42.0, 21.0),
+            "none" if !d.hud_cpu => (146.0, 42.0, 21.0),
+            "cpu" => (206.0, 42.0, 21.0),
+            _ => (174.0, 42.0, 21.0),
+        },
         (Forma::Flotante, Modo::Musica(_)) => (if d.titulo_cerrada { 296.0 } else { 246.0 }, 44.0, 22.0),
-        (Forma::Muesca, Modo::Reposo(_)) => (162.0, 30.0, 14.0 * c),
+        (Forma::Muesca, Modo::Reposo(_)) => match d.idle.as_str() {
+            "time_only" => (126.0, 30.0, 14.0 * c),
+            "none" if !d.hud_cpu => (126.0, 30.0, 14.0 * c),
+            "cpu" => (192.0, 30.0, 14.0 * c),
+            _ => (162.0, 30.0, 14.0 * c),
+        },
         (Forma::Flotante, Modo::Linea(l)) => (if l.ancha { 330.0 } else { 300.0 }, 44.0, 22.0),
         (Forma::Muesca, Modo::Linea(l)) => (if l.ancha { 330.0 } else { 300.0 }, 30.0, 14.0 * c),
         (Forma::Muesca, Modo::Musica(_)) => (if d.titulo_cerrada { 250.0 } else { 144.0 }, 30.0, 14.0 * c),
@@ -359,16 +584,88 @@ fn medidas(m: &Modo, d: &Datos, f: Forma) -> (f32, f32, f32) {
 }
 
 impl Isla {
+    /// Copia de `compactPos`: al llegar un estado nuevo ajusta el reloj local de la canción.
+    fn sincronizar_cancion(&mut self) {
+        let Some(m) = self.datos.musica.as_ref().map(|x| (x.sonando, x.pos, x.pos_at, x.dur, x.titulo.clone(), x.artista.clone())) else {
+            self.cm = RelojCancion::default();
+            return;
+        };
+        let (sonando, pos, pos_at, _dur, titulo, artista) = m;
+        let now = Instant::now();
+        let age = if sonando && pos_at > 0.0 && self.datos.server_time > 0.0 { (self.datos.server_time - pos_at).clamp(0.0, 1.0) } else { 0.0 };
+        let fresh = pos + age;
+        let pred = match self.cm.en { Some(t) => self.cm.base + now.saturating_duration_since(t).as_secs_f64(), None => fresh };
+        let same = self.cm.iniciado && sonando && self.cm.prev_sonando && self.cm.prev_titulo == titulo && self.cm.prev_artista == artista;
+        if same && (fresh - pred).abs() < 0.8 { self.cm.base = pred + (fresh - pred) * 0.15; } else { self.cm.base = fresh; self.cm.ultimo = None; }
+        self.cm.en = Some(now);
+        self.cm.iniciado = true;
+        self.cm.prev_sonando = sonando;
+        self.cm.prev_titulo = titulo;
+        self.cm.prev_artista = artista;
+    }
+
+    /// Posición actual de la canción, sin saltitos hacia atrás (como `compactPos`).
+    fn pos_cancion(&mut self) -> f64 {
+        let Some((sonando, base_en, dur)) = self.datos.musica.as_ref().map(|m| (m.sonando, m.pos, m.dur)) else { return 0.0 };
+        let _ = base_en;
+        let now = Instant::now();
+        let mut p = self.cm.base + if sonando { self.cm.en.map(|t| now.saturating_duration_since(t).as_secs_f64()).unwrap_or(0.0) } else { 0.0 };
+        if sonando {
+            if let Some(u) = self.cm.ultimo { if p < u && u - p < 0.8 { p = u; } }
+        }
+        self.cm.ultimo = Some(p);
+        p.min(if dur > 0.0 { dur } else { 99999.0 })
+    }
+
+    /// Texto del reposo según `idleShow`: hora, fecha, CPU/RAM, hora y clima o nada.
+    fn texto_reposo(&self) -> String {
+        let d = &self.datos;
+        let hora = clock_str(&d.reloj24);
+        let fecha = fecha_corta();
+        match d.idle.as_str() {
+            "none" => if d.hud_cpu { format!("CPU {}%", d.cpu.round() as i32) } else { String::new() },
+            "time_only" => hora,
+            "date" => fecha,
+            "cpu" => format!("CPU {}% · RAM {}%", d.cpu.round() as i32, d.ram.round() as i32),
+            "time_weather" => {
+                let w = match &d.clima { Some(c) => format!("{} {}", c.icono, temp_fmt(c.temp, &d.temp_unit)), None => "·".to_string() };
+                format!("{hora}  {w}")
+            }
+            _ => format!("{hora} · {fecha}"),
+        }
+    }
+
     fn modo_deseado(&mut self) -> Modo {
         if let Some((m, hasta)) = &self.aviso {
             if Instant::now() < *hasta { return m.clone(); }
         }
         self.aviso = None;
         if let Some(l) = linea_viva(self.vivo_prueba.as_ref().unwrap_or(&self.datos.vivo), self.datos.acento) { return Modo::Linea(l); }
-        if let Some(mu) = &self.datos.musica {
-            if self.datos.musica_viva { return Modo::Musica(mu.clone()); }
+        // canción de prueba por stdin: da la vuelta a sus frases sin parar
+        if let Some(pc) = &self.prueba_cancion {
+            let pos = pc.inicio.elapsed().as_secs_f64() % pc.total.max(1.0);
+            let mut m = Musica { titulo: pc.titulo.clone(), artista: pc.artista.clone(), sonando: true, ..Default::default() };
+            let l = Letras { clave: format!("{}|{}", m.titulo, m.artista), filas: pc.filas.clone() };
+            if let Some((txt, t0, t1)) = letra_en(&l, pos) { m.letra = txt; m.letra_t0 = t0; m.letra_fin = t1; }
+            return Modo::Musica(m);
         }
-        Modo::Reposo(hora_y_fecha())
+        if self.datos.musica_viva {
+            if let Some(mu) = self.datos.musica.clone() {
+                let mut m = mu;
+                if m.sonando {
+                    let pos = self.pos_cancion();
+                    if self.datos.titulo_cerrada {
+                        if let Some(l) = &self.datos.letras {
+                            if l.clave == format!("{}|{}", m.titulo, m.artista) {
+                                if let Some((txt, t0, t1)) = letra_en(l, pos) { m.letra = txt; m.letra_t0 = t0; m.letra_fin = t1; }
+                            }
+                        }
+                    }
+                }
+                return Modo::Musica(m);
+            }
+        }
+        Modo::Reposo(self.texto_reposo())
     }
 
     /// Avisos nuevos desde la última lectura (la primera vez solo se apuntan, no se enseñan).
@@ -417,6 +714,16 @@ impl Isla {
             self.fundido.fijar(0.0);
             self.fundido.ir_a(1.0);
         }
+        // cada frase nueva de la letra entra desde abajo con su fundido, sin tocar el resto
+        let letra_nueva = match &m { Modo::Musica(x) => x.letra.clone(), _ => String::new() };
+        let letra_vieja = match &self.modo { Modo::Musica(x) => x.letra.clone(), _ => String::new() };
+        if letra_nueva != letra_vieja && !letra_nueva.is_empty() {
+            self.letra_fade.fijar(0.0);
+            self.letra_fade.ir_a(1.0);
+            self.letra_y.fijar(6.0);
+            self.letra_y.ir_a(0.0);
+            self.desliz.fijar(0.0);
+        }
         self.modo = m;
         self.ancho.ir_a(w * s);
         self.alto.ir_a(hh * s);
@@ -437,7 +744,8 @@ impl Isla {
     fn animando(&self) -> bool {
         let ahora = Instant::now();
         !(self.ancho.quieto_en(ahora) && self.alto.quieto_en(ahora) && self.radio.quieto_en(ahora) && self.fundido.quieto_en(ahora)
-            && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora))
+            && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora)
+            && self.letra_fade.quieto_en(ahora) && self.letra_y.quieto_en(ahora) && self.desliz.quieto_en(ahora))
             || matches!(&self.modo, Modo::Musica(m) if m.sonando)
             || self.aviso.is_some()
     }
@@ -494,6 +802,8 @@ fn silueta(l: &Lienzo, cx: f32, y0: f32, w: f32, h: f32, r: f32, orejas: f32) ->
 }
 
 fn pintar(i: &mut Isla) {
+    let pos_musica = i.pos_cancion();
+    let mut desliz_m = i.desliz;
     let Some(l) = i.lienzo.as_ref() else { return };
     let ahora = Instant::now();
     let (w, h, r) = (i.ancho.valor_en(ahora), i.alto.valor_en(ahora), i.radio.valor_en(ahora));
@@ -502,6 +812,12 @@ fn pintar(i: &mut Isla) {
     let s = i.datos.escala;
     let fuente = i.datos.fuente.clone();
     let acento = i.datos.acento;
+    let texto = i.datos.texto;
+    let suave = i.datos.suave;
+    let apagado = i.datos.apagado;
+    let borde = i.datos.borde;
+    let letra_fade = i.letra_fade.valor_en(ahora).clamp(0.0, 1.0);
+    let letra_dy = i.letra_y.valor_en(ahora);
     let t = i.inicio.elapsed().as_secs_f32();
     let modo = i.modo.clone();
     // el contenido se coloca ya con el tamaño final y la forma lo va descubriendo al crecer
@@ -535,7 +851,7 @@ fn pintar(i: &mut Isla) {
             let (mx, my) = raton.unwrap_or((-999.0, -999.0));
             l.contorno_radial(&g, mx, my, 145.0, &[(0.0, ccol.alfa(a0)), (0.55, ccol.alfa(a1)), (1.0, ccol.alfa(a2))], 1.15);
         } else {
-            l.contorno(&g, Color::rgba(255, 255, 255, 0.09), 1.0);
+            l.contorno(&g, borde, 1.0);
         }
         let (w, h) = (wf, hf);
         let izq = cx - w / 2.0;
@@ -544,7 +860,7 @@ fn pintar(i: &mut Isla) {
         let flotante = orejas < 0.5;
         match &modo {
             Modo::Reposo(txt) => {
-                l.texto_con(&fuente, txt, rect(izq, 0.0, w, h), 12.0 * s, 600, Color::rgb(245, 246, 247).alfa(op * 0.95), Alinear::Centro);
+                l.texto_con(&fuente, txt, rect(izq, 0.0, w, h), 12.0 * s, 600, texto.alfa(op * 0.95), Alinear::Centro);
             }
             Modo::Linea(li) => {
                 let pad = 14.0 * s;
@@ -567,14 +883,15 @@ fn pintar(i: &mut Isla) {
                 let fin_txt = izq + w - pad - ancho_ins;
                 if !li.negrita.is_empty() {
                     let wb = l.medir_con(&fuente, &li.negrita, 12.5 * s, 700).min((fin_txt - x) * 0.6);
-                    l.texto_con(&fuente, &li.negrita, rect(x, 0.0, wb, h), 12.5 * s, 700, Color::rgb(245, 246, 247).alfa(op), Alinear::Izq);
+                    l.texto_con(&fuente, &li.negrita, rect(x, 0.0, wb, h), 12.5 * s, 700, texto.alfa(op), Alinear::Izq);
                     x += wb + 8.0 * s;
-                    l.texto_con(&fuente, &li.texto, rect(x, 0.0, (fin_txt - x).max(0.0), h), 12.5 * s, 400, APAGADO.alfa(op), Alinear::Izq);
+                    l.texto_con(&fuente, &li.texto, rect(x, 0.0, (fin_txt - x).max(0.0), h), 12.5 * s, 400, apagado.alfa(op), Alinear::Izq);
                 } else {
-                    l.texto_con(&fuente, &li.texto, rect(x, 0.0, (fin_txt - x).max(0.0), h), 12.0 * s, 500, Color::rgb(245, 246, 247).alfa(op * 0.95), Alinear::Izq);
+                    l.texto_con(&fuente, &li.texto, rect(x, 0.0, (fin_txt - x).max(0.0), h), 12.0 * s, 500, texto.alfa(op * 0.95), Alinear::Izq);
                 }
                 if !li.insignia.is_empty() {
-                    l.texto_con(&fuente, &li.insignia, rect(fin_txt, 0.0, ancho_ins, h), 12.0 * s, 600, li.color_ins.alfa(op), Alinear::Der);
+                    let c_ins = if li.color_ins == APAGADO { apagado.alfa(op) } else { li.color_ins.alfa(op) };
+                    l.texto_con(&fuente, &li.insignia, rect(fin_txt, 0.0, ancho_ins, h), 12.0 * s, 600, c_ins, Alinear::Der);
                 }
             }
             Modo::Musica(m) => {
@@ -599,8 +916,48 @@ fn pintar(i: &mut Isla) {
                     l.caja(rect(bx, (h + alto_eq) / 2.0 - bh, bw, bh), bw / 2.0, acento.alfa(op * if m.sonando { 1.0 } else { 0.4 }));
                 }
                 if i.datos.titulo_cerrada {
-                    let txt = if m.artista.is_empty() { m.titulo.clone() } else { format!("{} · {}", m.titulo, m.artista) };
-                    l.texto_con(&fuente, &txt, rect(x, 0.0, (eq_x - 8.0 * s - x).max(0.0), h), 12.0 * s, 400, Color::rgb(245, 246, 247).alfa(op * 0.92), Alinear::Izq);
+                    let ancho = (eq_x - 8.0 * s - x).max(0.0);
+                    if !m.letra.is_empty() {
+                        // letra sincronizada: la frase que se canta; la parte ya cantada sale encendida
+                        // y, si la frase no cabe, se desliza siguiendo lo que se canta (con muelle)
+                        let tw = l.medir_con(&fuente, &m.letra, 12.0 * s, 700);
+                        let sigue = tw > ancho + 0.5 && ancho > 1.0;
+                        let frac = if m.letra_fin > m.letra_t0 {
+                            let palabras = m.letra.split_whitespace().count().max(1) as f64;
+                            let sing_dur = (m.letra_fin - m.letra_t0).max(0.45).min((palabras * 0.48).max(2.6));
+                            ((pos_musica - m.letra_t0) / (sing_dur * 0.9)).clamp(0.0, 1.0)
+                        } else { 0.0 };
+                        let mut off = 0.0;
+                        if sigue {
+                            let end = tw - ancho + 22.0 * s;
+                            let lead = ancho * 0.5;
+                            let rev = (frac as f32 / 0.82).min(1.0);
+                            let want = (((rev * tw - lead) / (tw - lead).max(1.0)) * end).clamp(0.0, end);
+                            desliz_m.ir_a(want);
+                            off = desliz_m.valor_en(ahora);
+                        } else {
+                            desliz_m.ir_a(0.0);
+                        }
+                        if sigue { l.recortar(rect(x, 0.0, ancho, h)); }
+                        let bx = x - off;
+                        let w_txt = if sigue { tw + 16.0 * s } else { ancho };
+                        l.texto_con(&fuente, &m.letra, rect(bx, letra_dy, w_txt, h), 12.0 * s, 700, texto.alfa(op * letra_fade * 0.42), Alinear::Izq);
+                        let wq = ((frac as f32) * 1.1 - 0.1).clamp(0.0, 1.0);
+                        if wq > 0.004 {
+                            let cantado = wq * tw;
+                            let vi = bx.max(x);
+                            let vd = (bx + cantado).min(x + ancho);
+                            if vd > vi + 0.3 {
+                                l.recortar(rect(vi, 0.0, vd - vi, h));
+                                l.texto_con(&fuente, &m.letra, rect(bx, letra_dy, w_txt, h), 12.0 * s, 700, texto.alfa(op * letra_fade), Alinear::Izq);
+                                l.fin_recorte();
+                            }
+                        }
+                        if sigue { l.fin_recorte(); }
+                    } else {
+                        let txt = if m.artista.is_empty() { m.titulo.clone() } else { format!("{} · {}", m.titulo, m.artista) };
+                        l.texto_con(&fuente, &txt, rect(x, 0.0, ancho, h), 12.0 * s, 400, texto.alfa(op * 0.92), Alinear::Izq);
+                    }
                 }
             }
             Modo::Aviso { titulo, cuerpo, icono, app } => {
@@ -632,13 +989,14 @@ fn pintar(i: &mut Isla) {
                 }
                 x += lado + 12.0 * s;
                 let ancho_txt = (izq + w - 16.0 * s - x).max(0.0);
-                l.texto_con(&fuente, titulo, rect(x, h / 2.0 - 19.0 * s, ancho_txt, 20.0 * s), 14.5 * s, 700, Color::rgb(245, 246, 247).alfa(op), Alinear::Izq);
-                l.texto_con(&fuente, cuerpo, rect(x, h / 2.0 + 1.0 * s, ancho_txt, 18.0 * s), 12.8 * s, 400, Color::rgba(235, 238, 242, 0.84 * op), Alinear::Izq);
+                l.texto_con(&fuente, titulo, rect(x, h / 2.0 - 19.0 * s, ancho_txt, 20.0 * s), 14.5 * s, 700, texto.alfa(op), Alinear::Izq);
+                l.texto_con(&fuente, cuerpo, rect(x, h / 2.0 + 1.0 * s, ancho_txt, 18.0 * s), 12.8 * s, 400, suave.alfa(op), Alinear::Izq);
             }
         }
         l.desplazar(0.0, 0.0);
         l.fin_capa();
     });
+    i.desliz = desliz_m;
 }
 
 fn escala_en(x: i32, y: i32) -> f32 {
@@ -647,6 +1005,26 @@ fn escala_en(x: i32, y: i32) -> f32 {
         let (mut dx, mut dy) = (96u32, 96u32);
         if GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() && dx >= 48 { dx as f32 / 96.0 } else { 1.0 }
     }
+}
+
+/// Coloca la ventana en el monitor elegido (`island_monitor`). Si la escala de ese monitor es
+/// distinta, se rehace la cadena de intercambio del lienzo al tamaño nuevo.
+fn colocar_ventana(h: HWND, i: &mut Isla, md: &MonitorDestino) {
+    let sp = escala_en(md.x + 1, md.y + 1);
+    let (vw, vh) = ((VENT_W * sp).round() as i32, (VENT_H * sp).round() as i32);
+    let dy: i32 = std::env::var("NEGA_ISLA_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let x = md.x + (md.w - vw) / 2;
+    let y = md.y + dy;
+    unsafe { let _ = SetWindowPos(h, None, x, y, vw, vh, SWP_NOZORDER | SWP_NOACTIVATE); }
+    if (sp - i.escala_pantalla).abs() > 0.001 {
+        if let Some(l) = i.lienzo.as_mut() {
+            let _ = l.redimensionar(vw.max(1) as u32, vh.max(1) as u32);
+            l.escala.set(sp);
+        }
+        i.escala_pantalla = sp;
+    }
+    i.region = (0, 0);
+    despertar(h);
 }
 
 /// Recorta la zona que recibe el ratón a la isla (fuera de ella los clics pasan a lo de debajo).
@@ -679,6 +1057,11 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
             WM_TIMER => {
                 pintar(i);
                 ajustar_region(h, i);
+                // con música sonando, la frase de la letra cambia en su momento exacto sin esperar al sondeo
+                let (hay_letra, fin_letra) = match &i.modo { Modo::Musica(m) => (m.sonando && m.letra_fin > 0.0, m.letra_fin), _ => (false, 0.0) };
+                if hay_letra && i.pos_cancion() >= fin_letra && i.aviso.is_none() {
+                    i.actualizar(h);
+                }
                 if i.aviso.as_ref().map(|(_, hasta)| Instant::now() >= *hasta).unwrap_or(false) { i.actualizar(h); }
                 if !i.animando() {
                     let _ = KillTimer(Some(h), TEMPORIZADOR);
@@ -699,7 +1082,12 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         if let Some(f) = &d.fuente_datos { let _ = l.cargar_fuente(&d.fuente, f); }
                     }
                     for (k, c) in &d.colores_icono { i.tonos.insert(k.clone(), *c); }
-                    i.datos = Datos { arte: None, iconos: Vec::new(), colores_icono: Vec::new(), fuente_datos: None, ..d };
+                    // la isla va en el monitor elegido (island_monitor); solo se mueve cuando cambia
+                    if let Some(md) = &d.monitor {
+                        if md.clave != i.monitor.clave { colocar_ventana(h, i, md); i.monitor = md.clone(); }
+                    }
+                    i.datos = Datos { arte: None, iconos: Vec::new(), colores_icono: Vec::new(), fuente_datos: None, monitor: None, ..d };
+                    i.sincronizar_cancion();
                     i.mirar_avisos();
                     i.actualizar(h);
                 }
@@ -729,6 +1117,9 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 Some(LRESULT(0))
             }
             WM_LBUTTONUP => {
+                // la alarma que suena se silencia con el clic (acción timer_ack, como la isla HTML)
+                let alarma = i.vivo_prueba.as_ref().unwrap_or(&i.datos.vivo).alarma;
+                if alarma { ACCIONES.lock().unwrap().push("timer_ack".into()); }
                 pedir_abrir();
                 Some(LRESULT(0))
             }
@@ -767,6 +1158,26 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         o if o.starts_with("forma ") => {
                             // pruebas: «isla forma slim|flotante|muesca|auto»
                             i.forzar_forma = match &o[6..] { "slim" => Some(Forma::Fina), "flotante" => Some(Forma::Flotante), "muesca" => Some(Forma::Muesca), _ => None };
+                            i.actualizar(h);
+                        }
+                        "silenciar" => {
+                            // prueba: lo mismo que hace el clic en la alarma, sin abrir la isla grande
+                            ACCIONES.lock().unwrap().push("timer_ack".into());
+                        }
+                        o if o.starts_with("canto ") => {
+                            // pruebas: «isla canto Título|Artista|Frase 1|Frase 2» o «isla canto off»
+                            let t = o[6..].trim();
+                            if t.is_empty() || t == "off" {
+                                i.prueba_cancion = None;
+                            } else {
+                                let mut p = t.splitn(3, '|');
+                                let titulo = p.next().unwrap_or("Canción").to_string();
+                                let artista = p.next().unwrap_or("").to_string();
+                                let frases = p.next().unwrap_or("");
+                                let filas: Vec<(f64, String)> = frases.split('|').enumerate().map(|(k, x)| (k as f64 * 4.0, x.trim().to_string())).collect();
+                                let total = (filas.len().max(1) as f64) * 4.0 + 3.0;
+                                i.prueba_cancion = if frases.trim().is_empty() { None } else { Some(PruebaCancion { titulo, artista, filas, inicio: Instant::now(), total }) };
+                            }
                             i.actualizar(h);
                         }
                         _ => {}
@@ -818,7 +1229,9 @@ pub fn crear(puerto: u16) {
         I.with(|c| *c.borrow_mut() = Some(Isla {
             lienzo, escala_pantalla: sp, datos, modo,
             ancho: Muelle::suave(w0 * 0.9), alto: Muelle::suave(h0 * 0.9), radio: Muelle::suave(r0 * 0.9), fundido: Muelle::new(1.0, 260.0, 1.0),
-            arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, vivo_prueba: None, tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0),
+            arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, vivo_prueba: None,
+            cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
+            tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
@@ -828,7 +1241,7 @@ pub fn crear(puerto: u16) {
 }
 
 /// Hilo que lee el estado cada poco y descarga carátulas e iconos nuevos.
-fn sondear(puerto: u16, hh: isize, mx: i32, my: i32) {
+fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
     let mut ses: Option<crate::http::Sesion> = None;
     let mut arte_visto = String::new();
     let mut iconos_vistos: HashSet<String> = HashSet::new();
@@ -836,21 +1249,50 @@ fn sondear(puerto: u16, hh: isize, mx: i32, my: i32) {
     // apps del menú inicio (nombre, id, icono), en minúsculas; se renuevan cada 10 min
     let mut apps: Vec<(String, String, String)> = Vec::new();
     let mut apps_en: Option<Instant> = None;
+    // tiempo actual (open-meteo), solo cuando el reposo lo pide; se renueva cada 20 min
+    let mut clima: Option<(String, Clima, Instant)> = None;
     loop {
         if ses.is_none() { ses = crate::http::Sesion::nueva(if puerto == 0 { 8765 } else { puerto }); }
-        let mut espera = 1500;
+        // órdenes pendientes para el servidor (silenciar la alarma…)
+        let acciones: Vec<String> = std::mem::take(&mut *ACCIONES.lock().unwrap());
+        let mut tras_accion = false;
+        for a in acciones {
+            if let Some(s) = ses.as_mut() {
+                let cuerpo = format!("{{\"a\":\"{a}\"}}");
+                let _ = s.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
+                tras_accion = true;
+            }
+        }
+        let mut espera = if tras_accion { 150 } else { 1500 };
         if let Some(s) = ses.as_mut() {
             let (c, cuerpo) = s.get(&format!("/api/local/state?lite=1&mx={mx}&my={my}"));
             if c == 200 {
                 let v = json::leer(&cuerpo);
                 let mut d = leer_datos(&v);
+                // centro del monitor elegido: el servidor da el estado de la ventana de ESE monitor
+                if let Some(md) = monitor_de(&v) {
+                    mx = md.x + md.w / 2;
+                    my = md.y + md.h / 2;
+                }
+                // el clima solo se pide si el reposo lo enseña, y se cachea 20 minutos
+                if d.idle == "time_weather" {
+                    if let Some((nombre, lat, lon)) = ciudad_clima(&v) {
+                        let toca = clima.as_ref().map_or(true, |(n, _, t)| *n != nombre || t.elapsed() >= Duration::from_secs(1200));
+                        if toca {
+                            if let Some(c) = pedir_clima(lat, lon) { clima = Some((nombre.clone(), c, Instant::now())); }
+                        }
+                        if let Some((n, c, _)) = &clima { if *n == nombre { d.clima = Some(c.clone()); } }
+                    }
+                }
                 if let Some(m) = &d.musica {
-                    if m.sonando { espera = 700; }
+                    if m.sonando { espera = espera.min(700); }
                     if !m.arte.is_empty() && m.arte != arte_visto {
                         let (c2, b) = s.get_bytes(&format!("/api/art?k={}", m.arte));
                         if c2 == 200 { arte_visto = m.arte.clone(); d.arte = Some((m.arte.clone(), b)); }
                     }
                 }
+                // cuentas atrás y cronómetros: se refrescan antes para que el número no se atrase
+                if d.vivo.alarma || d.vivo.temporizador.is_some() { espera = espera.min(1000); }
                 if apps_en.map_or(true, |t| t.elapsed() > Duration::from_secs(600)) {
                     let (c2, cu) = s.get("/api/local/startapps");
                     if c2 == 200 {
@@ -904,5 +1346,67 @@ fn sondear(puerto: u16, hh: isize, mx: i32, my: i32) {
             }
         }
         std::thread::sleep(Duration::from_millis(espera));
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn elige_la_frase_de_la_letra_por_tiempo() {
+        let l = Letras {
+            clave: "Tema|Artista".into(),
+            filas: vec![(1.0, "Primera".into()), (4.5, "Segunda".into()), (9.0, "  ".into()), (12.0, "Última".into())],
+        };
+        assert_eq!(letra_en(&l, 0.5), None);
+        assert_eq!(letra_en(&l, 1.0), Some(("Primera".into(), 1.0, 4.5)));
+        assert_eq!(letra_en(&l, 5.0), Some(("Segunda".into(), 4.5, 9.0)));
+        assert_eq!(letra_en(&l, 10.0), Some((String::new(), 9.0, 12.0)));
+        assert_eq!(letra_en(&l, 99.0), Some(("Última".into(), 12.0, 16.5)));
+    }
+
+    #[test]
+    fn temas_claro_y_oscuro() {
+        let b = tema_de("blanco");
+        assert!(b.texto.0 < 0.2 && b.fondo.0 > 0.9);
+        assert!(b.borde.0 < 0.01 && b.borde.3 > 0.1);
+        let n = tema_de("negro");
+        assert!(n.texto.0 > 0.9 && n.fondo.0 < 0.1);
+        assert!(n.borde.0 > 0.99);
+        let c = tema_de("cristal");
+        assert!(c.fondo.0 > 0.1 && c.fondo.0 < 0.3);
+    }
+
+    #[test]
+    fn temperatura_y_monitor() {
+        assert_eq!(temp_fmt(14.4, "C"), "14°");
+        assert_eq!(temp_fmt(20.0, "F"), "68°F");
+        let v = json::leer(r#"{"islandMonitor":"disp:1","displays":[{"x":0,"y":0,"width":1920,"height":1080,"primary":true},{"x":1920,"y":0,"width":2560,"height":1440,"primary":false}]}"#);
+        let m = monitor_de(&v).unwrap();
+        assert_eq!((m.x, m.y, m.w, m.h), (1920, 0, 2560, 1440));
+        let v2 = json::leer(r#"{"islandMonitor":"primary","displays":[{"x":0,"y":0,"width":1920,"height":1080,"primary":false},{"x":1920,"y":0,"width":2560,"height":1440,"primary":true}]}"#);
+        let m2 = monitor_de(&v2).unwrap();
+        assert_eq!((m2.x, m2.w), (1920, 2560));
+    }
+
+    #[test]
+    fn datos_del_estado_para_letra_clima_y_tema() {
+        let v = json::leer(r#"{"theme":"blanco","idleShow":"cpu","clock24":"12","tempUnit":"F","lyrics":true,"hudCpu":false,
+            "stats":{"cpu":24.6,"ram":52.4},"serverTime":100.0,
+            "lyricsData":{"key":"Tema|Artista","synced":[[0,"Hola"],[3,"Mundo"]]},
+            "media":{"title":"Tema","artist":"Artista","playing":true,"position":2.0,"duration":200,"posAt":99.5,"hasArt":false}}"#);
+        let d = leer_datos(&v);
+        assert_eq!(d.idle, "cpu");
+        assert_eq!(d.texto.0 < 0.2, true);
+        assert_eq!(d.cpu.round() as i32, 25);
+        assert_eq!(d.ram.round() as i32, 52);
+        let l = d.letras.as_ref().unwrap();
+        assert_eq!(l.clave, "Tema|Artista");
+        assert_eq!(letra_en(l, 2.5), Some(("Hola".into(), 0.0, 3.0)));
+        let m = d.musica.as_ref().unwrap();
+        assert_eq!((m.pos, m.dur, m.pos_at), (2.0, 200.0, 99.5));
+        let vacio = leer_datos(&json::leer(r#"{"lyrics":true,"lyricsData":null}"#));
+        assert!(vacio.letras.is_none());
     }
 }
