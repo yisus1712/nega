@@ -1014,11 +1014,11 @@ function dragPingEnd() {
 }
 
 /* ---------- reordenar iconos: dejar pulsado un icono y moverlo ----------
-   Tras 400 ms pulsado sin moverse, el icono se levanta y crece un 8 % (150 ms), sigue al ratón y los
-   demás se apartan con una animación corta. Si antes de los 400 ms el ratón se mueve más de 6 px se
+   Tras 200 ms pulsado sin moverse, el icono se levanta y crece un 8 % (150 ms), sigue al ratón y los
+   demás se apartan con una animación corta. Si antes de los 200 ms el ratón se mueve más de 6 px se
    cancela la espera y no hay arrastre ni clic. Al soltar se guarda el orden nuevo. */
 let pinDrag = null;
-const PIN_HOLD_MS = 400;
+const PIN_HOLD_MS = 200;
 const PIN_CANCEL_PX = 6;
 function pinAxis() { return $("#dock").classList.contains("vertical") ? "y" : "x"; }
 /* Posiciones en unidades de maquetación (offsetLeft/Top): no cambian con las animaciones de
@@ -1037,7 +1037,7 @@ function pinPointer(ev, ax) {
 /* Cualquier icono pasa por encima de cualquier otro: anclados y apps abiertas se mezclan. */
 function pinSiblings() { return [...$("#apps").children].filter((x) => x.dataset.k); }
 function pinHoldStart(b, e) {
-  /* Solo empieza a mover manteniendo pulsado 400 ms sin moverse. Antes de ese tiempo, mover el ratón
+  /* Solo empieza a mover manteniendo pulsado 200 ms sin moverse. Antes de ese tiempo, mover el ratón
      más de 6 px cancela la espera: ni arrastre ni clic. */
   if (b._noClickTimer) {
     clearTimeout(b._noClickTimer);
