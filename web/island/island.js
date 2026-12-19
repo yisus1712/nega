@@ -46,7 +46,12 @@ if (RUST_ISLA) {
   // si esta página se recarga estando abierta, la de Rust se había quedado apartada
   if (host.rustIsla) host.rustIsla("mostrar");
   // la ventana pudo quedarse escondida (pantalla completa, maximizada): se enseña antes de abrir
-  window.__rustAbrir = () => { if (_islandHideTimer) { clearTimeout(_islandHideTimer); _islandHideTimer = null; } host.visible(true); if (!open) setOpen(true); };
+  window.__rustAbrir = (t) => {
+    if (_islandHideTimer) { clearTimeout(_islandHideTimer); _islandHideTimer = null; }
+    host.visible(true);
+    const tt = t || undefined;
+    if (!open) setOpen(true, tt); else if (tt) showTab(tt);
+  };
 }
 let hoverTimer = null, leaveTimer = null, toast = null, seenEvents = null, seenNotif = null;
 let lastShape = { x: -1, y: -1, width: 0, height: 0 }, shrinkShapeTimer = null;
@@ -387,6 +392,8 @@ function setOpen(v, forcedTab) {
         if (open) return;
         document.documentElement.classList.add("rust-compact");
         if (host.rustIsla) host.rustIsla("mostrar");
+        // esta ventana solo se ve abierta: en compacta la dibuja Rust y aquí no queda nada que enseñar
+        setIslandWinVisible(false, false);
         shape(false);
       }, S.animSpeed === "relaxed" ? 760 : 600);
     }
@@ -668,6 +675,12 @@ function showTab(t) {
 }
 $$("#tabs button").forEach((b) => (b.onclick = (e) => {
   e.stopPropagation();
+  // la pestaña de música la dibuja Rust: se encoge esta y, al volver a la compacta, Rust la abre
+  if (RUST_ISLA && b.dataset.tab === "music" && host.rustIsla) {
+    setOpen(false);
+    setTimeout(() => { if (!open && host.rustIsla) host.rustIsla("abrir music"); }, 640);
+    return;
+  }
   // el engranaje abre la ventana de Ajustes completa, como en el vídeo (en el navegador, la pestaña sencilla)
   if (b.dataset.tab === "settings" && host.openSettings) { setOpen(false); host.openSettings(); return; }
   showTab(b.dataset.tab);

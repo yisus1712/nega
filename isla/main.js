@@ -672,9 +672,10 @@ function menuRustVivo() {
         const linea = resto.slice(0, i).trim();
         resto = resto.slice(i + 1);
         if (linea === "agente") { try { toggleNotch(); } catch {} }
-        if (linea === "isla abrir") {
+        if (linea === "isla abrir" || linea.startsWith("isla abrir ")) {
+          const tab = linea.slice("isla abrir".length).trim();
           const w = islandWins.find((x) => x._rust && !x.isDestroyed());
-          if (w) w.webContents.executeJavaScript("window.__rustAbrir && window.__rustAbrir()").catch(() => {});
+          if (w) w.webContents.executeJavaScript(`window.__rustAbrir && window.__rustAbrir(${JSON.stringify(tab)})`).catch(() => {});
         }
       }
     });
@@ -744,6 +745,7 @@ ipcMain.on("toggle-start", (e) => { if (isLocalSender(e)) toggleStart(e); });
 ipcMain.on("rust-isla", (e, orden) => {
   if (!isLocalSender(e) || !ISLA_RUST) return;
   if (orden === "mostrar" || orden === "ocultar") menuRustOrden(`isla ${orden}`);
+  else if (orden === "abrir music") menuRustOrden("isla abrir");
 });
 ipcMain.on("hide-start", (e) => {
   if (!isLocalSender(e)) return;

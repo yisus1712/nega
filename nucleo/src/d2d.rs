@@ -281,6 +281,20 @@ impl Lienzo {
         }
     }
 
+    /// Polígono relleno (triángulos de play/prev/next).
+    pub fn triangulo(&self, puntos: &[(f32, f32)], color: Color) {
+        if puntos.len() < 3 { return; }
+        unsafe {
+            let Ok(f) = self.m.ctx.GetFactory() else { return };
+            let Ok(geo) = f.CreatePathGeometry() else { return };
+            let Ok(sink) = geo.Open() else { return };
+            sink.BeginFigure(Vector2 { X: puntos[0].0, Y: puntos[0].1 }, D2D1_FIGURE_BEGIN_FILLED);
+            for &(x, y) in &puntos[1..] { sink.AddLine(Vector2 { X: x, Y: y }); }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            if sink.Close().is_ok() { self.m.ctx.FillGeometry(&geo, self.pincel(color), None); }
+        }
+    }
+
     pub fn linea(&self, x1: f32, y1: f32, x2: f32, y2: f32, color: Color, grosor: f32) {
         unsafe { self.m.ctx.DrawLine(Vector2 { X: x1, Y: y1 }, Vector2 { X: x2, Y: y2 }, self.pincel(color), grosor, None); }
     }
@@ -572,6 +586,60 @@ impl Trazo<'_> {
 /// Los dos tonos principales de un icono (para teñir el aviso con los colores de la app), con el
 /// mismo método que `iconColors` de la isla HTML: se reduce a 24×24, se agrupan los píxeles con
 /// color por tono en 12 cajones y se toma el más fuerte y otro alejado. Sirve en cualquier hilo.
+/// Color dominante de una carátula como `tintFrom` de la isla HTML: el color con más peso
+/// (saturación^1.35 × brillo) o un gris neutro según la luminancia media. Para el tinte del fondo.
+pub fn tinte_arte(datos: &[u8]) -> Option<Color> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let st = wic.CreateStream().ok()?;
+        st.InitializeFromMemory(datos).ok()?;
+        let dec = wic.CreateDecoderFromStream(&st, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+        let fr = dec.GetFrame(0).ok()?;
+        let esc = wic.CreateBitmapScaler().ok()?;
+        esc.Initialize(&fr, 24, 24, WICBitmapInterpolationModeFant).ok()?;
+        let conv = wic.CreateFormatConverter().ok()?;
+        conv.Initialize(&esc, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
+        let mut px = vec![0u8; 24 * 24 * 4];
+        conv.CopyPixels(std::ptr::null(), 24 * 4, &mut px).ok()?;
+        let mut cajones: std::collections::HashMap<u32, (f32, f32, f32, f32)> = std::collections::HashMap::new();
+        let (mut chrom, mut pix, mut luma) = (0.0f32, 0.0f32, 0.0f32);
+        for py in 2..22usize {
+            for pxi in 2..22usize {
+                let i = (py * 24 + pxi) * 4;
+                let (b, g, r, a) = (px[i] as f32, px[i + 1] as f32, px[i + 2] as f32, px[i + 3] as f32);
+                if a < 128.0 { continue; }
+                let mx = r.max(g).max(b);
+                let mn = r.min(g).min(b);
+                let sat = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
+                pix += 1.0;
+                luma += r * 0.299 + g * 0.587 + b * 0.114;
+                if mx < 32.0 || sat < 0.14 { continue; }
+                chrom += 1.0;
+                let key = (((r as u32) >> 5) << 10) | (((g as u32) >> 5) << 5) | ((b as u32) >> 5);
+                let e = cajones.entry(key).or_insert((0.0, 0.0, 0.0, 0.0));
+                let wt = sat.powf(1.35) * (mx / 255.0);
+                e.0 += wt; e.1 += r * wt; e.2 += g * wt; e.3 += b * wt;
+            }
+        }
+        let mut mejor: Option<(f32, f32, f32, f32)> = None;
+        for v in cajones.values() { if mejor.map_or(true, |m| v.0 > m.0) { mejor = Some(*v); } }
+        if let Some((w, r, g, b)) = mejor {
+            if w > 0.45 && chrom / pix.max(1.0) >= 0.04 {
+                let (mut r, mut g, mut b) = (r / w, g / w, b / w);
+                let k = (205.0 / r.max(g).max(b).max(1.0)).clamp(1.0, 2.2);
+                r = (r * k).round().min(255.0);
+                g = (g * k).round().min(255.0);
+                b = (b * k).round().min(255.0);
+                return Some(Color::rgb(r as u8, g as u8, b as u8));
+            }
+        }
+        let avg = luma / pix.max(1.0);
+        let (r, g, b) = if avg >= 145.0 { (224, 228, 235) } else if avg >= 80.0 { (170, 176, 186) } else { (136, 142, 152) };
+        Some(Color::rgb(r, g, b))
+    }
+}
+
 pub fn colores_icono(datos: &[u8]) -> Option<(Color, Option<Color>)> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);

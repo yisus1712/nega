@@ -33,7 +33,7 @@ const WM_APP_ORDEN_ISLA: u32 = WM_APP + 22;
 const TEMPORIZADOR: usize = 7;
 /// Tamaño de la ventana (lógico): cabe la isla más grande sin redimensionar la ventana.
 const VENT_W: f32 = 560.0;
-const VENT_H: f32 = 190.0;
+const VENT_H: f32 = 420.0;
 /// Radio de las «orejas» que unen la muesca con el borde de la pantalla.
 const OREJA: f32 = 10.0;
 
@@ -45,6 +45,15 @@ static PEDIR_ICONOS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Órdenes para el servidor que no nacen de un clic normal (p. ej. silenciar la alarma):
 /// las manda el hilo de sondeo, que ya tiene la conexión abierta.
 static ACCIONES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Avisa al hilo de sondeo para que despierte antes (las acciones se mandan al momento).
+static DESPIERTA: (Mutex<bool>, std::sync::Condvar) = (Mutex::new(false), std::sync::Condvar::new());
+
+/// Encola una acción completa (cuerpo JSON) para el servidor y despierta el sondeo.
+fn accion(cuerpo: &str) {
+    ACCIONES.lock().unwrap().push(cuerpo.to_string());
+    *DESPIERTA.0.lock().unwrap() = true;
+    DESPIERTA.1.notify_all();
+}
 
 /// Clave del icono de la app instalada para un aviso que no trae icono.
 fn clave_app(app: &str) -> String { format!("app:{}", app.trim().to_lowercase()) }
@@ -172,6 +181,13 @@ struct Datos {
     avisos: Vec<Aviso>,
     eventos_top: f64,
     evento_texto: String,
+    escala_abierta: f32,    // islandOpenScale / 100
+    forma_abierta: String,  // shapeOpen
+    tabs_ocultas: Vec<String>,
+    lyrics_on: bool,
+    music_tint_on: bool,
+    volumen: f32,           // 0..100
+    progress_dots: bool,    // estilo «pixeles»
     arte: Option<(String, Vec<u8>)>,
     iconos: Vec<(String, Vec<u8>)>,
     colores_icono: Vec<(String, (Color, Option<Color>))>,
@@ -180,7 +196,7 @@ struct Datos {
 
 #[derive(Clone, Default, PartialEq)]
 struct Musica {
-    titulo: String, artista: String, sonando: bool, arte: String,
+    titulo: String, artista: String, sonando: bool, arte: String, app: String, exe: String,
     pos: f64, dur: f64, pos_at: f64,
     /// Línea de la letra que se está cantando (vacía si no hay letra sincronizada).
     letra: String, letra_t0: f64, letra_fin: f64,
@@ -195,7 +211,7 @@ struct Clima { icono: String, temp: f32 }
 
 /// Letra sincronizada de la canción que suena, tal como la manda el servidor en `lyricsData`.
 #[derive(Clone, Default, PartialEq)]
-struct Letras { clave: String, filas: Vec<(f64, String)> }
+struct Letras { clave: String, filas: Vec<(f64, String)>, plano: Vec<String>, sin_letra: bool }
 
 impl Letras {
     /// Última frase que ha empezado en `pos` (-1 si aún no ha empezado ninguna).
@@ -206,6 +222,34 @@ impl Letras {
         }
         i
     }
+}
+
+/// Lee `lyricsData` (o la respuesta de `/api/lyrics`) si es de la canción que suena.
+fn leer_letras(lv: &Valor, clave_media: &str) -> Option<Letras> {
+    if lv.es_nulo() || lv.get("off").verdad() || lv.get("loading").bool_o(false) { return None; }
+    let clave = lv.get("key").texto().to_string();
+    if !clave_media.is_empty() && clave != clave_media { return None; }
+    let filas: Vec<(f64, String)> = lv.get("synced").lista().iter().filter_map(|r| {
+        let t = r.idx(0).num()?;
+        Some((t, r.idx(1).texto().trim().to_string()))
+    }).collect();
+    let plano: Vec<String> = lv.get("plain").texto().lines().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+    let sin_letra = lv.get("none").bool_o(false) || (filas.is_empty() && plano.is_empty());
+    Some(Letras { clave, filas, plano, sin_letra })
+}
+
+/// La letra ya terminó (solo queda música hasta el final), como `lyricsOver` de la isla HTML.
+fn letras_terminadas(l: &Letras, pos: f64) -> bool {
+    let mut k = l.filas.len();
+    while k > 0 {
+        let txt = l.filas[k - 1].1.trim();
+        if txt.is_empty() || txt == "♪" { k -= 1; } else { break; }
+    }
+    if k == 0 { return false; }
+    let (t0, txt) = &l.filas[k - 1];
+    let palabras = txt.split_whitespace().count().max(1) as f64;
+    let fin = t0 + (palabras * 0.55).clamp(3.0, 7.0) + 1.5;
+    pos > fin
 }
 
 /// Frase que empieza en `pos` (aunque esté vacía: así se sabe cuándo empieza la siguiente).
@@ -354,24 +398,24 @@ fn leer_datos(v: &Valor) -> Datos {
             titulo: m.get("title").texto().to_string(),
             artista: m.get("artist").texto().to_string(),
             sonando: m.get("playing").bool_o(false),
-            arte: if m.get("hasArt").verdad() { m.get("artKey").texto().to_string() } else { String::new() },
+            // artKey puede venir como número (80741991) o como texto
+            arte: if m.get("hasArt").verdad() {
+                let k = m.get("artKey");
+                if !k.texto().is_empty() { k.texto().to_string() } else { k.num().map(|n| format!("{n}")).unwrap_or_default() }
+            } else { String::new() },
+            app: m.get("app").texto().to_string(),
+            exe: m.get("exe").texto().to_string(),
             pos: m.get("position").num().unwrap_or(0.0),
             dur: m.get("duration").num().unwrap_or(0.0),
             pos_at: m.get("posAt").num().unwrap_or(0.0),
             letra: String::new(), letra_t0: 0.0, letra_fin: 0.0,
         })
     };
-    // letra sincronizada: solo vale si está encendida, cargada y es de la canción que suena
-    let letras = if v.get("lyrics").verdad() {
-        let ld = v.get("lyricsData");
-        if !ld.es_nulo() && !ld.get("loading").bool_o(false) {
-            let filas: Vec<(f64, String)> = ld.get("synced").lista().iter().filter_map(|r| {
-                let t = r.idx(0).num()?;
-                Some((t, r.idx(1).texto().trim().to_string()))
-            }).collect();
-            if filas.is_empty() { None } else { Some(Letras { clave: ld.get("key").texto().to_string(), filas }) }
-        } else { None }
-    } else { None };
+    // letra de la canción que suena (sincronizada o texto plano), solo si está encendida
+    let clave_media = musica.as_ref().map(|m| format!("{}|{}", m.titulo, m.artista)).unwrap_or_default();
+    let letras = if v.get("lyrics").verdad() { leer_letras(v.get("lyricsData"), &clave_media) } else { None };
+    let audio = v.get("audio");
+    let forma_abierta = { let x = v.get("shapeOpen").texto(); if x.is_empty() { "muesca".to_string() } else { x.to_string() } };
     let stats = v.get("stats");
     let tema = tema_de(v.get("theme").texto());
     let avisos = v.get("notifs").lista().iter().take(5).map(|n| Aviso {
@@ -445,9 +489,149 @@ fn leer_datos(v: &Valor) -> Datos {
         avisos,
         eventos_top: ev.get("time").num().unwrap_or(0.0),
         evento_texto: ev.get("text").texto().to_string(),
+        escala_abierta: (v.get("islandOpenScale").num().unwrap_or(100.0) as f32 / 100.0).clamp(0.6, 1.6),
+        forma_abierta,
+        tabs_ocultas: v.get("tabsHidden").lista().iter().map(|x| x.texto().to_string()).filter(|x| !x.is_empty()).collect(),
+        lyrics_on: v.get("lyrics").verdad(),
+        music_tint_on: if v.get("musicTint").es_nulo() { true } else { v.get("musicTint").verdad() },
+        volumen: audio.get("volume").num().map(|x| x.clamp(0.0, 100.0) as f32).unwrap_or(100.0),
+        progress_dots: { let ps = v.get("progressStyle").texto(); ps.is_empty() || ps == "pixeles" },
         arte: None,
         iconos: Vec::new(),
     }
+}
+
+/// Estado de la pestaña de música abierta (altura y disposición).
+#[derive(Clone, Copy, Default, PartialEq)]
+struct InfoAbierta { has: bool, sinc: bool, panel: bool }
+
+/// Lo que se está arrastrando con el ratón en la isla abierta.
+#[derive(Clone, Copy, PartialEq)]
+enum Arrastre { Seek, Vol }
+
+/// Caja en coordenadas lógicas de la isla abierta (464 px de ancho, origen arriba a la izquierda).
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct R { x: f32, y: f32, w: f32, h: f32 }
+impl R {
+    fn contiene(&self, x: f32, y: f32) -> bool { x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h }
+    fn centro(&self) -> (f32, f32) { (self.x + self.w / 2.0, self.y + self.h / 2.0) }
+}
+
+/// Pasa de coordenadas lógicas de la isla abierta a píxeles de la ventana (DIPs).
+#[derive(Clone, Copy)]
+struct Esc { ox: f32, oy: f32, s: f32 }
+impl Esc {
+    fn x(&self, x: f32) -> f32 { self.ox + x * self.s }
+    fn y(&self, y: f32) -> f32 { self.oy + y * self.s }
+    fn l(&self, v: f32) -> f32 { v * self.s }
+    fn r(&self, b: R) -> windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F { rect(self.x(b.x), self.y(b.y), self.w(b.w), self.h(b.h)) }
+    fn w(&self, v: f32) -> f32 { v * self.s }
+    fn h(&self, v: f32) -> f32 { v * self.s }
+}
+
+const W_ABIERTO: f32 = 464.0;
+const TAB_ICONOS: &[(&str, char)] = &[
+    ("music", '\u{E8D6}'), ("notifs", '\u{EA8F}'), ("activity", '\u{E756}'), ("shelf", '\u{E8B7}'),
+    ("clip", '\u{E77F}'), ("widgets", '\u{E8A9}'), ("remind", '\u{E823}'), ("controls", '\u{E9E9}'),
+    ("calls", '\u{E7F6}'), ("launcher", '\u{E945}'), ("phone", '\u{E8EA}'),
+];
+const TINTE_DEFECTO: Color = Color::rgb(0x3d, 0xdc, 0x97);
+
+/// Todo lo que ocupa la isla abierta en la pestaña de música, en coordenadas lógicas.
+struct LayoutAbierto {
+    h: f32,
+    tabs: Vec<(&'static str, char, R)>,
+    settings: R,
+    aa: R, tinte: R,
+    prev: R, play: R, next: R,
+    seek: R, vol_area: R, vol: R,
+    art: R, badge: R,
+    lyr: R,
+    seek_y: f32, bottom_y: f32,
+    info: InfoAbierta,
+}
+
+/// Texto plano de la letra (hasta 3 líneas) o el mensaje de espera / instrumental / sin letra.
+fn sueltas(letras: Option<&Letras>) -> (Vec<String>, String) {
+    match letras {
+        None => (Vec::new(), "Buscando letra…".into()),
+        Some(l) => {
+            if l.sin_letra { return (Vec::new(), "Sin letra disponible".into()); }
+            if !l.plano.is_empty() { return (l.plano.iter().take(3).cloned().collect(), String::new()); }
+            if l.filas.is_empty() { return (Vec::new(), "♪ Instrumental".into()); }
+            (Vec::new(), "Sin letra disponible".into())
+        }
+    }
+}
+
+fn layout_abierto(d: &Datos, info: InfoAbierta, letras: Option<&Letras>) -> LayoutAbierto {
+    let info = if !info.has || !d.lyrics_on { InfoAbierta { has: info.has, ..Default::default() } } else { info };
+    let h = if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
+    // pestañas visibles + ajustes, centradas en el ancho interior (padding 0 32px)
+    let vis: Vec<(&'static str, char)> = TAB_ICONOS.iter().copied().filter(|(k, _)| !d.tabs_ocultas.iter().any(|x| x == k)).collect();
+    let n = vis.len() + 1;
+    let total = n as f32 * 22.0 + (n as f32 - 1.0) * 2.0 + 8.0;
+    let mut x = 14.0 + 32.0 + ((372.0 - total) / 2.0).max(0.0);
+    let mut tabs = Vec::new();
+    for (k, g) in vis {
+        tabs.push((k, g, R { x, y: 8.0, w: 22.0, h: 22.0 }));
+        x += 24.0;
+    }
+    x += 8.0;
+    let settings = R { x, y: 8.0, w: 22.0, h: 22.0 };
+    let aa = R { x: 403.0, y: 40.0, w: 21.0, h: 21.0 };
+    let tinte = R { x: 429.0, y: 40.0, w: 21.0, h: 21.0 };
+    let mut art = R::default();
+    let mut badge = R::default();
+    let mut prev = R::default();
+    let mut play = R::default();
+    let mut next = R::default();
+    let mut lyr = R::default();
+    let mut fin_musica = 40.0;
+    if info.has && info.sinc {
+        art = R { x: 14.0, y: 42.0, w: 124.0, h: 124.0 };
+        badge = R { x: 119.0, y: 147.0, w: 24.0, h: 24.0 };
+        prev = R { x: 14.0, y: 221.5, w: 28.0, h: 28.0 };
+        play = R { x: 60.0, y: 219.5, w: 32.0, h: 32.0 };
+        next = R { x: 110.0, y: 221.5, w: 28.0, h: 28.0 };
+        lyr = R { x: 146.0, y: 72.0, w: 310.0, h: 201.0 };
+        fin_musica = 273.0;
+    } else if info.has && info.panel {
+        art = R { x: 30.0, y: 42.0, w: 80.0, h: 80.0 };
+        badge = R { x: 91.0, y: 103.0, w: 24.0, h: 24.0 };
+        prev = R { x: 22.0, y: 128.0, w: 28.0, h: 28.0 };
+        play = R { x: 54.0, y: 126.0, w: 32.0, h: 32.0 };
+        next = R { x: 90.0, y: 128.0, w: 28.0, h: 28.0 };
+        lyr = R { x: 140.0, y: 126.0, w: 310.0, h: 96.0 };
+        let (lineas, _) = sueltas(letras);
+        let nl = lineas.len();
+        let alto_lyr = if nl > 0 { 2.0 + 17.0 + (nl as f32 - 1.0) * 18.0 } else { 2.0 + 18.0 };
+        fin_musica = 126.0 + alto_lyr.max(34.0);
+    } else if info.has {
+        art = R { x: 14.0, y: 42.0, w: 82.0, h: 82.0 };
+        badge = R { x: 77.0, y: 105.0, w: 24.0, h: 24.0 };
+        prev = R { x: 324.0, y: 65.0, w: 36.0, h: 36.0 };
+        play = R { x: 366.0, y: 62.0, w: 42.0, h: 42.0 };
+        next = R { x: 414.0, y: 65.0, w: 36.0, h: 36.0 };
+        fin_musica = 42.0 + 82.0;
+    }
+    let seek_y = if info.has { fin_musica + 12.0 } else { 0.0 };
+    let seek = R { x: 14.0, y: seek_y, w: 436.0, h: 16.0 };
+    let bottom_y = if info.has { seek_y + 16.0 + 8.0 } else { 0.0 };
+    let vol = R { x: 187.5, y: bottom_y + 6.0, w: 112.0, h: 3.0 };
+    let vol_area = R { x: 160.0, y: bottom_y - 3.0, w: 144.0, h: 22.0 };
+    LayoutAbierto { h, tabs, settings, aa, tinte, prev, play, next, seek, vol_area, vol, art, badge, lyr, seek_y, bottom_y, info }
+}
+
+/// Pasa el ratón (DIPs de la ventana) a coordenadas lógicas de la isla abierta.
+fn raton_a_base(x: f32, y: f32, ox: f32, oy: f32, s: f32) -> (f32, f32) { ((x - ox) / s, (y - oy) / s) }
+
+fn escapar_json(s: &str) -> String {
+    let mut o = String::new();
+    for c in s.chars() {
+        match c { '"' => o.push_str("\\\""), '\\' => o.push_str("\\\\"), '\n' => o.push_str("\\n"), '\r' => o.push_str("\\r"), '\t' => o.push_str("\\t"), c if (c as u32) < 32 => o.push_str(&format!("\\u{:04x}", c as u32)), c => o.push(c) }
+    }
+    o
 }
 
 // ---------- estado de la ventana ----------
@@ -490,6 +674,13 @@ struct Isla {
     desliz: Muelle,     // desplazamiento de la frase larga siguiendo lo que se canta
     monitor: MonitorDestino,
     prueba_cancion: Option<PruebaCancion>,
+    abierto: bool,
+    apertura: Muelle,     // 0 = compacta, 1 = isla abierta (pestaña de música)
+    arrastre: Option<Arrastre>,
+    seek_vista: Option<f32>, // 0..1 mientras se arrastra la barra o hasta que llega el estado
+    vol_vista: Option<f32>,  // 0..100 mientras se arrastra el volumen
+    tinte: Option<Color>,    // color dominante de la carátula
+    tinte_clave: String,
     tonos: HashMap<String, (Color, Option<Color>)>,
     raton_en: Option<(f32, f32)>,
     brillo: Muelle,   // reflejo que sigue al ratón (0 fuera, 1 encima)
@@ -617,6 +808,72 @@ impl Isla {
         p.min(if dur > 0.0 { dur } else { 99999.0 })
     }
 
+    /// Estado de la pestaña de música abierta: si hay canción, si la letra va sincronizada y si
+    /// se enseña el panel de letra (o el reproductor sin letra).
+    fn info_abierta(&mut self) -> InfoAbierta {
+        if let Some(pc) = &self.prueba_cancion {
+            let pos = pc.inicio.elapsed().as_secs_f64() % pc.total.max(1.0);
+            let l = Letras { filas: pc.filas.clone(), ..Default::default() };
+            let over = letras_terminadas(&l, pos);
+            let on = self.datos.lyrics_on && !pc.filas.is_empty();
+            return InfoAbierta { has: true, sinc: on && !over, panel: on && !over };
+        }
+        if !self.datos.musica_viva { return InfoAbierta::default(); }
+        let Some(m) = self.datos.musica.clone() else { return InfoAbierta::default() };
+        let clave = format!("{}|{}", m.titulo, m.artista);
+        let l = self.datos.letras.as_ref().filter(|l| l.clave == clave).cloned();
+        if !self.datos.lyrics_on { return InfoAbierta { has: true, sinc: false, panel: false }; }
+        if let Some(l) = l {
+            if !l.filas.is_empty() {
+                let pos = self.pos_cancion();
+                if letras_terminadas(&l, pos) { return InfoAbierta { has: true, sinc: false, panel: false }; }
+                return InfoAbierta { has: true, sinc: true, panel: true };
+            }
+            return InfoAbierta { has: true, sinc: false, panel: true };
+        }
+        InfoAbierta { has: true, sinc: false, panel: true }
+    }
+
+    /// Canción y letra que enseña la isla abierta (la de prueba por stdin o la de verdad).
+    fn cancion_abierta(&self, pos_musica: f64) -> (Option<Musica>, Option<Letras>, f64) {
+        if let Some(pc) = &self.prueba_cancion {
+            let pos = pc.inicio.elapsed().as_secs_f64() % pc.total.max(1.0);
+            let m = Musica { titulo: pc.titulo.clone(), artista: pc.artista.clone(), sonando: true, dur: pc.total, ..Default::default() };
+            let l = Letras { clave: format!("{}|{}", m.titulo, m.artista), filas: pc.filas.clone(), ..Default::default() };
+            return (Some(m), Some(l), pos);
+        }
+        if !self.datos.musica_viva { return (None, None, 0.0); }
+        let Some(m) = self.datos.musica.clone() else { return (None, None, 0.0); };
+        let clave = format!("{}|{}", m.titulo, m.artista);
+        let l = self.datos.letras.as_ref().filter(|l| l.clave == clave).cloned();
+        (Some(m), l, pos_musica)
+    }
+
+    fn duracion_abierta(&self) -> f64 {
+        if let Some(pc) = &self.prueba_cancion { return pc.total.max(1.0); }
+        self.datos.musica.as_ref().map(|m| m.dur).unwrap_or(0.0)
+    }
+
+    /// Abre la isla en la pestaña de música (la dibuja Rust).
+    fn abrir(&mut self, h: HWND) {
+        if self.abierto { return; }
+        unsafe { let _ = KillTimer(Some(h), TEMPORIZADOR + 2); let _ = KillTimer(Some(h), TEMPORIZADOR + 3); }
+        self.abierto = true;
+        self.arrastre = None;
+        self.apertura.ir_a(1.0);
+        self.actualizar(h);
+    }
+
+    /// Vuelve a la isla compacta.
+    fn cerrar(&mut self, h: HWND) {
+        if !self.abierto { return; }
+        unsafe { let _ = KillTimer(Some(h), TEMPORIZADOR + 3); }
+        self.abierto = false;
+        self.arrastre = None;
+        self.apertura.ir_a(0.0);
+        self.actualizar(h);
+    }
+
     /// Texto del reposo según `idleShow`: hora, fecha, CPU/RAM, hora y clima o nada.
     fn texto_reposo(&self) -> String {
         let d = &self.datos;
@@ -645,7 +902,7 @@ impl Isla {
         if let Some(pc) = &self.prueba_cancion {
             let pos = pc.inicio.elapsed().as_secs_f64() % pc.total.max(1.0);
             let mut m = Musica { titulo: pc.titulo.clone(), artista: pc.artista.clone(), sonando: true, ..Default::default() };
-            let l = Letras { clave: format!("{}|{}", m.titulo, m.artista), filas: pc.filas.clone() };
+            let l = Letras { clave: format!("{}|{}", m.titulo, m.artista), filas: pc.filas.clone(), ..Default::default() };
             if let Some((txt, t0, t1)) = letra_en(&l, pos) { m.letra = txt; m.letra_t0 = t0; m.letra_fin = t1; }
             return Modo::Musica(m);
         }
@@ -699,11 +956,20 @@ impl Isla {
 
     fn actualizar(&mut self, h: HWND) {
         let m = self.modo_deseado();
-        let forma = self.forzar_forma.filter(|f| *f != Forma::Fina || !matches!(m, Modo::Aviso { .. }))
+        let forma_compacta = self.forzar_forma.filter(|f| *f != Forma::Fina || !matches!(m, Modo::Aviso { .. }))
             .unwrap_or_else(|| forma_de(&self.datos, matches!(m, Modo::Aviso { .. })));
-        let (w, hh, r) = medidas(&m, &self.datos, forma);
-        let s = self.datos.escala;
+        let info = self.info_abierta();
+        let forma_abierta = if self.datos.forma_abierta == "muesca" { Forma::Muesca } else { Forma::Flotante };
+        let forma = if self.abierto { forma_abierta } else { forma_compacta };
+        let (w, hh, r) = if self.abierto {
+            let alto = if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
+            (W_ABIERTO, alto, 28.0 * self.datos.esquina)
+        } else {
+            medidas(&m, &self.datos, forma_compacta)
+        };
+        let s = if self.abierto { self.datos.escala_abierta } else { self.datos.escala };
         self.forma = forma;
+        self.apertura.ir_a(if self.abierto { 1.0 } else { 0.0 });
         self.arriba.ir_a(if forma == Forma::Flotante { self.datos.hueco } else { 0.0 });
         self.orejas.ir_a(if forma == Forma::Muesca { 1.0 } else { 0.0 });
         let cambia_tipo = std::mem::discriminant(&m) != std::mem::discriminant(&self.modo)
@@ -745,21 +1011,23 @@ impl Isla {
         let ahora = Instant::now();
         !(self.ancho.quieto_en(ahora) && self.alto.quieto_en(ahora) && self.radio.quieto_en(ahora) && self.fundido.quieto_en(ahora)
             && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora)
+            && self.apertura.quieto_en(ahora)
             && self.letra_fade.quieto_en(ahora) && self.letra_y.quieto_en(ahora) && self.desliz.quieto_en(ahora))
             || matches!(&self.modo, Modo::Musica(m) if m.sonando)
             || self.aviso.is_some()
     }
 }
 
-/// Pide a Electron la isla abierta (la lee de nuestra salida). Una vez por cada medio segundo.
-fn pedir_abrir() {
+/// Pide a Electron la isla abierta en una pestaña (la lee de nuestra salida).
+/// Sin pestaña abre «música» (la dibuja la propia isla HTML si la pide ella).
+fn pedir_abrir_tab(tab: &str) {
     use std::io::Write;
     static ULTIMA: Mutex<Option<Instant>> = Mutex::new(None);
     let mut u = ULTIMA.lock().unwrap();
-    if u.map_or(false, |t| t.elapsed() < Duration::from_millis(500)) { return; }
+    if u.map_or(false, |t| t.elapsed() < Duration::from_millis(250)) { return; }
     *u = Some(Instant::now());
     let mut o = std::io::stdout();
-    let _ = writeln!(o, "isla abrir");
+    if tab.is_empty() { let _ = writeln!(o, "isla abrir"); } else { let _ = writeln!(o, "isla abrir {tab}"); }
     let _ = o.flush();
 }
 
@@ -801,8 +1069,317 @@ fn silueta(l: &Lienzo, cx: f32, y0: f32, w: f32, h: f32, r: f32, orejas: f32) ->
     }
 }
 
+fn dibujar_arte(l: &Lienzo, e: Esc, m: &Musica, r: R, radio: f32, texto: Color) {
+    let rr = e.r(r);
+    if let Some(b) = l.imagen_guardada(&format!("arte:{}", m.arte)) {
+        let rad = (radio * e.s).min((rr.right - rr.left) / 2.0).min((rr.bottom - rr.top) / 2.0);
+        if let Some(g) = l.forma(rr.left + rad, rr.top, |t| {
+            t.linea(rr.right - rad, rr.top);
+            t.arco(rr.right, rr.top + rad, rad, true);
+            t.linea(rr.right, rr.bottom - rad);
+            t.arco(rr.right - rad, rr.bottom, rad, true);
+            t.linea(rr.left + rad, rr.bottom);
+            t.arco(rr.left, rr.bottom - rad, rad, true);
+            t.linea(rr.left, rr.top + rad);
+            t.arco(rr.left + rad, rr.top, rad, true);
+        }) {
+            l.capa_forma(&g, 1.0);
+            l.imagen(&b, rr, 1.0);
+            l.fin_capa();
+        }
+    } else {
+        l.caja(rr, radio * e.s, Color(1.0, 1.0, 1.0, 0.08));
+        let (cx, cy) = (rr.left + (rr.right - rr.left) / 2.0, rr.top + (rr.bottom - rr.top) / 2.0);
+        l.simbolo('\u{E8D6}', rect(cx - e.l(14.0), cy - e.l(14.0), e.l(28.0), e.l(28.0)), 20.0 * e.s, texto.alfa(0.5));
+    }
+    l.borde(rr, radio * e.s, Color(1.0, 1.0, 1.0, 0.10), 1.0 * e.s);
+}
+
+fn dibujar_insignia(l: &Lienzo, e: Esc, r: R, icono: Option<&windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>) {
+    let rr = e.r(r);
+    l.caja(rr, 8.0 * e.s, Color::rgb(0x14, 0x15, 0x18));
+    l.borde(rr, 8.0 * e.s, Color::rgb(0x0b, 0x0b, 0x0c), 2.0 * e.s);
+    if let Some(b) = icono {
+        let m = 5.0 * e.s;
+        l.imagen(b, rect(rr.left + m, rr.top + m, (rr.right - rr.left) - 2.0 * m, (rr.bottom - rr.top) - 2.0 * m), 1.0);
+    } else {
+        l.simbolo('\u{E8D6}', rr, 12.0 * e.s, Color::rgb(0x1d, 0xb9, 0x54));
+    }
+}
+
+fn dibujar_boton_media(l: &Lienzo, e: Esc, r: R, tipo: &str, tam_svg: f32, color: Color, encima: bool, sonando: bool) {
+    let (cx, cy) = r.centro();
+    if encima {
+        l.circulo(e.x(cx), e.y(cy), (r.w / 2.0) * e.s, Color(1.0, 1.0, 1.0, 0.10));
+    }
+    let f = (tam_svg / 24.0) * e.s;
+    let map = |vx: f32, vy: f32| (e.x(cx + (vx - 12.0) * f), e.y(cy + (vy - 12.0) * f));
+    match tipo {
+        "toggle" => {
+            if sonando {
+                for x0 in [6.0f32, 14.0] {
+                    let a = map(x0, 5.0);
+                    let b = map(x0 + 4.0, 19.0);
+                    l.caja(rect(a.0, a.1, b.0 - a.0, b.1 - a.1), 1.3 * e.s, color);
+                }
+            } else {
+                l.triangulo(&[map(8.0, 5.0), map(8.0, 19.0), map(19.0, 12.0)], color);
+            }
+        }
+        "prev" => {
+            l.triangulo(&[map(11.0, 18.0), map(3.0, 12.0), map(11.0, 6.0)], color);
+            l.triangulo(&[map(21.0, 18.0), map(13.0, 12.0), map(21.0, 6.0)], color);
+        }
+        _ => {
+            l.triangulo(&[map(13.0, 18.0), map(21.0, 12.0), map(13.0, 6.0)], color);
+            l.triangulo(&[map(3.0, 18.0), map(11.0, 12.0), map(3.0, 6.0)], color);
+        }
+    }
+}
+
+/// Dibuja la isla abierta en la pestaña de música (coordenadas ya desplazadas a `y0`).
+fn pintar_abierta(
+    l: &Lienzo, d: &Datos, tinte_opt: Option<Color>, info: InfoAbierta,
+    can: Option<&Musica>, letras: Option<&Letras>, pos: f64,
+    seek_vista: Option<f32>, vol_vista: Option<f32>,
+    ox: f32, y0: f32, s: f32, raton: Option<(f32, f32)>,
+) {
+    let fuente = d.fuente.as_str();
+    let texto = d.texto;
+    let apagado = d.apagado;
+    let acento = d.acento;
+    let lay = layout_abierto(d, info, letras);
+    let e = Esc { ox, oy: 0.0, s };
+    let rb = raton.map(|(x, y)| raton_a_base(x, y, ox, y0, s));
+    let tinte = tinte_opt.unwrap_or(TINTE_DEFECTO);
+    let claro = d.tema.0 > 0.55;
+    let base_lyr = if claro { Color::rgb(0x11, 0x13, 0x18) } else { Color::rgb(255, 255, 255) };
+    let base_btn = base_lyr;
+    let sobre = |r: R| rb.map_or(false, |(x, y)| r.contiene(x, y));
+
+    // ---- barra de pestañas ----
+    for (k, g, r) in &lay.tabs {
+        let activo = *k == "music";
+        let c = if activo { texto } else if sobre(*r) { texto.alfa(0.9) } else { texto.alfa(0.5) };
+        l.simbolo(*g, e.r(*r), 13.0 * s, c);
+        if activo {
+            l.caja(e.r(R { x: r.x + r.w / 2.0 - 1.5, y: r.y + r.h + 1.0, w: 3.0, h: 3.0 }), 1.5 * s, texto);
+        }
+    }
+    l.linea(e.x(lay.settings.x - 7.0), e.y(14.0), e.x(lay.settings.x - 7.0), e.y(24.0), texto.alfa(0.15), 1.0 * s);
+    let cs = if sobre(lay.settings) { texto.alfa(0.9) } else { texto.alfa(0.5) };
+    l.simbolo('\u{E713}', e.r(lay.settings), 12.5 * s, cs);
+    if !lay.info.has {
+        l.texto_con(fuente, &clock_str(&d.reloj24), rect(e.x(320.0), e.y(8.0), e.l(130.0), e.l(22.0)), 11.0 * s, 500, apagado, Alinear::Der);
+    }
+
+    let Some(m) = can.filter(|_| lay.info.has) else {
+        // ---- estado vacío ----
+        let sup = 40.0;
+        let cy = sup + (lay.h - sup - 12.0) / 2.0;
+        l.simbolo('\u{E8D6}', rect(e.x(W_ABIERTO / 2.0 - 13.0), e.y(cy - 38.0), e.l(26.0), e.l(26.0)), 22.0 * s, texto.alfa(0.6));
+        l.texto_con(fuente, "No suena nada", rect(e.x(14.0), e.y(cy - 4.0), e.l(436.0), e.l(20.0)), 13.0 * s, 700, texto, Alinear::Centro);
+        l.texto_con(fuente, "Pon música o un vídeo en cualquier app y aparecerá aquí.", rect(e.x(14.0), e.y(cy + 17.0), e.l(436.0), e.l(18.0)), 11.0 * s, 400, apagado, Alinear::Centro);
+        return;
+    };
+
+    // ---- carátula e insignia ----
+    let radio_art = if lay.info.sinc { 16.0 } else if lay.info.panel { 15.0 } else { 16.0 };
+    dibujar_arte(l, e, m, lay.art, radio_art, texto);
+    let icono_app = l.imagen_guardada("icono:mediaapp");
+    dibujar_insignia(l, e, lay.badge, icono_app.as_ref());
+
+    // ---- título y artista ----
+    if lay.info.sinc {
+        l.texto_con(fuente, &m.titulo, rect(e.x(14.0), e.y(176.0), e.l(124.0), e.l(18.0)), 13.5 * s, 700, texto, Alinear::Izq);
+        l.texto_con(fuente, &m.artista, rect(e.x(14.0), e.y(196.0), e.l(124.0), e.l(15.0)), 11.5 * s, 400, texto.alfa(0.78), Alinear::Izq);
+    } else if lay.info.panel {
+        l.texto_con(fuente, &m.titulo, rect(e.x(190.0), e.y(64.5), e.l(210.0), e.l(18.0)), 14.5 * s, 700, texto, Alinear::Centro);
+        l.texto_con(fuente, &m.artista, rect(e.x(190.0), e.y(84.0), e.l(210.0), e.l(15.0)), 11.5 * s, 400, texto.alfa(0.78), Alinear::Centro);
+    } else {
+        let bloque_y = 62.0 + 41.0 - 17.0;
+        l.texto_con(fuente, &m.titulo, rect(e.x(110.0), e.y(bloque_y), e.l(200.0), e.l(20.0)), 16.5 * s, 700, texto, Alinear::Izq);
+        l.texto_con(fuente, &m.artista, rect(e.x(110.0), e.y(bloque_y + 20.0), e.l(200.0), e.l(17.0)), 13.0 * s, 400, texto.alfa(0.78), Alinear::Izq);
+    }
+
+    // ---- botones prev / play / next ----
+    let grande = if lay.info.sinc || lay.info.panel { 19.0 } else { 28.0 };
+    let chico = if lay.info.sinc || lay.info.panel { 15.0 } else { 20.0 };
+    let c_chico = base_btn.alfa(if sobre(lay.prev) || sobre(lay.next) { 1.0 } else { 0.88 });
+    dibujar_boton_media(l, e, lay.prev, "prev", chico, c_chico, sobre(lay.prev), m.sonando);
+    let c_play = base_btn.alfa(if sobre(lay.play) { 1.0 } else { 0.98 });
+    dibujar_boton_media(l, e, lay.play, "toggle", grande, c_play, sobre(lay.play), m.sonando);
+    let c_next = base_btn.alfa(if sobre(lay.prev) || sobre(lay.next) { 1.0 } else { 0.88 });
+    dibujar_boton_media(l, e, lay.next, "next", chico, c_next, sobre(lay.next), m.sonando);
+
+    // ---- letra ----
+    if lay.info.sinc {
+        if let Some(lt) = letras.filter(|l| !l.filas.is_empty()) {
+            let top = lay.lyr.y;
+            let fondo = top + lay.lyr.h;
+            let x_txt = 158.0;
+            let ancho_txt = 286.0;
+            let alto_fila = 23.6;
+            let paso_fila = alto_fila + 12.0;
+            let fade = |yc: f32| -> f32 {
+                let a = ((yc - top) / 18.0).clamp(0.0, 1.0);
+                let b = ((fondo - yc) / 30.0).clamp(0.0, 1.0);
+                a.min(b)
+            };
+            let i0 = lt.indice(pos);
+            let con_intro = i0 < 0 && lt.filas.first().map_or(false, |(t, _)| *t > 3.0);
+            let mut y = if i0 >= 0 || con_intro { top + (22.0f32).min(lay.lyr.h * 0.08) } else { top + 4.0 };
+            l.recortar(e.r(lay.lyr));
+            let mut k: isize = if i0 >= 0 { i0 } else if con_intro { -1 } else { 0 };
+            let fin_k = lt.filas.len() as isize;
+            while k < fin_k && y < fondo + 12.0 {
+                let activo = k == i0 || (con_intro && k == -1);
+                if k == -1 {
+                    // pausa inicial: tres puntos que laten
+                    let t0 = 0.0;
+                    let t1 = lt.filas.first().map(|(t, _)| *t).unwrap_or(4.5);
+                    let frac = ((pos - t0) / (t1 - t0).max(0.5)).clamp(0.0, 1.0) as f32;
+                    for j in 0..3 {
+                        let p = ((frac * 3.0 - j as f32).clamp(0.0, 1.0)).max(0.32);
+                        let r = 4.5 * (0.75 + 0.27 * p);
+                        l.circulo(e.x(x_txt + 6.5 + j as f32 * 16.0), e.y(y + 11.8 - 2.0 * p), r * s, base_lyr.alfa(0.32 + 0.68 * p));
+                    }
+                } else {
+                    let (t0, raw) = &lt.filas[k as usize];
+                    let raw = raw.trim();
+                    let t1 = lt.filas.get(k as usize + 1).map(|(t, _)| *t).unwrap_or(t0 + 4.5);
+                    let yc = y + alto_fila / 2.0;
+                    if raw.is_empty() || raw == "♪" {
+                        if activo {
+                            let frac = ((pos - t0) / (t1 - t0).max(0.5)).clamp(0.0, 1.0) as f32;
+                            for j in 0..3 {
+                                let p = (frac * 3.0 - j as f32).clamp(0.0, 1.0);
+                                let r = 4.5 * (0.75 + 0.27 * p);
+                                l.circulo(e.x(x_txt + 6.5 + j as f32 * 16.0), e.y(y + 11.8 - 2.0 * p), r * s, base_lyr.alfa(0.32 + 0.68 * p));
+                            }
+                        } else {
+                            let d = (k - i0).max(1) as f32;
+                            let a = 0.22 * (1.0 - d.min(5.0) * 0.1) * fade(yc);
+                            for j in 0..3 {
+                                l.circulo(e.x(x_txt + 6.5 + j as f32 * 16.0), e.y(y + 11.8), 3.2 * s, base_lyr.alfa(a));
+                            }
+                        }
+                    } else if activo {
+                        let palabras = raw.split_whitespace().count().max(1) as f64;
+                        let sing = (t1 - t0).max(0.45).min((palabras * 0.48).max(2.6));
+                        let frac = ((pos - t0) / (sing * 0.9)).clamp(0.0, 1.0) as f32;
+                        let mut tam = 20.0f32;
+                        while tam > 11.0 && l.medir_con(fuente, raw, tam * s, 800) > ancho_txt * s { tam -= 0.5; }
+                        let rr = rect(e.x(x_txt), e.y(y), e.l(ancho_txt), e.l(alto_fila));
+                        l.texto_con(fuente, raw, rr, tam * s, 800, base_lyr.alfa(0.34), Alinear::Izq);
+                        let wq = (frac * 1.12 - 0.12).clamp(0.0, 1.0);
+                        let tw = l.medir_con(fuente, raw, tam * s, 800);
+                        if wq > 0.004 {
+                            l.recortar(rect(e.x(x_txt), e.y(y - 2.0), (wq * tw).max(0.0), e.l(28.0)));
+                            l.texto_con(fuente, raw, rr, tam * s, 800, base_lyr.alfa(1.0), Alinear::Izq);
+                            l.fin_recorte();
+                        }
+                    } else {
+                        let d = (k - i0).max(1) as f32;
+                        let a = 0.34 * (1.0 - d.min(5.0) * 0.1) * fade(yc);
+                        let mut tam = 19.0f32;
+                        while tam > 10.5 && l.medir_con(fuente, raw, tam * s, 800) > ancho_txt * s { tam -= 0.5; }
+                        l.texto_con(fuente, raw, rect(e.x(x_txt), e.y(y), e.l(ancho_txt), e.l(alto_fila)), tam * s, 800, base_lyr.alfa(a), Alinear::Izq);
+                    }
+                }
+                y += paso_fila;
+                k += 1;
+            }
+            l.fin_recorte();
+        }
+    } else if lay.info.panel {
+        let (lineas, msg) = sueltas(letras);
+        let x0 = 148.0;
+        let w0 = 294.0;
+        if lineas.is_empty() {
+            l.texto_con(fuente, &msg, rect(e.x(x0), e.y(130.0), e.l(w0), e.l(16.0)), 11.5 * s, 600, base_lyr.alfa(0.40), Alinear::Centro);
+        } else {
+            let mut y = 130.0f32;
+            for (idx, ln) in lineas.iter().enumerate() {
+                if idx == 0 {
+                    l.texto_con(fuente, ln, rect(e.x(x0), e.y(y), e.l(w0), e.l(17.0)), 13.0 * s, 700, base_lyr, Alinear::Centro);
+                    y += 21.0;
+                } else {
+                    l.texto_con(fuente, ln, rect(e.x(x0), e.y(y), e.l(w0), e.l(14.0)), 11.0 * s, 400, base_lyr.alfa(0.40), Alinear::Centro);
+                    y += 18.0;
+                }
+            }
+        }
+    }
+
+    // ---- herramientas (Aa y color de la carátula) ----
+    let (c_aa, fg_aa) = if d.lyrics_on {
+        (acento, Color::rgb(0x09, 0x0b, 0x0e))
+    } else if sobre(lay.aa) {
+        (texto.alfa(0.15), texto)
+    } else {
+        (Color(1.0, 1.0, 1.0, 0.07), Color(235.0 / 255.0, 238.0 / 255.0, 242.0 / 255.0, 0.72))
+    };
+    let (ax, ay) = lay.aa.centro();
+    l.circulo(e.x(ax), e.y(ay), 10.5 * s, c_aa);
+    l.borde(e.r(lay.aa), 10.5 * s, if d.lyrics_on { acento } else { Color(1.0, 1.0, 1.0, 0.12) }, 1.0 * s);
+    l.texto_con(fuente, "Aa", e.r(lay.aa), 9.0 * s, 800, fg_aa, Alinear::Centro);
+    let (c_ti, fg_ti) = if d.music_tint_on {
+        (tinte, Color::rgb(0x09, 0x0b, 0x0e))
+    } else if sobre(lay.tinte) {
+        (texto.alfa(0.15), texto)
+    } else {
+        (Color(1.0, 1.0, 1.0, 0.07), Color(235.0 / 255.0, 238.0 / 255.0, 242.0 / 255.0, 0.72))
+    };
+    let (tx, ty) = lay.tinte.centro();
+    l.circulo(e.x(tx), e.y(ty), 10.5 * s, c_ti);
+    l.borde(e.r(lay.tinte), 10.5 * s, if d.music_tint_on { tinte } else { Color(1.0, 1.0, 1.0, 0.12) }, 1.0 * s);
+    l.simbolo('\u{E790}', e.r(lay.tinte), 11.0 * s, fg_ti);
+
+    // ---- barra de progreso ----
+    let dur = m.dur.max(0.0);
+    let frac = seek_vista.map(|x| x.clamp(0.0, 1.0)).unwrap_or_else(|| if dur > 0.0 { ((pos / dur).clamp(0.0, 1.0)) as f32 } else { 0.0 });
+    let sx = lay.seek.x;
+    let sw = lay.seek.w;
+    let cy = lay.seek_y + 8.0;
+    let resto = if claro { base_lyr.alfa(0.22) } else { Color(1.0, 1.0, 1.0, 0.22) };
+    if d.progress_dots {
+        let paso = 6.0f32;
+        let mut x = sx;
+        while x + 2.5 <= sx + sw + 0.01 {
+            let lleno = x + 1.25 <= sx + frac * sw + 0.01;
+            l.caja(e.r(R { x, y: cy - 1.5, w: 2.5, h: 3.0 }), 1.25 * s, if lleno { tinte } else { resto });
+            x += paso;
+        }
+    } else {
+        l.caja(e.r(R { x: sx, y: cy - 1.5, w: sw, h: 3.0 }), 1.5 * s, resto);
+        if frac > 0.0 { l.caja(e.r(R { x: sx, y: cy - 1.5, w: sw * frac, h: 3.0 }), 1.5 * s, tinte); }
+    }
+    let kx = sx + frac * sw;
+    l.caja(e.r(R { x: kx - 1.5, y: cy - 5.0, w: 3.0, h: 10.0 }), 1.5 * s, if claro { base_lyr } else { Color::rgb(255, 255, 255) });
+
+    // ---- tiempos y volumen ----
+    let pelo = if claro { Color(17.0 / 255.0, 19.0 / 255.0, 24.0 / 255.0, 0.68) } else { Color(235.0 / 255.0, 238.0 / 255.0, 242.0 / 255.0, 0.72) };
+    let pos_ui = if let Some(sv) = seek_vista { sv.clamp(0.0, 1.0) as f64 * dur } else { pos.max(0.0) };
+    l.texto_con("Consolas", &reloj(pos_ui), rect(e.x(14.0), e.y(lay.bottom_y - 1.0), e.l(44.0), e.l(16.0)), 11.0 * s, 600, pelo, Alinear::Izq);
+    let queda = (dur - pos_ui).max(0.0);
+    l.texto_con("Consolas", &format!("-{}", reloj(queda)), rect(e.x(406.0), e.y(lay.bottom_y - 1.0), e.l(44.0), e.l(16.0)), 11.0 * s, 600, pelo, Alinear::Der);
+    l.simbolo('\u{E767}', rect(e.x(164.5), e.y(lay.bottom_y), e.l(15.0), e.l(15.0)), 11.0 * s, if claro { base_lyr.alfa(0.7) } else { Color(235.0 / 255.0, 238.0 / 255.0, 242.0 / 255.0, 0.7) });
+    let vf = (vol_vista.unwrap_or(d.volumen) / 100.0).clamp(0.0, 1.0);
+    let vy = lay.vol.y + lay.vol.h / 2.0;
+    l.caja(e.r(R { x: lay.vol.x, y: vy - 1.5, w: lay.vol.w, h: 3.0 }), 1.5 * s, if claro { base_lyr.alfa(0.18) } else { Color(1.0, 1.0, 1.0, 0.18) });
+    if vf > 0.0 {
+        l.caja(e.r(R { x: lay.vol.x, y: vy - 1.5, w: lay.vol.w * vf, h: 3.0 }), 1.5 * s, if claro { base_lyr } else { Color::rgb(0xf2, 0xf3, 0xf5) });
+    }
+    if sobre(lay.vol_area) {
+        l.circulo(e.x(lay.vol.x + lay.vol.w * vf), e.y(vy), 4.0 * s, if claro { base_lyr } else { Color::rgb(255, 255, 255) });
+    }
+}
+
 fn pintar(i: &mut Isla) {
     let pos_musica = i.pos_cancion();
+    let info_ab = i.info_abierta();
+    let (can_ab, let_ab, pos_ab) = i.cancion_abierta(pos_musica);
     let mut desliz_m = i.desliz;
     let Some(l) = i.lienzo.as_ref() else { return };
     let ahora = Instant::now();
@@ -829,6 +1406,10 @@ fn pintar(i: &mut Isla) {
     let (cristal, opac, inten, ccol, tema) = (d.cristal, d.opacidad, d.intensidad, d.color_cristal, d.tema);
     let brillo = i.brillo.valor_en(ahora).clamp(0.0, 1.0);
     let raton = i.raton_en;
+    let ap = i.apertura.valor_en(ahora).clamp(0.0, 1.0);
+    let tinte = i.tinte;
+    let seek_vista = i.seek_vista;
+    let vol_vista = i.vol_vista;
     let tonos = &i.tonos;
     // la rayita fina no lleva contenido
     let op = if i.forma == Forma::Fina { 0.0 } else { op };
@@ -837,10 +1418,14 @@ fn pintar(i: &mut Isla) {
         let (izq0, der0) = (cx - w / 2.0, cx + w / 2.0);
         // cuerpo: cristal líquido (el color del tema con la opacidad de Ajustes, un poco más
         // transparente abajo a la derecha) o el color del tema sin más
+        // con la pestaña de música abierta y el tinte activo, el fondo se mezcla con el color de la carátula
+        let tinte_fondo = if d.music_tint_on && info_ab.has && ap > 0.001 { tinte.unwrap_or(TINTE_DEFECTO) } else { tema };
+        let base0 = tema.mezcla(tinte_fondo, 0.42 * ap);
+        let base1 = tema.mezcla(tinte_fondo, 0.22 * ap);
         if cristal {
-            l.rellenar_lineal(&g, izq0, y0, der0, y0 + h, &[(0.0, tema.alfa(opac)), (1.0, tema.alfa((opac - 0.04).max(0.18)))]);
+            l.rellenar_lineal(&g, izq0, y0, der0, y0 + h, &[(0.0, base0.alfa(opac)), (1.0, base1.alfa((opac - 0.04).max(0.18)))]);
         } else {
-            l.rellenar(&g, tema);
+            l.rellenar(&g, base0);
         }
         // borde de cristal y reflejo que sigue al ratón (los valores de syncLightGradient)
         let k = brillo;
@@ -858,6 +1443,8 @@ fn pintar(i: &mut Isla) {
         l.capa_forma(&g, 1.0);
         l.desplazar(0.0, y0);
         let flotante = orejas < 0.5;
+        if ap < 0.999 {
+        l.capa((1.0 - ap).clamp(0.0, 1.0));
         match &modo {
             Modo::Reposo(txt) => {
                 l.texto_con(&fuente, txt, rect(izq, 0.0, w, h), 12.0 * s, 600, texto.alfa(op * 0.95), Alinear::Centro);
@@ -993,6 +1580,15 @@ fn pintar(i: &mut Isla) {
                 l.texto_con(&fuente, cuerpo, rect(x, h / 2.0 + 1.0 * s, ancho_txt, 18.0 * s), 12.8 * s, 400, suave.alfa(op), Alinear::Izq);
             }
         }
+        l.fin_capa();
+        }
+        if ap > 0.001 {
+            l.capa(ap);
+            let s_ab = i.datos.escala_abierta;
+            let ox_ab = cx - W_ABIERTO * s_ab / 2.0;
+            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton);
+            l.fin_capa();
+        }
         l.desplazar(0.0, 0.0);
         l.fin_capa();
     });
@@ -1030,7 +1626,8 @@ fn colocar_ventana(h: HWND, i: &mut Isla, md: &MonitorDestino) {
 /// Recorta la zona que recibe el ratón a la isla (fuera de ella los clics pasan a lo de debajo).
 fn ajustar_region(h: HWND, i: &mut Isla) {
     let sp = i.escala_pantalla;
-    let w = ((i.ancho.valor() + 2.0 * OREJA) * sp).round() as i32;
+    // margen de 15 px lógicos: las orejas de la muesca (14) quedan dentro de la región
+    let w = ((i.ancho.valor() + 2.0 * OREJA.max(15.0)) * sp).round() as i32;
     // la región incluye el hueco de arriba (flotante): sin él se cortaba el borde de abajo
     let hh = ((i.alto.valor() + i.arriba.valor() + 2.0) * sp).round() as i32;
     if (w - i.region.0).abs() <= 1 && (hh - i.region.1).abs() <= 1 { return; }
@@ -1042,6 +1639,14 @@ fn ajustar_region(h: HWND, i: &mut Isla) {
     }
 }
 
+/// Origen y escala de la isla abierta (para pasar el ratón a sus coordenadas lógicas).
+fn geometria_abierta(i: &Isla) -> Esc {
+    let s = i.datos.escala_abierta;
+    let ox = VENT_W / 2.0 - W_ABIERTO * s / 2.0;
+    let oy = i.arriba.valor_en(Instant::now());
+    Esc { ox, oy, s }
+}
+
 unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let r = I.with(|c| {
         // ShowWindow o SetWindowRgn mandan mensajes que vuelven a entrar aquí: esos van a DefWindowProc
@@ -1051,7 +1656,13 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
             WM_TIMER if w.0 == TEMPORIZADOR + 2 => {
                 // el ratón se ha quedado encima: abrir la isla grande, como al pasar por la HTML
                 let _ = KillTimer(Some(h), TEMPORIZADOR + 2);
-                if i.raton { pedir_abrir(); }
+                if i.raton && !i.abierto { i.abrir(h); }
+                Some(LRESULT(0))
+            }
+            WM_TIMER if w.0 == TEMPORIZADOR + 3 => {
+                // el ratón salió de la isla abierta: se cierra al poco, como la HTML (380 ms)
+                let _ = KillTimer(Some(h), TEMPORIZADOR + 3);
+                if !i.raton && i.abierto && i.arrastre.is_none() { i.cerrar(h); }
                 Some(LRESULT(0))
             }
             WM_TIMER => {
@@ -1076,20 +1687,47 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
             }
             WM_APP_DATOS => {
                 if let Some(d) = DATOS.lock().unwrap().take() {
+                    // color dominante de la carátula nueva (para el tinte del fondo y la barra)
+                    let tinte_nuevo = d.arte.as_ref().and_then(|(k, b)| {
+                        if *k != i.tinte_clave { Some((k.clone(), crate::d2d::tinte_arte(b))) } else { None }
+                    });
                     if let Some(l) = &i.lienzo {
                         if let Some((k, b)) = &d.arte { let _ = l.imagen_de_bytes(&format!("arte:{k}"), b); }
                         for (k, b) in &d.iconos { let _ = l.imagen_de_bytes(&format!("icono:{k}"), b); }
                         if let Some(f) = &d.fuente_datos { let _ = l.cargar_fuente(&d.fuente, f); }
                     }
+                    if let Some((k, c)) = tinte_nuevo { i.tinte_clave = k; i.tinte = c; }
                     for (k, c) in &d.colores_icono { i.tonos.insert(k.clone(), *c); }
                     // la isla va en el monitor elegido (island_monitor); solo se mueve cuando cambia
                     if let Some(md) = &d.monitor {
                         if md.clave != i.monitor.clave { colocar_ventana(h, i, md); i.monitor = md.clone(); }
                     }
                     i.datos = Datos { arte: None, iconos: Vec::new(), colores_icono: Vec::new(), fuente_datos: None, monitor: None, ..d };
+                    if i.arrastre.is_none() { i.seek_vista = None; i.vol_vista = None; }
                     i.sincronizar_cancion();
                     i.mirar_avisos();
                     i.actualizar(h);
+                }
+                Some(LRESULT(0))
+            }
+            WM_LBUTTONDOWN => {
+                let sp = i.escala_pantalla;
+                let (x, y) = ((l.0 & 0xFFFF) as i16 as f32 / sp, ((l.0 >> 16) & 0xFFFF) as i16 as f32 / sp);
+                if i.abierto {
+                    let _ = KillTimer(Some(h), TEMPORIZADOR + 3);
+                    let info = i.info_abierta();
+                    let g = geometria_abierta(i);
+                    let lay = layout_abierto(&i.datos, info, i.datos.letras.as_ref());
+                    let (bx, by) = raton_a_base(x, y, g.ox, g.oy, g.s);
+                    let vol_hit = R { x: lay.vol.x - 6.0, y: lay.vol_area.y, w: lay.vol.w + 12.0, h: lay.vol_area.h };
+                    if lay.info.has && lay.seek.contiene(bx, by) {
+                        i.arrastre = Some(Arrastre::Seek);
+                        i.seek_vista = Some(((bx - lay.seek.x) / lay.seek.w).clamp(0.0, 1.0));
+                    } else if lay.info.has && vol_hit.contiene(bx, by) {
+                        i.arrastre = Some(Arrastre::Vol);
+                        i.vol_vista = Some(((bx - lay.vol.x) / lay.vol.w).clamp(0.0, 1.0) * 100.0);
+                    }
+                    despertar(h);
                 }
                 Some(LRESULT(0))
             }
@@ -1104,8 +1742,22 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
                     let _ = TrackMouseEvent(&mut t);
                 }
+                if i.abierto {
+                    let _ = KillTimer(Some(h), TEMPORIZADOR + 3);
+                }
                 i.raton_en = Some((x, y));
                 i.brillo.ir_a(1.0);
+                if let Some(drag) = i.arrastre {
+                    // arrastrando la barra de progreso o el volumen: se enseña el valor y se manda al soltar
+                    let info = i.info_abierta();
+                    let g = geometria_abierta(i);
+                    let lay = layout_abierto(&i.datos, info, i.datos.letras.as_ref());
+                    let (bx, _by) = raton_a_base(x, y, g.ox, g.oy, g.s);
+                    match drag {
+                        Arrastre::Seek => { if lay.info.has { i.seek_vista = Some(((bx - lay.seek.x) / lay.seek.w).clamp(0.0, 1.0)); } }
+                        Arrastre::Vol => { i.vol_vista = Some(((bx - lay.vol.x) / lay.vol.w).clamp(0.0, 1.0) * 100.0); }
+                    }
+                }
                 despertar(h);
                 Some(LRESULT(0))
             }
@@ -1113,14 +1765,91 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 i.raton = false;
                 let _ = KillTimer(Some(h), TEMPORIZADOR + 2);
                 i.brillo.ir_a(0.0);
+                // la isla abierta se cierra a los 380 ms, como la HTML (salvo arrastrando)
+                if i.abierto && i.arrastre.is_none() { SetTimer(Some(h), TEMPORIZADOR + 3, 380, None); }
                 despertar(h);
                 Some(LRESULT(0))
             }
             WM_LBUTTONUP => {
-                // la alarma que suena se silencia con el clic (acción timer_ack, como la isla HTML)
+                let sp = i.escala_pantalla;
+                let (x, y) = ((l.0 & 0xFFFF) as i16 as f32 / sp, ((l.0 >> 16) & 0xFFFF) as i16 as f32 / sp);
+                if i.abierto {
+                    let _ = KillTimer(Some(h), TEMPORIZADOR + 3);
+                    if let Some(drag) = i.arrastre.take() {
+                        let info = i.info_abierta();
+                        let g = geometria_abierta(i);
+                        let lay = layout_abierto(&i.datos, info, i.datos.letras.as_ref());
+                        let (bx, _by) = raton_a_base(x, y, g.ox, g.oy, g.s);
+                        match drag {
+                            Arrastre::Seek => {
+                                let frac = i.seek_vista.unwrap_or_else(|| ((bx - lay.seek.x) / lay.seek.w).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                                i.seek_vista = Some(frac);
+                                let pos = frac as f64 * i.duracion_abierta();
+                                accion(&format!("{{\"a\":\"media\",\"v\":\"seek\",\"pos\":{pos:.3}}}"));
+                            }
+                            Arrastre::Vol => {
+                                let v = i.vol_vista.unwrap_or(i.datos.volumen).clamp(0.0, 100.0);
+                                let (app, exe) = i.datos.musica.as_ref().map(|m| (m.app.clone(), m.exe.clone())).unwrap_or_default();
+                                accion(&format!("{{\"a\":\"mediavol\",\"v\":{v:.1},\"app\":\"{}\",\"exe\":\"{}\"}}", escapar_json(&app), escapar_json(&exe)));
+                            }
+                        }
+                        despertar(h);
+                        return Some(LRESULT(0));
+                    }
+                    // clic en pestañas, herramientas y botones de la isla abierta
+                    let info = i.info_abierta();
+                    let g = geometria_abierta(i);
+                    let lay = layout_abierto(&i.datos, info, i.datos.letras.as_ref());
+                    let (bx, by) = raton_a_base(x, y, g.ox, g.oy, g.s);
+                    let mut tab_clic: Option<&'static str> = None;
+                    for (k, _, r) in &lay.tabs { if r.contiene(bx, by) { tab_clic = Some(*k); } }
+                    if lay.settings.contiene(bx, by) { tab_clic = Some("settings"); }
+                    if let Some(t) = tab_clic {
+                        if t != "music" {
+                            // las demás pestañas las sigue abriendo Electron (isla HTML)
+                            pedir_abrir_tab(t);
+                            if t == "settings" { i.cerrar(h); }
+                        }
+                        return Some(LRESULT(0));
+                    }
+                    if lay.info.has {
+                        if lay.aa.contiene(bx, by) {
+                            let on = !i.datos.lyrics_on;
+                            i.datos.lyrics_on = on;
+                            accion(&format!("{{\"a\":\"lyrics\",\"on\":{on}}}"));
+                            i.actualizar(h);
+                            return Some(LRESULT(0));
+                        }
+                        if lay.tinte.contiene(bx, by) {
+                            let on = !i.datos.music_tint_on;
+                            i.datos.music_tint_on = on;
+                            accion(&format!("{{\"a\":\"set\",\"key\":\"music_tint\",\"value\":{on}}}"));
+                            despertar(h);
+                            return Some(LRESULT(0));
+                        }
+                        if lay.prev.contiene(bx, by) {
+                            accion("{\"a\":\"media\",\"v\":\"prev\"}");
+                            despertar(h);
+                            return Some(LRESULT(0));
+                        }
+                        if lay.play.contiene(bx, by) {
+                            if let Some(m) = i.datos.musica.as_mut() { m.sonando = !m.sonando; }
+                            accion("{\"a\":\"media\",\"v\":\"toggle\"}");
+                            despertar(h);
+                            return Some(LRESULT(0));
+                        }
+                        if lay.next.contiene(bx, by) {
+                            accion("{\"a\":\"media\",\"v\":\"next\"}");
+                            despertar(h);
+                            return Some(LRESULT(0));
+                        }
+                    }
+                    return Some(LRESULT(0));
+                }
+                // isla compacta: la alarma que suena se silencia con el clic (timer_ack) y se abre música
                 let alarma = i.vivo_prueba.as_ref().unwrap_or(&i.datos.vivo).alarma;
-                if alarma { ACCIONES.lock().unwrap().push("timer_ack".into()); }
-                pedir_abrir();
+                if alarma { accion("{\"a\":\"timer_ack\"}"); }
+                i.abrir(h);
                 Some(LRESULT(0))
             }
             WM_MOUSEACTIVATE => Some(LRESULT(MA_NOACTIVATE as isize)),
@@ -1129,8 +1858,10 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 for o in ordenes {
                     match o.as_str() {
                         // la isla abierta (Electron) toma el relevo y luego lo devuelve
-                        "ocultar" => { i.cedida = true; i.mostrar_u_ocultar(h); }
-                        "mostrar" => { i.cedida = false; i.mostrar_u_ocultar(h); }
+                        "ocultar" => { i.cedida = true; i.abierto = false; i.arrastre = None; i.apertura.fijar(0.0); i.mostrar_u_ocultar(h); }
+                        "mostrar" => { i.cedida = false; i.abierto = false; i.arrastre = None; i.mostrar_u_ocultar(h); i.actualizar(h); }
+                        "abrir" => { i.cedida = false; i.abrir(h); }
+                        "cerrar" => { i.cerrar(h); }
                         o if o.starts_with("probar ") => {
                             // aviso de prueba sin pasar por el servidor: «isla probar Título|Cuerpo»
                             let (a, b) = o[7..].split_once('|').unwrap_or((&o[7..], ""));
@@ -1162,7 +1893,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         }
                         "silenciar" => {
                             // prueba: lo mismo que hace el clic en la alarma, sin abrir la isla grande
-                            ACCIONES.lock().unwrap().push("timer_ack".into());
+                            accion("{\"a\":\"timer_ack\"}");
                         }
                         o if o.starts_with("canto ") => {
                             // pruebas: «isla canto Título|Artista|Frase 1|Frase 2» o «isla canto off»
@@ -1223,7 +1954,7 @@ pub fn crear(puerto: u16) {
             Ok(l) => { l.escala.set(sp); Some(l) }
             Err(e) => { eprintln!("isla: sin Direct2D ({e})"); None }
         };
-        let datos = Datos { escala: 0.9, esquina: 1.0, fuente: "Segoe UI Variable Text".into(), acento: Color::default(), titulo_cerrada: true, musica_viva: true, oculta: true, ..Default::default() };
+        let datos = Datos { escala: 0.9, escala_abierta: 1.0, esquina: 1.0, fuente: "Segoe UI Variable Text".into(), acento: Color::default(), titulo_cerrada: true, musica_viva: true, forma_abierta: "muesca".into(), oculta: true, music_tint_on: true, progress_dots: true, volumen: 100.0, ..Default::default() };
         let modo = Modo::Reposo(hora_y_fecha());
         let (w0, h0, r0) = medidas(&modo, &datos, Forma::Fina);
         I.with(|c| *c.borrow_mut() = Some(Isla {
@@ -1231,6 +1962,7 @@ pub fn crear(puerto: u16) {
             ancho: Muelle::suave(w0 * 0.9), alto: Muelle::suave(h0 * 0.9), radio: Muelle::suave(r0 * 0.9), fundido: Muelle::new(1.0, 260.0, 1.0),
             arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, vivo_prueba: None,
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
+            abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
             tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
@@ -1244,6 +1976,8 @@ pub fn crear(puerto: u16) {
 fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
     let mut ses: Option<crate::http::Sesion> = None;
     let mut arte_visto = String::new();
+    let mut media_icono_exe = String::new();
+    let mut letras_intento = String::new();
     let mut iconos_vistos: HashSet<String> = HashSet::new();
     let mut fuente_pedida = String::new();
     // apps del menú inicio (nombre, id, icono), en minúsculas; se renuevan cada 10 min
@@ -1258,8 +1992,7 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
         let mut tras_accion = false;
         for a in acciones {
             if let Some(s) = ses.as_mut() {
-                let cuerpo = format!("{{\"a\":\"{a}\"}}");
-                let _ = s.post("/api/local/action", "Content-Type: application/json\r\n", cuerpo.as_bytes());
+                let _ = s.post("/api/local/action", "Content-Type: application/json\r\n", a.as_bytes());
                 tras_accion = true;
             }
         }
@@ -1289,6 +2022,31 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
                     if !m.arte.is_empty() && m.arte != arte_visto {
                         let (c2, b) = s.get_bytes(&format!("/api/art?k={}", m.arte));
                         if c2 == 200 { arte_visto = m.arte.clone(); d.arte = Some((m.arte.clone(), b)); }
+                    }
+                    // icono de la app que suena para la insignia de la carátula
+                    if !m.exe.is_empty() && m.exe != media_icono_exe {
+                        let (c2, b) = s.get_bytes(&format!("/api/appicon?p={}", codificar_url(&m.exe)));
+                        media_icono_exe = m.exe.clone();
+                        if c2 == 200 { d.iconos.push(("mediaapp".into(), b)); }
+                    }
+                    // la letra se pide al servidor igual que hace la isla HTML (solo con música sonando)
+                    if d.lyrics_on {
+                        let clave = format!("{}|{}", m.titulo, m.artista);
+                        let falta = d.letras.as_ref().map_or(true, |l| l.clave != clave);
+                        if falta && letras_intento != clave {
+                            let (c2, b) = s.get("/api/lyrics");
+                            if c2 == 200 {
+                                let lv = json::leer(&b);
+                                if let Some(l) = leer_letras(&lv, &clave) {
+                                    letras_intento = clave.clone();
+                                    d.letras = Some(l);
+                                } else if lv.get("off").verdad() {
+                                    letras_intento = clave;
+                                }
+                            }
+                        }
+                    } else {
+                        letras_intento.clear();
                     }
                 }
                 // cuentas atrás y cronómetros: se refrescan antes para que el número no se atrase
@@ -1345,7 +2103,14 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
                 espera = 3000;
             }
         }
-        std::thread::sleep(Duration::from_millis(espera));
+        // duerme hasta el siguiente sondeo o hasta que una acción pida ir al momento
+        let (cerrojo, aviso) = &DESPIERTA;
+        let mut pendiente = cerrojo.lock().unwrap();
+        if *pendiente {
+            *pendiente = false;
+        } else {
+            let _ = aviso.wait_timeout(pendiente, Duration::from_millis(espera));
+        }
     }
 }
 
@@ -1358,6 +2123,7 @@ mod pruebas {
         let l = Letras {
             clave: "Tema|Artista".into(),
             filas: vec![(1.0, "Primera".into()), (4.5, "Segunda".into()), (9.0, "  ".into()), (12.0, "Última".into())],
+            ..Default::default()
         };
         assert_eq!(letra_en(&l, 0.5), None);
         assert_eq!(letra_en(&l, 1.0), Some(("Primera".into(), 1.0, 4.5)));
@@ -1408,5 +2174,87 @@ mod pruebas {
         assert_eq!((m.pos, m.dur, m.pos_at), (2.0, 200.0, 99.5));
         let vacio = leer_datos(&json::leer(r#"{"lyrics":true,"lyricsData":null}"#));
         assert!(vacio.letras.is_none());
+        // artKey numérico (el que manda Spotify) y exe de la app para la insignia
+        let con_arte = leer_datos(&json::leer(r#"{"media":{"title":"T","artist":"A","playing":false,"duration":100,"hasArt":true,"artKey":80741991,"app":"Spotify","exe":"C:\\Spotify\\Spotify.exe"}}"#));
+        let ma = con_arte.musica.as_ref().unwrap();
+        assert_eq!(ma.arte, "80741991");
+        assert_eq!(ma.app, "Spotify");
+        assert!(ma.exe.ends_with("Spotify.exe"));
+    }
+
+    #[test]
+    fn isla_abierta_alturas_y_pestanas() {
+        let mut d = Datos { escala_abierta: 0.95, lyrics_on: true, music_tint_on: true, progress_dots: true, ..Default::default() };
+        let sinc = Letras { clave: "A|B".into(), filas: vec![(0.0, "Hola".into()), (3.0, "Mundo".into())], ..Default::default() };
+        let plano = Letras { clave: "A|B".into(), plano: vec!["uno".into(), "dos".into()], ..Default::default() };
+        assert_eq!(layout_abierto(&d, InfoAbierta::default(), None).h, 244.0);
+        let repro = InfoAbierta { has: true, sinc: false, panel: false };
+        assert_eq!(layout_abierto(&d, repro, None).h, 204.0);
+        let panel = InfoAbierta { has: true, sinc: false, panel: true };
+        assert_eq!(layout_abierto(&d, panel, Some(&plano)).h, 268.0);
+        let con_sinc = InfoAbierta { has: true, sinc: true, panel: true };
+        let ls = layout_abierto(&d, con_sinc, Some(&sinc));
+        assert_eq!(ls.h, 336.0);
+        assert_eq!(ls.art.w, 124.0);
+        assert!(ls.seek.y + 16.0 <= ls.bottom_y && ls.bottom_y < ls.h);
+        // la barra de progreso queda dentro del cuerpo en todas las alturas
+        let lp = layout_abierto(&d, panel, Some(&plano));
+        assert!(lp.seek.y + 16.0 <= lp.bottom_y && lp.bottom_y < lp.h);
+        // con las letras apagadas vuelve el reproductor sin letra
+        d.lyrics_on = false;
+        assert_eq!(layout_abierto(&d, panel, Some(&sinc)).h, 204.0);
+        // pestañas ocultas: no se dibujan ni se pueden pulsar
+        d.tabs_ocultas = vec!["phone".into(), "calls".into()];
+        let l2 = layout_abierto(&d, repro, None);
+        assert!(l2.tabs.iter().all(|(k, _, _)| *k != "phone" && *k != "calls"));
+        assert_eq!(l2.tabs.len(), 9);
+        // botones de pestaña dentro de la barra, sin solaparse
+        for w in l2.tabs.windows(2) { assert!(w[0].2.x + w[0].2.w <= w[1].2.x); }
+        assert!(l2.tabs.last().unwrap().2.x + 22.0 <= l2.settings.x);
+    }
+
+    #[test]
+    fn letras_planas_mensajes_y_fin() {
+        let lv = json::leer(r#"{"key":"T|A","synced":[],"plain":"uno\ndos\n\n tres "}"#);
+        let l = leer_letras(&lv, "T|A").unwrap();
+        assert_eq!(l.plano, vec!["uno", "dos", "tres"]);
+        assert!(!l.sin_letra);
+        let (lineas, msg) = sueltas(Some(&l));
+        assert_eq!(lineas.len(), 3);
+        assert!(msg.is_empty());
+        let no = leer_letras(&json::leer(r#"{"key":"T|A","synced":[],"plain":"","none":true}"#), "T|A").unwrap();
+        assert!(no.sin_letra);
+        assert_eq!(sueltas(Some(&no)).1, "Sin letra disponible");
+        let inst = Letras { clave: "T|A".into(), ..Default::default() };
+        assert_eq!(sueltas(Some(&inst)).1, "♪ Instrumental");
+        assert_eq!(sueltas(None).1, "Buscando letra…");
+        // de otra canción no vale
+        assert!(leer_letras(&lv, "Otra|Cancion").is_none());
+        let l2 = Letras { clave: "T|A".into(), filas: vec![(1.0, "Hola mundo".into()), (4.0, "♪".into())], ..Default::default() };
+        assert!(!letras_terminadas(&l2, 5.0));
+        assert!(letras_terminadas(&l2, 6.0));
+        assert_eq!(escapar_json("a\"b\\c"), "a\\\"b\\\\c");
+    }
+
+    #[test]
+    fn estado_abierto_y_acciones() {
+        let v = json::leer(r#"{"lyrics":false,"musicTint":false,"islandOpenScale":90,"shapeOpen":"flotante","tabsHidden":["phone"],
+            "progressStyle":"onda","audio":{"volume":42},"shapeIdle":"flotante"}"#);
+        let d = leer_datos(&v);
+        assert_eq!(d.escala_abierta, 0.9);
+        assert_eq!(d.forma_abierta, "flotante");
+        assert_eq!(d.tabs_ocultas, vec!["phone"]);
+        assert!(!d.lyrics_on);
+        assert!(!d.music_tint_on);
+        assert_eq!(d.volumen, 42.0);
+        assert!(!d.progress_dots);
+        let vacio = leer_datos(&json::leer(r#"{}"#));
+        assert!(vacio.music_tint_on && vacio.progress_dots && vacio.lyrics_on == false);
+        assert_eq!(vacio.forma_abierta, "muesca");
+        // el estado abierto sin música es el vacío; con letra solo si está encendida
+        let mut isla_d = Datos { lyrics_on: true, ..Default::default() };
+        let sinc = Letras { clave: "T|A".into(), filas: vec![(0.0, "uno".into())], ..Default::default() };
+        isla_d.letras = Some(sinc);
+        assert_eq!(layout_abierto(&isla_d, InfoAbierta { has: true, sinc: true, panel: true }, isla_d.letras.as_ref()).h, 336.0);
     }
 }
