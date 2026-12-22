@@ -32,8 +32,9 @@ const WM_APP_DATOS: u32 = WM_APP + 21;
 const WM_APP_ORDEN_ISLA: u32 = WM_APP + 22;
 const TEMPORIZADOR: usize = 7;
 /// Tamaño de la ventana (lógico): cabe la isla más grande sin redimensionar la ventana.
-const VENT_W: f32 = 560.0;
-const VENT_H: f32 = 420.0;
+// caben el panel más grande y su rebote al 160 % (lo que sobra es transparente y no recibe el ratón)
+const VENT_W: f32 = 800.0;
+const VENT_H: f32 = 620.0;
 /// Radio de las «orejas» que unen la muesca con el borde de la pantalla.
 const OREJA: f32 = 10.0;
 
@@ -1325,6 +1326,8 @@ struct Isla {
     nivel_mio: Instant,     // hasta cuándo manda lo que acaba de mover el usuario
     nivel_envio: Instant,
     pest_fade: Muelle,
+    forma_cerrada: Forma,
+    viaje: f32, // de qué lado entra la pestaña nueva: 1 = derecha, -1 = izquierda, 0 = recién abierta
     desp: Muelle,           // desplazamiento de la lista de avisos
     apertura: Muelle,     // 0 = compacta, 1 = isla abierta (pestaña de música)
     arrastre: Option<Arrastre>,
@@ -1606,6 +1609,8 @@ impl Isla {
     }
 
     fn poner_pestana(&mut self, t: &'static str) {
+        let puesto = |x: &str| TABS.iter().position(|k| *k == x).unwrap_or(0) as f32;
+        self.viaje = if self.abierto && self.apertura.valor() > 0.5 { (puesto(t) - puesto(self.pestana)).signum() } else { 0.0 };
         self.pestana = t;
         self.desp.fijar(0.0);
         self.pest_fade.fijar(0.0);
@@ -1934,6 +1939,7 @@ impl Isla {
         };
         let s = if self.abierto { self.datos.escala_abierta } else { self.datos.escala };
         self.forma = forma;
+        self.forma_cerrada = forma_compacta;
         self.poner_ritmo();
         if let Some(l) = &self.lienzo { l.aumento.set(self.datos.texto_grande); }
         self.velo.ir_a(if self.datos.esconder && !self.raton && !self.abierto && self.aviso.is_none() { 0.0 } else { 1.0 });
@@ -1973,8 +1979,8 @@ impl Isla {
     /// Velocidad de animación y «reducir movimiento» de Ajustes, para todos los muelles.
     fn poner_ritmo(&mut self) {
         let k = self.datos.ritmo;
-        let base: [(&mut Muelle, f32, f32); 11] = [(&mut self.ancho, 170.0, 0.78), (&mut self.alto, 170.0, 0.78), (&mut self.radio, 170.0, 0.78), (&mut self.arriba, 170.0, 0.78),
-            (&mut self.orejas, 220.0, 1.0), (&mut self.apertura, 260.0, 1.0), (&mut self.fundido, 260.0, 1.0), (&mut self.velo, 260.0, 1.0),
+        let base: [(&mut Muelle, f32, f32); 12] = [(&mut self.ancho, 170.0, 0.78), (&mut self.alto, 170.0, 0.78), (&mut self.radio, 170.0, 0.78), (&mut self.arriba, 170.0, 0.78),
+            (&mut self.orejas, 220.0, 1.0), (&mut self.apertura, 260.0, 1.0), (&mut self.pest_fade, 240.0, 1.0), (&mut self.fundido, 260.0, 1.0), (&mut self.velo, 260.0, 1.0),
             (&mut self.letra_y, 260.0, 1.0), (&mut self.letra_fade, 220.0, 1.0), (&mut self.bot_fade, 160.0, 1.0)];
         for (m, r, a) in base { if k <= 0.0 { m.ritmo(9000.0, 1.0); } else { m.ritmo(r * k, a); } }
     }
@@ -2129,7 +2135,7 @@ fn pintar_abierta(
     can: Option<&Musica>, letras: Option<&Letras>, pos: f64,
     seek_vista: Option<f32>, vol_vista: Option<f32>,
     ox: f32, y0: f32, s: f32, raton: Option<(f32, f32)>,
-    pestana: &str, desp: f32, entra: f32, ctl: &Controles, niveles: [f32; 2], extra: (&Campo, f64, &[Clip], &str, Option<usize>), tonos: &HashMap<String, (Color, Option<Color>)>,
+    pestana: &str, viaje: f32, desp: f32, entra: f32, ctl: &Controles, niveles: [f32; 2], extra: (&Campo, f64, &[Clip], &str, Option<usize>), tonos: &HashMap<String, (Color, Option<Color>)>,
 ) {
     let fuente = d.fuente.as_str();
     let texto = d.texto;
@@ -2160,6 +2166,10 @@ fn pintar_abierta(
         l.texto_con(fuente, &clock_str(&d.reloj24), rect(e.x(320.0), e.y(8.0), e.l(130.0), e.l(22.0)), 11.0 * s, 500, apagado, Alinear::Der);
     }
 
+    // al cambiar de pestaña el contenido entra desde el lado hacia el que se va, con un fundido corto
+    let e = Esc { ox: ox + viaje * (1.0 - entra) * 16.0 * s, ..e };
+    l.capa((entra * 1.7).min(1.0));
+    (|| {
     if pestana == "remind" { return pintar_recordatorios(l, d, extra.0, extra.1, e, rb, desp, entra); }
     if pestana == "clip" { return pintar_clips(l, d, extra.2, extra.0, extra.3, extra.4, e, rb, desp, entra); }
     if pestana == "launcher" { return pintar_lanzador(l, d, e, rb, entra); }
@@ -2368,6 +2378,8 @@ fn pintar_abierta(
     if sobre(lay.vol_area) {
         l.circulo(e.x(lay.vol.x + lay.vol.w * vf), e.y(vy), 4.0 * s, if claro { base_lyr } else { Color::rgb(255, 255, 255) });
     }
+    })();
+    l.fin_capa();
 }
 
 fn pintar(i: &mut Isla) {
@@ -2412,6 +2424,7 @@ fn pintar(i: &mut Isla) {
     let tinte = i.tinte;
     let extra = (&i.campo, i.minutos, i.clips.as_slice(), i.filtro_clip, i.copiado.filter(|c| c.1.elapsed() < Duration::from_millis(1000)).map(|c| c.0));
     let (ctl, niveles) = (&i.ctl, [i.niveles[0].valor_en(ahora), i.niveles[1].valor_en(ahora)]);
+    let viaje = i.viaje;
     let (pestana, desp, entra) = (i.pestana, i.desp.valor_en(ahora), i.pest_fade.valor_en(ahora).clamp(0.0, 1.0));
     let seek_vista = i.seek_vista;
     let vol_vista = i.vol_vista;
@@ -2459,7 +2472,9 @@ fn pintar(i: &mut Isla) {
         l.desplazar(0.0, y0);
         let flotante = orejas < 0.5;
         if ap < 0.999 {
-        l.capa((1.0 - ap).clamp(0.0, 1.0));
+        // lo de la isla cerrada se va en el primer tramo y sin bajar con el panel: se cruzaba con él
+        l.capa((1.0 - ap * 2.4).clamp(0.0, 1.0));
+        let h = if ap > 0.001 && !matches!(modo, Modo::Aviso { .. }) { h.min(medidas(&modo, d, i.forma_cerrada).1 * s) } else { h };
         match &modo {
             Modo::Reposo(txt) => {
                 let cuerpo_txt = 12.0 * s;
@@ -2687,10 +2702,10 @@ fn pintar(i: &mut Isla) {
         l.fin_capa();
         }
         if ap > 0.001 {
-            l.capa(ap);
+            l.capa(((ap - 0.12) / 0.88).clamp(0.0, 1.0));
             let s_ab = i.datos.escala_abierta;
             let ox_ab = cx - W_ABIERTO * s_ab / 2.0;
-            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton, pestana, desp, entra, ctl, niveles, extra, tonos);
+            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton, pestana, viaje, desp, entra, ctl, niveles, extra, tonos);
             l.fin_capa();
         }
         l.desplazar(0.0, 0.0);
@@ -3239,7 +3254,7 @@ pub fn crear(puerto: u16) {
             arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, vivo_prueba: None,
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
             abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
-            tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
+            tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), viaje: 0.0, forma_cerrada: Forma::Flotante, desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, aviso_de: None, silenciadas: HashMap::new(), ultimos: HashMap::new(), rafaga: 0, en_gota: false, velo: Muelle::new(1.0, 260.0, 1.0), bot_fade: Muelle::new(0.0, 160.0, 1.0), vistos: HashSet::new(), mic_antes: None, bat_antes: None, evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
@@ -3659,6 +3674,12 @@ mod pruebas {
         assert!(d.no_molestar && !d.avisos_isla && d.aviso_seg == 12.0 && d.oculta);
         let d = leer_datos(&json::leer(r#"{"fgExe":"otra.exe","appRules":[{"exe":"juego","mode":"hide"}]}"#));
         assert!(!d.no_molestar && d.avisos_isla && d.aviso_seg == 6.0 && !d.oculta);
+    }
+
+    #[test]
+    fn el_panel_mas_grande_cabe_en_la_ventana() {
+        let alto = [alto_avisos(99), CO_ALTO, LA_ALTO, RE_ALTO, CL_Y + CL_ALTO + 8.0, 336.0].into_iter().fold(0.0, f32::max);
+        assert!(W_ABIERTO * 1.6 + 2.0 * 15.0 <= VENT_W && alto * 1.6 + 60.0 <= VENT_H, "{alto}");
     }
 
     #[test]
