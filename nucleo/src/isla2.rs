@@ -179,6 +179,9 @@ struct Datos {
     server_time: f64,
     musica: Option<Musica>,
     avisos: Vec<Aviso>,
+    no_molestar: bool,
+    hora_exacta: bool,
+    avisos_ok: bool,
     eventos_top: f64,
     evento_texto: String,
     escala_abierta: f32,    // islandOpenScale / 100
@@ -203,7 +206,7 @@ struct Musica {
 }
 
 #[derive(Clone, Default, PartialEq)]
-struct Aviso { id: String, app: String, aumid: String, titulo: String, cuerpo: String, icono: String }
+struct Aviso { id: String, app: String, aumid: String, titulo: String, cuerpo: String, icono: String, hora: f64 }
 
 /// Tiempo actual del sitio del usuario (open-meteo), para el reposo «hora y clima».
 #[derive(Clone, PartialEq)]
@@ -418,13 +421,14 @@ fn leer_datos(v: &Valor) -> Datos {
     let forma_abierta = { let x = v.get("shapeOpen").texto(); if x.is_empty() { "muesca".to_string() } else { x.to_string() } };
     let stats = v.get("stats");
     let tema = tema_de(v.get("theme").texto());
-    let avisos = v.get("notifs").lista().iter().take(5).map(|n| Aviso {
+    let avisos = v.get("notifs").lista().iter().take(60).map(|n| Aviso {
         id: format!("{}-{}", match n.get("id") { Valor::Num(x) => format!("{x}"), o => o.texto().to_string() }, n.get("time").num().unwrap_or(0.0)),
         app: n.get("app").texto().to_string(),
         aumid: n.get("aumid").texto().to_string(),
         titulo: n.get("title").texto().to_string(),
         cuerpo: { let b = n.get("body").texto(); if b.is_empty() { n.get("app").texto().to_string() } else { b.to_string() } },
         icono: n.get("icon").texto().to_string(),
+        hora: n.get("time").num().unwrap_or(0.0),
     }).collect();
     let ev = v.get("events").idx(0);
     let vivo = {
@@ -487,6 +491,9 @@ fn leer_datos(v: &Valor) -> Datos {
         server_time: v.get("serverTime").num().unwrap_or(0.0),
         musica,
         avisos,
+        no_molestar: v.get("notifDnd").bool_o(false),
+        hora_exacta: v.get("notifExactTime").bool_o(false),
+        avisos_ok: v.get("notifOk").bool_o(true),
         eventos_top: ev.get("time").num().unwrap_or(0.0),
         evento_texto: ev.get("text").texto().to_string(),
         escala_abierta: (v.get("islandOpenScale").num().unwrap_or(100.0) as f32 / 100.0).clamp(0.6, 1.6),
@@ -623,6 +630,94 @@ fn layout_abierto(d: &Datos, info: InfoAbierta, letras: Option<&Letras>) -> Layo
     LayoutAbierto { h, tabs, settings, aa, tinte, prev, play, next, seek, vol_area, vol, art, badge, lyr, seek_y, bottom_y, info }
 }
 
+// ---- pestaña de avisos ----
+const AV_Y: f32 = 78.0;      // dónde empieza la lista
+const AV_PASO: f32 = 58.0;   // alto de cada fila con su hueco
+const AV_VISTAS: usize = 4;  // filas a la vista; el resto, con la rueda
+const AV_NOMOLESTAR: R = R { x: 401.0, y: 42.0, w: 24.0, h: 24.0 };
+const AV_VACIAR: R = R { x: 428.0, y: 42.0, w: 24.0, h: 24.0 };
+
+fn alto_avisos(n: usize) -> f32 { if n == 0 { 244.0 } else { AV_Y + n.min(AV_VISTAS) as f32 * AV_PASO + 8.0 } }
+fn tope_avisos(n: usize) -> f32 { n.saturating_sub(AV_VISTAS) as f32 * AV_PASO }
+/// Fila que hay bajo el ratón con la lista desplazada `desp`.
+fn aviso_en(x: f32, y: f32, desp: f32, n: usize) -> Option<usize> {
+    let alto = n.min(AV_VISTAS) as f32 * AV_PASO;
+    if !(14.0..=450.0).contains(&x) || y < AV_Y || y >= AV_Y + alto { return None; }
+    let q = y - AV_Y + desp;
+    let k = (q / AV_PASO) as usize;
+    (k < n && q - k as f32 * AV_PASO <= AV_PASO - 6.0).then_some(k)
+}
+/// «ahora», «5 min», «3 h», «2 d», o la hora exacta si así está en Ajustes.
+fn hace(hora: f64, exacta: bool, reloj24: &str) -> String {
+    let seg = (ahora_unix() - hora).max(0.0);
+    if exacta {
+        let t = unsafe { GetLocalTime() };
+        let hoy = t.wHour as i64 * 3600 + t.wMinute as i64 * 60 + t.wSecond as i64;
+        let q = (hoy - seg as i64).rem_euclid(86400);
+        return hora_str((q / 3600) as u16, (q % 3600 / 60) as u16, reloj24);
+    }
+    if seg < 60.0 { "ahora".into() } else if seg < 3600.0 { format!("{} min", (seg / 60.0) as i64) }
+    else if seg < 86400.0 { format!("{} h", (seg / 3600.0) as i64) } else { format!("{} d", (seg / 86400.0) as i64) }
+}
+
+/// Dibuja la lista de avisos de la isla abierta. `entra` (0 a 1) es el fundido al cambiar de pestaña.
+fn pintar_avisos(l: &Lienzo, d: &Datos, tonos: &HashMap<String, (Color, Option<Color>)>, e: Esc, rb: Option<(f32, f32)>, desp: f32, entra: f32) {
+    let (fuente, s, texto, apagado) = (d.fuente.as_str(), e.s, d.texto, d.apagado);
+    let n = d.avisos.len();
+    let sobre = |r: R| rb.map_or(false, |(x, y)| r.contiene(x, y));
+    let sub = if sobre(AV_NOMOLESTAR) { if d.no_molestar { "Pulsa para volver a recibir avisos en la isla".to_string() } else { "No molestar: se guardan aquí, pero no saltan".to_string() } }
+        else if sobre(AV_VACIAR) && n > 0 { "Vaciar la lista".into() }
+        else if d.no_molestar { "No molestar activado".into() }
+        else if n > 0 { format!("{n}") } else { String::new() };
+    l.texto_con(fuente, "Avisos", rect(e.x(18.0), e.y(43.0), e.l(60.0), e.l(22.0)), 14.0 * s, 700, texto, Alinear::Izq);
+    l.texto_con(fuente, &sub, rect(e.x(74.0), e.y(44.0), e.l(320.0), e.l(22.0)), 11.5 * s, 400, apagado, Alinear::Izq);
+    for (r, g, on, hay) in [(AV_NOMOLESTAR, '\u{E708}', d.no_molestar, true), (AV_VACIAR, '\u{E74D}', false, n > 0)] {
+        if !hay { continue; }
+        if on || sobre(r) { l.caja(e.r(r), 8.0 * s, if on { d.acento.alfa(0.22) } else { texto.alfa(0.08) }); }
+        l.simbolo(g, e.r(r), 12.5 * s, if on { d.acento } else if sobre(r) { texto } else { texto.alfa(0.6) });
+    }
+    if n == 0 {
+        let (t, b) = if d.avisos_ok { ("Sin avisos", "Cuando te llegue un WhatsApp, un correo o un mensaje de Discord, saldrá aquí.") }
+            else { ("Windows no deja leer los avisos", "Actívalo en Configuración → Privacidad → Notificaciones.") };
+        l.simbolo('\u{EA8F}', rect(e.x(W_ABIERTO / 2.0 - 13.0), e.y(104.0), e.l(26.0), e.l(26.0)), 22.0 * s, texto.alfa(0.6));
+        l.texto_con(fuente, t, rect(e.x(14.0), e.y(138.0), e.l(436.0), e.l(20.0)), 13.0 * s, 700, texto, Alinear::Centro);
+        l.texto_con(fuente, b, rect(e.x(14.0), e.y(159.0), e.l(436.0), e.l(18.0)), 11.0 * s, 400, apagado, Alinear::Centro);
+        return;
+    }
+    let alto = n.min(AV_VISTAS) as f32 * AV_PASO;
+    let bajo = rb.and_then(|(x, y)| aviso_en(x, y, desp, n));
+    l.recortar(rect(e.x(10.0), e.y(AV_Y), e.l(444.0), e.l(alto)));
+    let primera = (desp / AV_PASO).max(0.0) as usize;
+    for (k, a) in d.avisos.iter().enumerate().skip(primera).take(AV_VISTAS + 1) {
+        // cada fila entra un poco después que la de encima
+        let q = ((entra * 1.6 - (k - primera) as f32 * 0.15) / 1.0).clamp(0.0, 1.0);
+        let y = AV_Y + k as f32 * AV_PASO - desp + 8.0 * (1.0 - q);
+        let c = marca(&a.app).map(|c| c.0).or_else(|| tonos.get(&a.icono).map(|c| c.0)).unwrap_or(d.acento);
+        l.caja(e.r(R { x: 14.0, y, w: 436.0, h: AV_PASO - 6.0 }), 14.0 * s, texto.alfa(if bajo == Some(k) { 0.10 } else { 0.05 } * q));
+        let caja = e.r(R { x: 24.0, y: y + 10.0, w: 32.0, h: 32.0 });
+        if let Some(b) = l.imagen_guardada(&format!("icono:{}", a.icono)) { l.imagen(&b, caja, q); }
+        else {
+            l.caja(caja, 9.0 * s, c.alfa(0.22 * q));
+            let ini: String = a.app.chars().filter(|c| c.is_alphanumeric()).take(2).collect::<String>().to_uppercase();
+            l.texto_con(fuente, &ini, caja, 12.0 * s, 800, c.alfa(q), Alinear::Centro);
+        }
+        let t = hace(a.hora, d.hora_exacta, &d.reloj24);
+        let dcha = if a.app.is_empty() || a.app == a.titulo { t } else { format!("{} · {t}", a.app) };
+        let an = (l.medir_con(fuente, &dcha, 11.0 * s, 400) / s + 2.0).min(170.0);
+        l.texto_con(fuente, &dcha, rect(e.x(440.0 - an), e.y(y + 9.0), e.l(an), e.l(17.0)), 11.0 * s, 400, apagado.alfa(q), Alinear::Der);
+        let titulo = if a.titulo.is_empty() { &a.app } else { &a.titulo };
+        l.texto_con(fuente, titulo, rect(e.x(68.0), e.y(y + 8.0), e.l(362.0 - an), e.l(18.0)), 13.5 * s, 650, texto.alfa(q), Alinear::Izq);
+        let cuerpo = a.cuerpo.split_whitespace().collect::<Vec<_>>().join(" ");
+        l.texto_con(fuente, &cuerpo, rect(e.x(68.0), e.y(y + 26.0), e.l(372.0), e.l(17.0)), 12.5 * s, 400, texto.alfa(0.72 * q), Alinear::Izq);
+    }
+    l.fin_recorte();
+    let tope = tope_avisos(n);
+    if tope > 0.0 {
+        let hb = (alto * alto / (alto + tope)).max(24.0);
+        l.caja(e.r(R { x: 455.0, y: AV_Y + (alto - 6.0 - hb) * (desp / tope).clamp(0.0, 1.0), w: 3.0, h: hb }), 1.5 * s, texto.alfa(0.28));
+    }
+}
+
 /// Pasa el ratón (DIPs de la ventana) a coordenadas lógicas de la isla abierta.
 fn raton_a_base(x: f32, y: f32, ox: f32, oy: f32, s: f32) -> (f32, f32) { ((x - ox) / s, (y - oy) / s) }
 
@@ -675,6 +770,9 @@ struct Isla {
     monitor: MonitorDestino,
     prueba_cancion: Option<PruebaCancion>,
     abierto: bool,
+    pestana: &'static str, // «music» o «notifs»: las que dibuja Rust
+    pest_fade: Muelle,
+    desp: Muelle,           // desplazamiento de la lista de avisos
     apertura: Muelle,     // 0 = compacta, 1 = isla abierta (pestaña de música)
     arrastre: Option<Arrastre>,
     seek_vista: Option<f32>, // 0..1 mientras se arrastra la barra o hasta que llega el estado
@@ -717,11 +815,14 @@ fn sistema_24h() -> bool {
 /// La hora como `clockStr` de la isla HTML: "20:05" o "08:05 p. m.".
 pub(crate) fn clock_str(reloj24: &str) -> String {
     let t = unsafe { GetLocalTime() };
+    hora_str(t.wHour, t.wMinute, reloj24)
+}
+fn hora_str(hora: u16, minuto: u16, reloj24: &str) -> String {
     let es24 = match reloj24 { "24" => true, "12" => false, _ => sistema_24h() };
-    if es24 { format!("{:02}:{:02}", t.wHour, t.wMinute) }
+    if es24 { format!("{:02}:{:02}", hora, minuto) }
     else {
-        let h12 = if t.wHour % 12 == 0 { 12 } else { t.wHour % 12 };
-        format!("{:02}:{:02} {}", h12, t.wMinute, if t.wHour < 12 { "a. m." } else { "p. m." })
+        let h12 = if hora % 12 == 0 { 12 } else { hora % 12 };
+        format!("{:02}:{:02} {}", h12, minuto, if hora < 12 { "a. m." } else { "p. m." })
     }
 }
 
@@ -826,6 +927,7 @@ impl Isla {
     /// Estado de la pestaña de música abierta: si hay canción, si la letra va sincronizada y si
     /// se enseña el panel de letra (o el reproductor sin letra).
     fn info_abierta(&mut self) -> InfoAbierta {
+        if self.pestana != "music" { return InfoAbierta::default(); }
         if let Some(pc) = &self.prueba_cancion {
             let pos = pc.inicio.elapsed().as_secs_f64() % pc.total.max(1.0);
             let l = Letras { filas: pc.filas.clone(), ..Default::default() };
@@ -875,8 +977,17 @@ impl Isla {
         unsafe { let _ = KillTimer(Some(h), TEMPORIZADOR + 2); let _ = KillTimer(Some(h), TEMPORIZADOR + 3); }
         self.abierto = true;
         self.arrastre = None;
+        // quien pasa el ratón por un aviso quiere ver los avisos
+        self.poner_pestana(if matches!(self.modo, Modo::Aviso { .. }) && !self.datos.avisos.is_empty() { "notifs" } else { "music" });
         self.apertura.ir_a(1.0);
         self.actualizar(h);
+    }
+
+    fn poner_pestana(&mut self, t: &'static str) {
+        self.pestana = t;
+        self.desp.fijar(0.0);
+        self.pest_fade.fijar(0.0);
+        self.pest_fade.ir_a(1.0);
     }
 
     /// Vuelve a la isla compacta.
@@ -977,7 +1088,7 @@ impl Isla {
         let forma_abierta = if self.datos.forma_abierta == "muesca" { Forma::Muesca } else { Forma::Flotante };
         let forma = if self.abierto { forma_abierta } else { forma_compacta };
         let (w, hh, r) = if self.abierto {
-            let alto = if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
+            let alto = if self.pestana == "notifs" { alto_avisos(self.datos.avisos.len()) } else if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
             (W_ABIERTO, alto, 28.0 * self.datos.esquina)
         } else {
             let mut md = medidas(&m, &self.datos, forma_compacta);
@@ -1011,7 +1122,7 @@ impl Isla {
             self.letra_y.ir_a(0.0);
             self.desliz.fijar(0.0);
         }
-        self.solido.ir_a(if matches!(m, Modo::Aviso { .. }) && !self.abierto { 1.0 } else { 0.0 });
+        self.solido.ir_a(if if self.abierto { self.pestana == "notifs" } else { matches!(m, Modo::Aviso { .. }) } { 1.0 } else { 0.0 });
         self.modo = m;
         self.ancho.ir_a(w * s);
         self.alto.ir_a(hh * s);
@@ -1033,7 +1144,7 @@ impl Isla {
         let ahora = Instant::now();
         !(self.ancho.quieto_en(ahora) && self.alto.quieto_en(ahora) && self.radio.quieto_en(ahora) && self.fundido.quieto_en(ahora)
             && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora) && self.solido.quieto_en(ahora)
-            && self.apertura.quieto_en(ahora)
+            && self.apertura.quieto_en(ahora) && self.pest_fade.quieto_en(ahora) && self.desp.quieto_en(ahora)
             && self.letra_fade.quieto_en(ahora) && self.letra_y.quieto_en(ahora) && self.desliz.quieto_en(ahora))
             || matches!(&self.modo, Modo::Musica(m) if m.sonando)
             || self.aviso.is_some()
@@ -1165,6 +1276,7 @@ fn pintar_abierta(
     can: Option<&Musica>, letras: Option<&Letras>, pos: f64,
     seek_vista: Option<f32>, vol_vista: Option<f32>,
     ox: f32, y0: f32, s: f32, raton: Option<(f32, f32)>,
+    pestana: &str, desp: f32, entra: f32, tonos: &HashMap<String, (Color, Option<Color>)>,
 ) {
     let fuente = d.fuente.as_str();
     let texto = d.texto;
@@ -1181,7 +1293,7 @@ fn pintar_abierta(
 
     // ---- barra de pestañas ----
     for (k, g, r) in &lay.tabs {
-        let activo = *k == "music";
+        let activo = *k == pestana;
         let c = if activo { texto } else if sobre(*r) { texto.alfa(0.9) } else { texto.alfa(0.5) };
         l.simbolo(*g, e.r(*r), 13.0 * s, c);
         if activo {
@@ -1194,6 +1306,8 @@ fn pintar_abierta(
     if !lay.info.has {
         l.texto_con(fuente, &clock_str(&d.reloj24), rect(e.x(320.0), e.y(8.0), e.l(130.0), e.l(22.0)), 11.0 * s, 500, apagado, Alinear::Der);
     }
+
+    if pestana == "notifs" { return pintar_avisos(l, d, tonos, e, rb, desp, entra); }
 
     let Some(m) = can.filter(|_| lay.info.has) else {
         // ---- estado vacío ----
@@ -1432,6 +1546,7 @@ fn pintar(i: &mut Isla) {
     let raton = i.raton_en;
     let ap = i.apertura.valor_en(ahora).clamp(0.0, 1.0);
     let tinte = i.tinte;
+    let (pestana, desp, entra) = (i.pestana, i.desp.valor_en(ahora), i.pest_fade.valor_en(ahora).clamp(0.0, 1.0));
     let seek_vista = i.seek_vista;
     let vol_vista = i.vol_vista;
     let tonos = &i.tonos;
@@ -1620,7 +1735,7 @@ fn pintar(i: &mut Isla) {
             l.capa(ap);
             let s_ab = i.datos.escala_abierta;
             let ox_ab = cx - W_ABIERTO * s_ab / 2.0;
-            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton);
+            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton, pestana, desp, entra, tonos);
             l.fin_capa();
         }
         l.desplazar(0.0, 0.0);
@@ -1740,6 +1855,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     if i.arrastre.is_none() { i.seek_vista = None; i.vol_vista = None; }
                     i.sincronizar_cancion();
                     i.mirar_avisos();
+                    let tope = tope_avisos(i.datos.avisos.len());
+                    if i.desp.objetivo() > tope { i.desp.ir_a(tope); }
                     i.actualizar(h);
                 }
                 Some(LRESULT(0))
@@ -1761,6 +1878,14 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         i.arrastre = Some(Arrastre::Vol);
                         i.vol_vista = Some(((bx - lay.vol.x) / lay.vol.w).clamp(0.0, 1.0) * 100.0);
                     }
+                    despertar(h);
+                }
+                Some(LRESULT(0))
+            }
+            WM_MOUSEWHEEL => {
+                if i.abierto && i.pestana == "notifs" {
+                    let paso = ((w.0 >> 16) as i16) as f32 / 120.0 * AV_PASO * 1.5;
+                    i.desp.ir_a((i.desp.objetivo() - paso).clamp(0.0, tope_avisos(i.datos.avisos.len())));
                     despertar(h);
                 }
                 Some(LRESULT(0))
@@ -1839,10 +1964,33 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     for (k, _, r) in &lay.tabs { if r.contiene(bx, by) { tab_clic = Some(*k); } }
                     if lay.settings.contiene(bx, by) { tab_clic = Some("settings"); }
                     if let Some(t) = tab_clic {
-                        if t != "music" {
+                        if t == "music" || t == "notifs" {
+                            if t != i.pestana { i.poner_pestana(t); i.actualizar(h); }
+                        } else {
                             // las demás pestañas las sigue abriendo Electron (isla HTML)
                             pedir_abrir_tab(t);
                             if t == "settings" { i.cerrar(h); }
+                        }
+                        return Some(LRESULT(0));
+                    }
+                    if i.pestana == "notifs" {
+                        let n = i.datos.avisos.len();
+                        if AV_NOMOLESTAR.contiene(bx, by) {
+                            i.datos.no_molestar = !i.datos.no_molestar;
+                            accion(&format!("{{\"a\":\"set\",\"key\":\"notif_dnd\",\"value\":{}}}", i.datos.no_molestar));
+                            despertar(h);
+                        } else if n > 0 && AV_VACIAR.contiene(bx, by) {
+                            i.datos.avisos.clear();
+                            i.desp.fijar(0.0);
+                            accion("DELETE /api/notifs");
+                            i.actualizar(h);
+                        } else if let Some(a) = aviso_en(bx, by, i.desp.valor(), n).and_then(|k| i.datos.avisos.get(k)).cloned() {
+                            // los de la propia Nega no tienen app que abrir
+                            if !a.aumid.is_empty() || !(a.app.is_empty() || a.app.eq_ignore_ascii_case("nega")) {
+                                accion(&format!("{{\"a\":\"open_notif\",\"app\":\"{}\",\"aumid\":\"{}\",\"title\":\"{}\",\"body\":\"{}\"}}",
+                                    escapar_json(&a.app), escapar_json(&a.aumid), escapar_json(&a.titulo), escapar_json(&a.cuerpo)));
+                                i.cerrar(h);
+                            }
                         }
                         return Some(LRESULT(0));
                     }
@@ -1895,6 +2043,14 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         "ocultar" => { i.cedida = true; i.abierto = false; i.arrastre = None; i.apertura.fijar(0.0); i.mostrar_u_ocultar(h); }
                         "mostrar" => { i.cedida = false; i.abierto = false; i.arrastre = None; i.mostrar_u_ocultar(h); i.actualizar(h); }
                         "abrir" => { i.cedida = false; i.abrir(h); }
+                        "abrir notifs" => {
+                            i.cedida = false;
+                            i.mostrar_u_ocultar(h);
+                            i.abrir(h);
+                            if i.pestana != "notifs" { i.poner_pestana("notifs"); i.actualizar(h); }
+                            // abierta desde otro sitio (la campana de la barra): si el ratón no llega, se cierra sola
+                            if !i.raton { SetTimer(Some(h), TEMPORIZADOR + 3, 6000, None); }
+                        }
                         "cerrar" => { i.cerrar(h); }
                         o if o.starts_with("probar ") => {
                             // aviso de prueba sin pasar por el servidor: «isla probar Título|Cuerpo»
@@ -1998,7 +2154,7 @@ pub fn crear(puerto: u16) {
             arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, vivo_prueba: None,
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
             abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
-            tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
+            tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", pest_fade: Muelle::new(1.0, 120.0, 1.0), desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
@@ -2027,7 +2183,10 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
         let mut tras_accion = false;
         for a in acciones {
             if let Some(s) = ses.as_mut() {
-                let _ = s.post("/api/local/action", "Content-Type: application/json\r\n", a.as_bytes());
+                let _ = match a.strip_prefix("DELETE ") {
+                    Some(ruta) => s.envia("DELETE", ruta, "", b""),
+                    None => s.post("/api/local/action", "Content-Type: application/json\r\n", a.as_bytes()),
+                };
                 tras_accion = true;
             }
         }
@@ -2096,7 +2255,9 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
                 // sin icono propio, el de la app instalada (como la isla HTML); si no hay, insignia con iniciales
                 let mut pedir: Vec<(String, String)> = PEDIR_ICONOS.lock().unwrap().drain(..).map(|a| (a, String::new())).collect();
                 for a in d.avisos.iter_mut() {
-                    if a.icono.is_empty() { a.icono = clave_app(&a.app); pedir.push((a.app.clone(), a.aumid.clone())); }
+                    // el icono instalado va antes que el del aviso, que a veces trae mucho margen y sale diminuto
+                    let am = a.aumid.to_lowercase();
+                    if a.icono.is_empty() || (!am.is_empty() && apps.iter().any(|x| x.1 == am && !x.2.is_empty())) { a.icono = clave_app(&a.app); pedir.push((a.app.clone(), a.aumid.clone())); }
                 }
                 for (app, aumid) in pedir {
                     let k = clave_app(&app);
@@ -2165,6 +2326,22 @@ mod pruebas {
         assert_eq!(letra_en(&l, 5.0), Some(("Segunda".into(), 4.5, 9.0)));
         assert_eq!(letra_en(&l, 10.0), Some((String::new(), 9.0, 12.0)));
         assert_eq!(letra_en(&l, 99.0), Some(("Última".into(), 12.0, 16.5)));
+    }
+
+    #[test]
+    fn lista_de_avisos_filas_y_tiempos() {
+        assert_eq!(alto_avisos(0), 244.0);
+        assert_eq!(alto_avisos(9), alto_avisos(AV_VISTAS));
+        assert_eq!(tope_avisos(3), 0.0);
+        assert_eq!(aviso_en(100.0, AV_Y + 1.0, 0.0, 9), Some(0));
+        assert_eq!(aviso_en(100.0, AV_Y + 1.0, AV_PASO * 2.0, 9), Some(2));
+        assert_eq!(aviso_en(100.0, AV_Y + AV_PASO - 2.0, 0.0, 9), None); // el hueco entre filas
+        assert_eq!(aviso_en(100.0, AV_Y + AV_PASO * 1.5, 0.0, 1), None);
+        let t = ahora_unix();
+        assert_eq!(hace(t - 5.0, false, "24"), "ahora");
+        assert_eq!(hace(t - 310.0, false, "24"), "5 min");
+        assert_eq!(hace(t - 7300.0, false, "24"), "2 h");
+        assert_eq!(hora_str(0, 5, "12"), "12:05 a. m.");
     }
 
     #[test]

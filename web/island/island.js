@@ -675,10 +675,10 @@ function showTab(t) {
 }
 $$("#tabs button").forEach((b) => (b.onclick = (e) => {
   e.stopPropagation();
-  // la pestaña de música la dibuja Rust: se encoge esta y, al volver a la compacta, Rust la abre
-  if (RUST_ISLA && b.dataset.tab === "music" && host.rustIsla) {
+  // las pestañas de música y avisos las dibuja Rust: se encoge esta y, al volver a la compacta, Rust la abre
+  if (RUST_ISLA && (b.dataset.tab === "music" || b.dataset.tab === "notifs") && host.rustIsla) {
     setOpen(false);
-    setTimeout(() => { if (!open && host.rustIsla) host.rustIsla("abrir music"); }, 640);
+    setTimeout(() => { if (!open && host.rustIsla) host.rustIsla(`abrir ${b.dataset.tab}`); }, 640);
     return;
   }
   // el engranaje abre la ventana de Ajustes completa, como en el vídeo (en el navegador, la pestaña sencilla)

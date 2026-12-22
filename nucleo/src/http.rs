@@ -197,10 +197,12 @@ impl Sesion {
 
 /// Responde con el código de estado HTTP (0 si no se pudo hablar con el servidor).
 impl Sesion {
-pub fn post(&mut self, ruta: &str, cabeceras: &str, cuerpo: &[u8]) -> u32 {
+pub fn post(&mut self, ruta: &str, cabeceras: &str, cuerpo: &[u8]) -> u32 { self.envia("POST", ruta, cabeceras, cuerpo) }
+
+pub fn envia(&mut self, metodo: &str, ruta: &str, cabeceras: &str, cuerpo: &[u8]) -> u32 {
     unsafe {
         let conexion = self.conexion;
-        let verbo = ancho("POST");
+        let verbo = ancho(metodo);
         let ruta_w = ancho(ruta);
         let peticion = HttpOpenRequestW(
             conexion,
