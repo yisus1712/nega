@@ -149,5 +149,5 @@ Es una WebView que muestra `web/phone` servida por el PC.
 
 - Arreglado: la isla HTML fallaba en cada sondeo (`sc` sin definir en `shapeSig`; también en la 1.3.18 publicada), cuadro translúcido del menú oculto al arrancar, textos medidos al justo que salían con «…», e isla en los bordes demasiado ancha y descolocada al abrirse.
 - Instalador 4.0.0 rehecho después de estos arreglos.
-- A medias: revisar los fallos que el código se traga en las páginas web (isla, barra, Ajustes, inicio, panel, agente, móvil). El detector aún no da resultados válidos.
+- Revisados los fallos que el código se traga en las siete páginas web, con unas 650 pulsaciones contra un servidor fingido: ninguno en isla, barra, Ajustes, inicio, panel y agente; en el móvil, solo dos esperas agotadas y un permiso de copiar, ya previstos en el código.
 - Sin probar: cámara, móvil real, letras con una canción real, instalar con el instalador, Discord en el PC de un amigo, reinicio de Windows.
