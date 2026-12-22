@@ -70,7 +70,8 @@
   details.adv > summary b { color: var(--text); font-size: 12.5px; }
   details.adv > summary span { font-weight: 400; }
   details.adv .advbody { padding: 0 14px 10px; }
-  details.adv { padding: 0 4px 7px; }
+  details.adv { padding: 0 4px; }
+  details.adv[open] { padding-bottom: 12px; }
   details.adv > summary { padding-left: 10px; padding-right: 10px; }
   details.adv > .kicker { padding: 12px 9px 0; }
   details.adv > .row, details.adv > .li, details.adv > .list, details.adv > .codebox, details.adv > p { margin-left: 9px; margin-right: 9px; }
@@ -92,7 +93,7 @@
   .secfoot { display: none; align-items: center; justify-content: space-between; gap: 12px; margin: 28px 0 6px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
   .secfoot.on { display: flex; }
   .row.qhide, .li.qhide, .card.qhide { display: none; }
-  main { overflow: auto; padding: 54px 34px 44px; }
+  main { overflow: auto; scrollbar-gutter: stable; padding: 54px 34px 44px; }
   .kicker { font: 10.5px Consolas, monospace; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 24px 0 8px; }
   h1 { font-size: 28px; font-weight: 800; letter-spacing: -.02em; margin-bottom: 4px; }
   .row { display: grid; grid-template-columns: 1fr auto; gap: 24px; align-items: center; padding: 13px 0; border-bottom: 1px solid var(--line); }
@@ -231,6 +232,34 @@
   .seg button .shp { width: 28px; height: 14px; vertical-align: -3px; margin-right: 6px; }
   .seg button .shp .scr { fill: none; stroke: currentColor; stroke-opacity: .35; stroke-width: 1; }
   .seg button .shp .isl { fill: currentColor; }
+  /* filas agrupadas en tarjetas */
+  .explica { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+  .kicker { font: 600 12.5px/1.3 inherit; font-family: inherit; letter-spacing: 0; text-transform: none; color: rgba(235,238,242,.74); margin: 22px 4px 8px; }
+  main section .row { background: var(--card); border: 1px solid var(--line); border-bottom-width: 0; padding: 13px 16px; }
+  main section .row:hover { background: rgba(30,31,35,.86); }
+  main section .row:not(.row + .row) { border-top-left-radius: 14px; border-top-right-radius: 14px; }
+  main section .row:not(:has(+ .row)) { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; border-bottom-width: 1px; }
+  main section .subnav + .row, main section .explica + .row, main section .preview + .row { margin-top: 14px; }
+  .subnav { border-bottom: 0; }
+  .vacio { color: var(--muted); font-size: 12.5px; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 14px; }
+  .row.ancha { grid-template-columns: 1fr; gap: 12px; }
+  #tablist { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  main section #tablist .row { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; gap: 10px; }
+  #tablist .row b { margin: 0; font-size: 13px; }
+  .fontpick { grid-template-columns: 1fr 1fr; max-width: none; }
+  .fontpick button .nm { width: 92px; }
+  .fontpick button .sample { font-size: 14.5px; }
+  input[type="checkbox"] { appearance: none; width: 17px; height: 17px; padding: 0; margin: 0 5px 0 0; border-radius: 5px; border: 1px solid rgba(255,255,255,.28); background: #18181b; vertical-align: -4px; cursor: pointer; transition: background .15s, border-color .15s; }
+  input[type="checkbox"]:checked { border-color: #f2f3f5; background: #f2f3f5 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%230a0a0b' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 8.4 2.7 2.6L12 5.4'/%3E%3C/svg%3E") center/14px no-repeat; }
+  .seg.dibujos { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 136px); justify-content: start; gap: 10px; max-width: none; padding: 0; background: none; border: 0; border-radius: 0; }
+  .seg.dibujos button { padding: 8px 8px 9px; border-radius: 13px; border: 1px solid var(--line); background: #131316; display: grid; gap: 7px; justify-items: center; transition: border-color .15s, background .15s, transform .15s; }
+  .seg.dibujos button:hover { border-color: rgba(255,255,255,.28); color: var(--text); }
+  .seg.dibujos button:active { transform: scale(.97); }
+  .seg.dibujos button.on { background: #1f2024; color: var(--text); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .dib { width: 100%; height: auto; stroke: none; }
+  .dib .pan { fill: #1b1d26; stroke: rgba(255,255,255,.09); stroke-width: 1; }
+  .dib .f { fill: #050506; stroke: rgba(255,255,255,.22); stroke-width: 1; }
+  .dib .t { fill: #f2f3f5; } .dib .ac { fill: #ff9f6b; }
   section { display: none; }
   section.on { display: block; animation: in .2s ease; }
   @keyframes in { from { opacity: 0; transform: translateY(4px); } }
@@ -249,8 +278,10 @@
     <div class="results hidden" id="qres"></div>
     <button class="navitem" data-g="general" type="button" aria-label="General"><span class="nvi"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></span><span class="nvt"><b>General</b><small>Arranque, hora y carpetas</small></span></button>
     <button class="navitem" data-g="aspecto" type="button" aria-label="Aspecto"><span class="nvi"><svg viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 0 0 0 20c1 0 1.5-.7 1.5-1.5 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.8.7-1.5 1.5-1.5H16a6 6 0 0 0 6-6c0-5-4.5-8.8-10-8.8z"/></svg></span><span class="nvt"><b>Aspecto</b><small>Tema, cristal y letras</small></span></button>
-    <button class="navitem" data-g="isla" type="button" aria-label="Isla"><span class="nvi"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="8" y="4" width="8" height="3" rx="1.5" class="fill"/></svg></span><span class="nvt"><b>Isla</b><small>Forma, música y avisos</small></span></button>
-    <button class="navitem" data-g="barra" type="button" aria-label="Barra y escritorio"><span class="nvi"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 15h18"/></svg></span><span class="nvt"><b>Barra y escritorio</b><small>Dock, bandeja y atajos</small></span></button>
+    <button class="navitem" data-g="isla" type="button" aria-label="Isla"><span class="nvi"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="8" y="4" width="8" height="3" rx="1.5" class="fill"/></svg></span><span class="nvt"><b>Isla</b><small>Forma, tamaño y pestañas</small></span></button>
+    <button class="navitem" data-g="avisos" type="button" aria-label="Avisos"><span class="nvi"><svg viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9M10 20.5a2.2 2.2 0 0 0 4 0"/></svg></span><span class="nvt"><b>Avisos</b><small>Estilo, duración y silencio</small></span></button>
+    <button class="navitem" data-g="musica" type="button" aria-label="Música"><span class="nvi"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg></span><span class="nvt"><b>Música</b><small>Reproductor y letras</small></span></button>
+    <button class="navitem" data-g="barra" type="button" aria-label="Barra y escritorio"><span class="nvi"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 15h18"/></svg></span><span class="nvt"><b>Barra y escritorio</b><small>Iconos, bandeja y atajos</small></span></button>
     <button class="navitem" data-g="movil" type="button" aria-label="Móvil"><span class="nvi"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg></span><span class="nvt"><b>Móvil</b><small>Vincular y cámara</small></span></button>
     <button class="navitem" data-g="sistema" type="button" aria-label="Sistema"><span class="nvi"><svg viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></svg></span><span class="nvt"><b>Sistema</b><small>OBS, juegos y agentes</small></span></button>
     <span style="flex:1"></span>
@@ -335,10 +366,8 @@
       <div class="row"><div><b>Velocidad de animación</b><p>Qué tan rápido se abren, cierran y cambian de forma la isla y la barra.</p></div><div class="seg" data-k="anim_speed"><button data-v="relaxed">Relajado</button><button data-v="normal">Normal</button><button data-v="fast">Rápido</button></div></div>
       <div class="row"><div><b>Desplazamiento invertido en la isla</b><p>Invierte la rueda en pestañas, listas y volumen dentro de la isla.</p></div><button class="sw" data-k="invert_scroll"></button></div>
       <div class="kicker">HUD y privacidad</div>
-      <div class="row"><div><b>Brillo</b><p>Mostrar los cambios de brillo de la pantalla.</p></div><button class="sw" data-k="hud_brightness"></button></div>
       <div class="row"><div><b>Batería</b><p>Cargando, desconectado y batería baja.</p></div><button class="sw" data-k="hud_battery"></button></div>
       <div class="row"><div><b>Dispositivos Bluetooth</b><p>Conexión y desconexión, con nivel de batería cuando el dispositivo lo informa.</p></div><button class="sw" data-k="hud_bluetooth"></button></div>
-      <div class="row"><div><b>Bloq Mayús y Bloq Num</b><p>Muestra cuándo se activa o desactiva Bloq Mayús, Bloq Num o Bloq Despl.</p></div><button class="sw" data-k="hud_caps_num"></button></div>
       <div class="row"><div><b>Descargas en vivo</b><p>Muestra los archivos que llegan a tu carpeta Descargas y un aviso cuando terminan.</p></div><button class="sw" data-k="live_downloads"></button></div>
       <div class="row"><div><b>Ocultar en capturas y grabaciones</b><p>Tú sigues viendo la isla; las capturas de pantalla, OBS y pantallas compartidas no.</p></div><button class="sw" data-k="hide_in_capture"></button></div>
       <div class="kicker">Música y reproductor</div>
@@ -355,23 +384,21 @@
 
     <section data-s="dock">
       <div class="kicker">Configuración</div><h1>Barra y ventanas</h1>
-      <div class="row"><div><b>Usar la barra de Nega</b><p>Esconde la barra de Windows y usa el dock de Nega.</p></div><button class="sw" data-k="dock"></button></div>
-      <div class="row"><div><b>Ocultar la barra de Windows aunque no uses el dock</b><p>Mantiene oculta la barra clásica de Windows incluso con el dock de Nega apagado.</p></div><button class="sw" data-k="hide_taskbar_only"></button></div>
-      <div class="row"><div><b>Posición en pantalla</b><p>Borde donde se coloca el dock de Nega.</p></div><div class="seg" data-k="dock_pos"><button data-v="abajo">Abajo</button><button data-v="izquierda">Izquierda</button><button data-v="derecha">Derecha</button></div></div>
+      <div class="row"><div><b>Usar la barra de Nega</b><p>Sustituye a la barra de Windows.</p></div><button class="sw" data-k="dock"></button></div>
+      <div class="row"><div><b>Ocultar la barra de Windows aunque no uses la de Nega</b><p>Te quedas sin ninguna barra: útil si solo quieres la isla.</p></div><button class="sw" data-k="hide_taskbar_only"></button></div>
+      <div class="row"><div><b>Posición en pantalla</b><p>En qué borde se pone.</p></div><div class="seg" data-k="dock_pos"><button data-v="abajo">Abajo</button><button data-v="izquierda">Izquierda</button><button data-v="derecha">Derecha</button></div></div>
       <div class="row"><div><b>Estilo</b><p>Muesca curva abajo, Isla flotante o Integrada de lado a lado.</p></div><div class="seg" data-k="dock_style"><button data-v="muesca">Muesca</button><button data-v="isla">Isla</button><button data-v="integrada">Integrada</button></div></div>
-      <div class="row"><div><b>Opacidad de la barra</b><p>Controla qué tan transparente o sólida es la barra (100% sólido).</p></div><div class="rng"><input type="range" id="dop" min="20" max="100"><span class="mono" id="dopv"></span></div></div>
+      <div class="row"><div><b>Opacidad de la barra</b><p>Al 100 % es sólida.</p></div><div class="rng"><input type="range" id="dop" min="20" max="100"><span class="mono" id="dopv"></span></div></div>
       <div class="row"><div><b>Barra con ventanas maximizadas</b><p>«Al maximizar» oculta la barra en el monitor con una ventana maximizada, y la ventana ocupa toda la pantalla. «Siempre oculta» la esconde en todos. «Siempre visible» la deja siempre encima.</p></div><div class="seg" data-k="dock_autohide_mode"><button data-v="max">Al maximizar</button><button data-v="always">Siempre oculta</button><button data-v="off">Siempre visible</button></div></div>
-      <div class="row"><div><b>Poner la barra de tareas debajo de las ventanas</b><p>Mantiene el dock detrás de las ventanas normales.</p></div><button class="sw" data-k="dock_below"></button></div>
+      <div class="row"><div><b>Barra detrás de las ventanas</b><p>Las ventanas normales la tapan.</p></div><button class="sw" data-k="dock_below"></button></div>
       <div class="row"><div><b>Registro de la barra (diagnóstico)</b><p>Apunta en datos/taskbar-trace.log cada vez que la barra de Windows intenta asomarse, con la app en primer plano. Apágalo al terminar.</p></div><button class="sw" data-k="taskbar_trace"></button></div>
-      <div class="row"><div><b>Ocultar barra clásica cuando está en un lateral</b><p>Oculta la barra de Windows también si pones el dock a izquierda o derecha.</p></div><button class="sw" data-k="hide_taskbar_side"></button></div>
-      <div class="row"><div><b>Tecla Windows + número abre apps</b><p>Pulsa Win+1..9 para abrir o enfocar los iconos de tu barra.</p></div><button class="sw" data-k="win_num_keys"></button></div>
       <div class="row"><div><b>Botón de inicio</b><p>Qué menú abre el logo de la barra.</p></div><div class="seg" data-k="start_menu"><button data-v="nega">Menú de Nega</button><button data-v="windows">Menú de Windows</button></div></div>
       <div class="row"><div><b>Efecto lupa en iconos</b><p>Amplía los iconos de aplicaciones al pasar el ratón (100% = solo borde).</p></div><button class="sw" data-k="dock_magnify"></button></div>
       <div class="row"><div><b>Intensidad de lupa (iconos)</b><p>Cuánto crecen los iconos (100%–190%).</p></div><div class="rng"><input type="range" id="dmag" min="100" max="190"><span class="mono" id="dmagv"></span></div></div>
       <div class="row"><div><b>Onda del borde en toda la barra</b><p>Extiende la elevación curva superior por toda la barra de tareas (de Inicio al reloj).</p></div><button class="sw" data-k="dock_wave_all"></button></div>
       <div class="row"><div><b>Altura de la onda del borde</b><p>Cuánto sube el contorno superior de la barra al pasar el cursor (0–36 px).</p></div><div class="rng"><input type="range" id="dwh" min="0" max="36"><span class="mono" id="dwhv"></span></div></div>
       <div class="row"><div><b>Radio de la onda del borde</b><p>Anchura del arco que forma el borde de la barra (40–260 px).</p></div><div class="rng"><input type="range" id="dwr" min="40" max="260"><span class="mono" id="dwrv"></span></div></div>
-      <div class="row"><div><b>Tamaño del dock</b><p>Escala general de la barra.</p></div><div class="rng"><input type="range" id="dsize" min="80" max="125"><span class="mono" id="dsizev"></span></div></div>
+      <div class="row"><div><b>Tamaño de la barra</b><p>Agranda o encoge todo a la vez.</p></div><div class="rng"><input type="range" id="dsize" min="80" max="125"><span class="mono" id="dsizev"></span></div></div>
       <div class="row"><div><b>Mostrar en todas las pantallas</b><p>Crea barras en todos los monitores.</p></div><button class="sw" data-k="dock_all_screens"></button></div>
       <div class="row"><div><b>Separar ventanas por pantalla</b><p>En multimonitor, cada barra muestra solo las ventanas de su pantalla.</p></div><button class="sw" data-k="apps_per_screen"></button></div>
       <div class="row"><div><b>Miniaturas de ventanas</b><p>Vista previa al posar el cursor sobre un icono.</p></div><button class="sw" data-k="dock_previews"></button></div>
@@ -384,7 +411,7 @@
       <div class="row"><div><b>Receptor de iconos en Rust</b><p>Lee los iconos y sus nombres con el núcleo nuevo (más ligero). Apágalo para volver al receptor anterior.</p></div><button class="sw" data-k="bandeja_rust"></button></div>
       <div class="row"><div><b>Menú de Inicio nativo (Rust)</b><p>Abre al instante y gasta unos 4 MB en vez de más de 100. Apágalo para volver al menú anterior. Se aplica al reiniciar Nega.</p></div><button class="sw" data-k="menu_rust"></button></div>
       <div class="row"><div><b>Barra de tareas nativa (Rust)</b><p>Más ligera y fluida. De momento, solo con la barra abajo. Apágalo para volver a la barra anterior. Se aplica al reiniciar Nega.</p></div><button class="sw" data-k="dock_rust"></button></div>
-      <div class="row"><div><b>Isla nativa (Rust)</b><p>La isla cerrada la dibuja el núcleo nuevo; al abrirla sigue siendo la de siempre. Se aplica al reiniciar Nega.</p></div><button class="sw" data-k="island_rust"></button></div>
+      <div class="row"><div><b>Isla nativa (Rust)</b><p>Más ligera y fluida. Apágalo para volver a la isla anterior. Se aplica al reiniciar Nega.</p></div><button class="sw" data-k="island_rust"></button></div>
       <div class="row"><div><b>Iconos que ocultaste manualmente</b><p id="trayhidp">Ninguno oculto.</p></div><button class="btn" id="trayrestore">Restaurar ocultos</button></div>
       <div class="row"><div><b>Iconos individuales de la bandeja</b><p>Elige cuáles quieres ocultar o mostrar en ^.</p></div></div>
       <div class="list" id="traylist"></div>
@@ -396,15 +423,15 @@
     <section data-s="tabs">
       <div class="kicker">Configuración</div><h1>Contenido y avisos</h1>
       <div class="kicker">Notificaciones</div>
-      <div class="row"><div><b>Avisos de Windows en la isla</b><p>Muestra toast emergentes en la isla (incluso con ventanas maximizadas).</p></div><button class="sw" data-k="notif_island"></button></div>
+      <div class="row"><div><b>Avisos de Windows en la isla</b><p>Lo que te avisan tus apps aparece en la isla, también con ventanas maximizadas.</p></div><button class="sw" data-k="notif_island"></button></div>
       <div class="row"><div><b>No molestar</b><p>Los avisos se guardan en la lista pero no saltan en la isla.</p></div><button class="sw" data-k="notif_dnd"></button></div>
       <div class="row"><div><b>Estilo de los avisos</b><p>Limpia enseña app, título y mensaje. Gota es una sola línea que crece al pasar el ratón.</p></div><div class="seg" data-k="notif_style"><button data-v="limpia">Limpia</button><button data-v="gota">Gota</button></div></div>
       <div class="row"><div><b>Apps silenciadas</b><p>Si una app te manda varios avisos seguidos, la isla te deja silenciarla un rato. Aquí puedes volver a activarla.</p></div></div>
       <div class="list" id="mutelist"></div>
       <div class="row"><div><b>Hora exacta en los avisos</b><p>Muestra 14:32 en vez de "hace 5 min".</p></div><button class="sw" data-k="notif_exact_time"></button></div>
-      <div class="row"><div><b>Aviso de Bloq Mayús y Bloq Num</b><p>Un aviso pequeño y sin color en la isla cada vez que activas o desactivas esas teclas. Apagado por defecto.</p></div><button class="sw" data-k="notify_locks"></button></div>
-      <div class="row"><div><b>Duración de las notificaciones</b><p>Segundos visible en la isla.</p></div><div class="rng"><input type="range" id="ndur" min="2" max="15"><span class="mono" id="ndurv"></span></div></div>
-      <div class="row"><div><b>Modo notificaciones largas (10 s)</b><p>Atajo rápido para mantener los avisos más tiempo en pantalla.</p></div><button class="sw" data-k="long_notifs"></button></div>
+      <div class="row"><div><b>Bloq Mayús y Bloq Num</b><p>Un aviso pequeño cada vez que activas o desactivas esas teclas.</p></div><button class="sw" data-k="notify_locks"></button></div>
+      <div class="row"><div><b>Cuánto dura cada aviso</b><p>Segundos que se queda en la isla.</p></div><div class="rng"><input type="range" id="ndur" min="2" max="15"><span class="mono" id="ndurv"></span></div></div>
+      <div class="row"><div><b>Avisos largos</b><p>Los deja 10 segundos en pantalla.</p></div><button class="sw" data-k="long_notifs"></button></div>
       <div class="row"><div><b>Probar notificación</b><p>Envía un aviso de ejemplo a la isla para comprobar el tamaño, el icono y la legibilidad.</p></div><button class="btn light" id="test-notif">Probar notificación</button></div>
       <div class="kicker">Portapapeles</div>
       <div class="row"><div><b>Diseño en la isla</b><p>Tarjetas amplias o lista compacta.</p></div><div class="seg" data-k="clip_layout"><button data-v="tarjetas">Tarjetas</button><button data-v="lista">Lista</button></div></div>
@@ -651,21 +678,24 @@ const unchanged = (k, val) => {
 const GROUPS = {
   general: ["general"],
   aspecto: ["look", "a11y"],
-  isla: ["island", "isla-comportamiento", "isla-musica", "isla-avisos", "isla-contenido"],
-  barra: ["dock", "keys"],
+  isla: ["island", "isla-comportamiento", "isla-contenido", "isla-portapapeles"],
+  avisos: ["isla-avisos", "isla-hud"],
+  musica: ["isla-musica"],
+  barra: ["dock", "barra-efectos", "barra-bandeja", "keys"],
   movil: ["phone"],
   sistema: ["calls", "streaming", "games", "agents", "tools"],
 };
 const GROUP_ALIASES = { inicio: "general", apariencia: "aspecto" };
 const SECTION_ALIASES = { tabs: "isla-avisos", widgets: "isla-contenido", utilidades: "tools" };
 const GROUP_LABELS = {
-  general: "General", aspecto: "Aspecto", isla: "Isla",
+  general: "General", aspecto: "Aspecto", isla: "Isla", avisos: "Avisos", musica: "Música",
   barra: "Barra y escritorio", movil: "Móvil", sistema: "Sistema",
 };
 const SUB_LABELS = {
   general: "Básico", look: "Apariencia", a11y: "Accesibilidad",
   island: "Forma", "isla-comportamiento": "Comportamiento",
-  "isla-musica": "Música", "isla-avisos": "Avisos", "isla-contenido": "Contenido",
+  "isla-musica": "Música", "isla-avisos": "De tus apps", "isla-hud": "Del PC", "isla-contenido": "Contenido", "isla-portapapeles": "Portapapeles y estante",
+  "barra-efectos": "Iconos y efectos", "barra-bandeja": "Bandeja",
   dock: "Barra", keys: "Atajos", phone: "Vincular",
   calls: "Llamadas", streaming: "Directos", games: "Juegos",
   agents: "Agentes", tools: "Herramientas",
@@ -711,17 +741,15 @@ function renderGroupSubnav(group, chosen) {
     b.onclick = () => go(s);
     nav.append(b);
   });
-  h1.after(nav);
+  (sec.querySelector(".explica") || h1).after(nav);
 }
 const ADV_KICKERS = {
   look: ["Liquid Glass y luz de contorno"],
-  "isla-avisos": ["HUD y privacidad"],
   "isla-contenido": ["Configuración de widgets"],
-  dock: ["Área de notificación (^)", "Apps fijadas"],
   games: ["Reglas por aplicación"],
   streaming: ["Conexión avanzada"],
   agents: ["Conectores locales (Hooks automáticos)", "Agentes personalizados (Orca, scripts, CLI)", "Sesiones detectadas ahora"],
-  tools: ["Avanzado"],
+  tools: ["Motor de Nega", "Avanzado"],
   phone: ["Wake-on-LAN y Alexa"],
 };
 function setupAdvanced() {
@@ -791,18 +819,13 @@ function splitIslandSettings() {
   );
   const widgetNodes = [...widgets.children].filter((el) => el.tagName !== "H1" && !(el.classList?.contains("kicker") && el.textContent.trim() === "Configuración"));
   content.append(...widgetNodes);
-  const tools = document.querySelector('section[data-s="tools"]');
-  if (tools) {
-    const utilitiesKicker = document.createElement("div");
-    utilitiesKicker.className = "kicker";
-    utilitiesKicker.textContent = "Utilidades";
-    tools.append(
-      utilitiesKicker,
-      ...takeSettingsGroup(tabs, "Portapapeles"),
-      ...takeSettingsGroup(tabs, "Fragmentos rápidos (Snippets)"),
-      ...takeSettingsGroup(tabs, "Estante"),
-    );
-  }
+  const clip = makeSettingsSection("isla-portapapeles", "Portapapeles y estante");
+  main.append(clip);
+  clip.append(
+    ...takeSettingsGroup(tabs, "Portapapeles"),
+    ...takeSettingsGroup(tabs, "Fragmentos rápidos (Snippets)"),
+    ...takeSettingsGroup(tabs, "Estante"),
+  );
   tabs.remove();
   widgets.remove();
 }
@@ -841,8 +864,8 @@ function go(key) {
   renderGroupSubnav(group, chosen);
   // vista previa en vivo de la isla arriba de los apartados que la cambian (como en el vídeo)
   const pvBox = document.querySelector(".preview");
-  if (pvBox && ["general", "a11y", "look", "island"].includes(chosen)) {
-    if (one && pvBox.parentElement !== one) one.prepend(pvBox);
+  if (pvBox && ["a11y", "look", "island", "isla-comportamiento"].includes(chosen)) {
+    if (one) (one.querySelector(".subnav") || one.querySelector(".explica") || one.querySelector("h1"))?.after(pvBox);
     pvBox.style.display = "";
   } else if (pvBox) pvBox.style.display = "none";
   localStorage.setItem("aj.s", isGroup ? group : chosen);
@@ -1297,7 +1320,7 @@ const widgetPreview = (id) => {
       const d = new Date(t * 1000), h = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       return d.toDateString() === new Date().toDateString() ? `hasta las ${h}` : `hasta el ${d.toLocaleDateString([], { weekday: "long" })} a las ${h}`;
     };
-    $("#mutelist").innerHTML = callados.map(([app, t], i) => `<div class="li"><span class="g"><b>${esc(app)}</b> ${hasta(t)}</span><button class="btn light" data-unmute="${i}">Volver a avisar</button></div>`).join("") || '<p class="mono">Ninguna app silenciada.</p>';
+    $("#mutelist").innerHTML = callados.map(([app, t], i) => `<div class="li"><span class="g"><b>${esc(app)}</b> ${hasta(t)}</span><button class="btn light" data-unmute="${i}">Volver a avisar</button></div>`).join("") || '<p class="vacio">Ninguna. Si una app te manda varios avisos seguidos, la isla te ofrece callarla un rato y aparecerá aquí.</p>';
     $$("[data-unmute]").forEach((b) => (b.onclick = async () => { await act({ a: "mute_app", app: callados[+b.dataset.unmute][0], min: 0 }); load(); }));
   }
 
@@ -1432,7 +1455,7 @@ Nega.exe --shelf archivo.zip`;
 
   const hidden = S.tabsHidden || [];
   if (!unchanged("tablist", hidden)) {
-    $("#tablist").innerHTML = TABS.map(([k, t]) => `<div class="row"><div><b>${t}</b><p>Muéstrala u ocúltala en la isla.</p></div><button class="sw ${hidden.includes(k) ? "" : "on"}" data-tab="${k}"></button></div>`).join("");
+    $("#tablist").innerHTML = TABS.map(([k, t]) => `<div class="row"><b>${t}</b><button class="sw ${hidden.includes(k) ? "" : "on"}" data-tab="${k}"></button></div>`).join("");
     $$("[data-tab]").forEach((b) => (b.onclick = async () => {
       const h = new Set(S.tabsHidden || []); h.has(b.dataset.tab) ? h.delete(b.dataset.tab) : h.add(b.dataset.tab);
       await act({ a: "set", key: "tabs_hidden", value: [...h] }); load();
@@ -1885,6 +1908,123 @@ splitIslandSettings();
     });
   });
 })();
+/* Cada apartado: una frase que dice para qué sirve y sus ajustes por bloques.
+   Las filas se buscan por su clave; lo que no se nombre aquí se queda donde estaba. */
+const REPARTO = {
+  dock: ["Barra de tareas", [
+    ["", ["dock", "hide_taskbar_only", "start_menu"]],
+    ["Forma", ["dock_style", "dock_pos", "#dsize", "#dop"]],
+    ["Cuándo se ve", ["dock_autohide_mode", "dock_below"]],
+    ["Varias pantallas", ["dock_all_screens", "apps_per_screen"]],
+  ]],
+  "barra-efectos": ["Iconos y efectos", [
+    ["Iconos", ["dock_previews", "dock_badges", "dock_magnify", "#dmag"]],
+    ["Onda del borde", ["dock_wave_all", "#dwh", "#dwr"]],
+    ["Música en la barra", ["dock_media", "dock_media_style", "dock_media_title"]],
+    ["Apps fijadas", ["#pins"]],
+  ]],
+  "barra-bandeja": ["Bandeja", [
+    ["", ["dock_tray_all", "#trayrestore", "#peek"]],
+    ["Icono a icono", ["#traylist"]],
+  ]],
+  "isla-avisos": ["Avisos de tus apps", [
+    ["", ["notif_island", "notif_dnd"]],
+    ["Cómo se ven", ["notif_style", "#ndur", "long_notifs", "notif_exact_time", "#test-notif"]],
+    ["Apps silenciadas", ["#mutelist"]],
+  ]],
+  "isla-hud": ["Avisos del PC", [["", ["hud_battery", "hud_bluetooth", "notify_locks", "live_downloads"]]]],
+};
+const EXPLICA = {
+  general: "Arranque, hora y las carpetas donde Nega guarda cosas.",
+  look: "Color, tema y letra de la isla, la barra y el menú.",
+  a11y: "Para leer mejor y con menos movimiento.",
+  island: "Dónde está la isla y qué forma tiene en cada momento.",
+  "isla-comportamiento": "Cómo se abre, qué tamaño tiene y a qué velocidad se mueve.",
+  "isla-contenido": "Qué pestañas, accesos y widgets lleva dentro.",
+  "isla-portapapeles": "Qué se guarda y durante cuánto tiempo.",
+  "isla-avisos": "Cómo te llegan los mensajes y cuáles prefieres callar un rato.",
+  "isla-hud": "Avisos pequeños de batería, teclas, descargas y Bluetooth.",
+  "isla-musica": "El reproductor de la isla y las letras de las canciones.",
+  dock: "La barra de Nega: forma, sitio y cuándo se esconde.",
+  "barra-efectos": "Lo que hacen los iconos al pasar el ratón y la música de la barra.",
+  "barra-bandeja": "Los iconos pequeños que aparecen al pulsar la flechita.",
+  keys: "Combinaciones de teclas de Nega.",
+  phone: "Une el móvil con este PC.",
+};
+const _filaDe = (k) => { const el = k[0] === "#" ? $(k) : $(`section .sw[data-k="${k}"], section .seg[data-k="${k}"]`); return el && (el.closest(".row") || el); };
+const _bloque = (t) => { const k = document.createElement("div"); k.className = "kicker"; k.textContent = t; return k; };
+function repartirAjustes() {
+  const main = document.querySelector("main");
+  const dela = (sid) => document.querySelector(`section[data-s="${sid}"]`);
+  // privacidad: con el resto del comportamiento de la isla, no entre los avisos
+  const priv = _filaDe("hide_in_capture");
+  if (priv && dela("isla-comportamiento")) dela("isla-comportamiento").append(_bloque("Privacidad"), priv);
+  // interruptores de motor y diagnóstico: fuera de la vista normal
+  const motor = ["menu_rust", "dock_rust", "island_rust", "bandeja_rust", "taskbar_trace"].map(_filaDe).filter(Boolean);
+  if (dela("tools")) dela("tools").append(_bloque("Motor de Nega"), ...motor);
+  for (const [sid, [titulo, bloques]] of Object.entries(REPARTO)) {
+    let sec = dela(sid);
+    if (!sec) { sec = makeSettingsSection(sid, titulo); main.append(sec); }
+    const nodos = [];
+    for (const [t, claves] of bloques) {
+      const filas = claves.map(_filaDe).filter(Boolean);
+      if (filas.length) nodos.push(...(t ? [_bloque(t)] : []), ...filas);
+    }
+    [...sec.querySelectorAll(":scope > .kicker")].forEach((k) => k.remove());
+    sec.querySelector("h1").textContent = titulo;
+    sec.querySelector("h1").after(...nodos);
+  }
+  // filas que solo eran el título de una lista que ahora tiene su propio bloque
+  $$("section .row").forEach((f) => { if (/^(Apps silenciadas|Iconos individuales de la bandeja)$/.test(rowLabel(f)) && !f.querySelector("button,input")) f.remove(); });
+  $$("section").forEach((sec) => {
+    const h = sec.querySelector("h1"), antes = h && h.previousElementSibling;
+    if (antes && antes.classList.contains("kicker")) antes.remove();
+    const intro = h && h.nextElementSibling;
+    if (intro && intro.tagName === "P" && !intro.id) intro.className = "explica";
+    else if (h && EXPLICA[sec.dataset.s]) { const p = document.createElement("p"); p.className = "explica"; p.textContent = EXPLICA[sec.dataset.s]; h.after(p); }
+  });
+  const wtx = [...document.querySelectorAll("section[data-s='isla-contenido'] > p")].find((p) => /widgets activos/.test(p.textContent));
+  if (wtx) wtx.before(_bloque("Widgets"));
+  const pie = $("#secfoot"); if (pie) main.append(pie);
+}
+/* Opciones que se entienden mejor viéndolas: tarjetas con un dibujo en vez de solo una palabra. */
+const DIBUJOS = (() => {
+  const p = (d) => `<svg class="dib" viewBox="0 0 96 54" aria-hidden="true"><rect class="pan" x=".5" y=".5" width="95" height="53" rx="6"/>${d}</svg>`;
+  const lin = (x, y, w, o) => `<rect class="t" x="${x}" y="${y}" width="${w}" height="3" rx="1.5" opacity="${o}"/>`;
+  const pts = (x0, y, n) => Array.from({ length: n }, (_, i) => `<rect class="t" x="${x0 + i * 8}" y="${y}" width="5" height="5" rx="1.5" opacity=".75"/>`).join("");
+  const isla = (x, y, w, h) => p(`<rect class="f" x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(w, h) / 2}"/>`);
+  return {
+    notif_style: {
+      limpia: p('<rect class="f" x="10" y="6" width="76" height="24" rx="8"/><rect class="ac" x="15" y="11" width="14" height="14" rx="4"/>' + lin(34, 13, 26, .95) + lin(34, 20, 42, .5)),
+      gota: p('<rect class="f" x="24" y="6" width="48" height="12" rx="6"/><circle class="ac" cx="31" cy="12" r="3.5"/>' + lin(38, 10.5, 27, .85)),
+    },
+    dock_style: {
+      muesca: p('<path class="f" d="M12 53.5c4 0 6-2 6-6v-3a6 6 0 0 1 6-6h48a6 6 0 0 1 6 6v3c0 4 2 6 6 6z"/>' + pts(29, 44, 5)),
+      isla: p('<rect class="f" x="18" y="35" width="60" height="13" rx="6"/>' + pts(29, 39, 5)),
+      integrada: p('<path class="f" d="M1 40h94v7.5a6 6 0 0 1-6 6H7a6 6 0 0 1-6-6z"/>' + pts(29, 44, 5)),
+    },
+    dock_pos: {
+      abajo: p('<rect class="f" x="22" y="42" width="52" height="8" rx="4"/>'),
+      izquierda: p('<rect class="f" x="4" y="9" width="8" height="36" rx="4"/>'),
+      derecha: p('<rect class="f" x="84" y="9" width="8" height="36" rx="4"/>'),
+    },
+    island_pos: {
+      izquierda: isla(5, 4, 28, 8), centro: isla(34, 4, 28, 8), derecha: isla(63, 4, 28, 8),
+      borde_izq: isla(4, 13, 8, 28), borde_der: isla(84, 13, 8, 28),
+    },
+  };
+})();
+function dibujarOpciones() {
+  for (const [k, ops] of Object.entries(DIBUJOS)) {
+    const seg = $(`.seg[data-k="${k}"]`);
+    if (!seg) continue;
+    seg.classList.add("dibujos");
+    seg.closest(".row")?.classList.add("ancha");
+    $$("button", seg).forEach((b) => { if (ops[b.dataset.v]) b.insertAdjacentHTML("afterbegin", ops[b.dataset.v]); });
+  }
+}
+repartirAjustes();
+dibujarOpciones();
 setupAdvanced();
 cleanupDuplicates();
 const _wantUpd = new URLSearchParams(location.search).get("upd");
