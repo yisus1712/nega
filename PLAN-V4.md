@@ -151,3 +151,12 @@ Es una WebView que muestra `web/phone` servida por el PC.
 - Instalador 4.0.0 rehecho después de estos arreglos.
 - Revisados los fallos que el código se traga en las siete páginas web, con unas 650 pulsaciones contra un servidor fingido: ninguno en isla, barra, Ajustes, inicio, panel y agente; en el móvil, solo dos esperas agotadas y un permiso de copiar, ya previstos en el código.
 - Sin probar: cámara, móvil real, letras con una canción real, instalar con el instalador, Discord en el PC de un amigo, reinicio de Windows.
+
+## Estado, 22-12 12:10: fluidez y memoria
+
+- Don: «va muy mal de FPS», la apertura «no es limpia» y 185 MB de RAM. Causa: `SetTimer` no baja de ~15,6 ms (su pantalla va a 144 Hz) y la región de la ventana cambiaba en cada fotograma.
+- `nucleo/src/reloj.rs`: un aviso por refresco para isla, barra y menú, con hora de fotograma alisada. Todo lo animado usa `reloj::ahora()`, `reloj::pedir` y `reloj::parar`; no volver a `SetTimer` para animar.
+- Apertura, cierre, avisos y letras rehechos (`agrandar`, `texto_barrido` y `suelto` en d2d.rs).
+- Banco: `python scripts/banco_fluidez.py [--monitor 0|1] [--solo escena,…]`. Medido dentro del núcleo: barra 144 fps, menú 141, línea fina y letra cerrada sin fotogramas perdidos. Si Don pasa el ratón por esa zona, la escena sale falseada.
+- Electron ya no tiene una página de la isla escondida: `conIslaHtml` la crea para la cámara y se cierra a los 30 s. En la copia de pruebas, 156 MB con ella y 107 sin ella (Electron más núcleo, sin el servidor).
+- Instalador rehecho a las 12:06. Falta: que Don dé permiso para reiniciar su Nega y la pruebe, medir su memoria real, probar la cámara.
