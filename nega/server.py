@@ -683,7 +683,7 @@ class Server:
                 pyw = root / "runtime" / "pythonw.exe"
                 if not pyw.is_file():
                     pyw = root / ".venv" / "Scripts" / "pythonw.exe"
-                cmd = f'"{pyw}" -m nega --sin-panel'
+                cmd = f'"{pyw}" "{root / "scripts" / "nega-arranque.pyw"}" --sin-panel'
             with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, self.RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
                 winreg.SetValueEx(k, self.RUN_NAME, 0, winreg.REG_SZ, cmd)
             # Windows puede tener el arranque desactivado desde el Administrador de tareas:

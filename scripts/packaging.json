@@ -44,7 +44,8 @@
     "isla/package.json",
     "isla/node_modules/electron/dist/electron.exe",
     "scripts/al-estante.ps1",
-    "scripts/migrate-legacy.ps1"
+    "scripts/migrate-legacy.ps1",
+    "scripts/nega-arranque.pyw"
   ],
   "runtimeRequiredFiles": [
     "runtime/python.exe",
