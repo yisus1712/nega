@@ -160,3 +160,9 @@ Es una WebView que muestra `web/phone` servida por el PC.
 - Banco: `python scripts/banco_fluidez.py [--monitor 0|1] [--solo escena,…]`. Medido dentro del núcleo: barra 144 fps, menú 141, línea fina y letra cerrada sin fotogramas perdidos. Si Don pasa el ratón por esa zona, la escena sale falseada.
 - Electron ya no tiene una página de la isla escondida: `conIslaHtml` la crea para la cámara y se cierra a los 30 s. En la copia de pruebas, 156 MB con ella y 107 sin ella (Electron más núcleo, sin el servidor).
 - Instalador rehecho a las 12:06. Falta: que Don dé permiso para reiniciar su Nega y la pruebe, medir su memoria real, probar la cámara.
+
+## Publicada la 4.0.0 (22-12, tarde)
+
+- Con el sí de Don, en GitHub: main, v4.0.0 y su instalador. Instalada por encima en su PC sin perder ajustes ni dispositivos.
+- Botones de miniatura: una app abierta antes que Nega sigue usando la barra de Windows hasta que se reabre.
+- Sin probar: cámara y móvil reales con esta versión, el orden de arranque de Nega y Discord al encender, y el PC de un amigo.
