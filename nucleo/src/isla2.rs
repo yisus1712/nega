@@ -199,6 +199,9 @@ struct Datos {
     esconder: bool,      // hideUntilHover: no se ve hasta llevar el ratón arriba
     texto_grande: f32,   // textSize
     reposo_izq: bool,    // idleAlign
+    franja: Vec<(&'static str, String, Option<f32>)>, // hudStripOn o regla «hud» de la app; vacía = apagada
+    franja_fondo: String, // hudBgStyle: ninguno | oscuro | cristal | acento
+    franja_letra: f32,   // hudFontSize
     pixeles: bool,       // visualizer: ecualizador de cuadraditos
     al_abrir: String,    // openTabMode: last | music | activity | widgets
     mic_avisa: bool,     // micHud
@@ -430,6 +433,24 @@ fn regla_de(v: &Valor) -> String {
         .map_or(String::new(), |r| r.get("mode").texto().to_string())
 }
 
+/// Las medidas elegidas en Ajustes para la franja de rendimiento.
+fn franja_de(v: &Valor) -> Vec<(&'static str, String, Option<f32>)> {
+    let st = v.get("stats");
+    let barras = v.get("hudBars").bool_o(false);
+    let n = |k: &str| st.get(k).num().filter(|x| x.is_finite());
+    let mut r = Vec::new();
+    for (clave, dato, rotulo) in [("hudCpu", "cpu", "CPU"), ("hudGpu", "gpu", "GPU"), ("hudRam", "ram", "RAM")] {
+        if !v.get(clave).bool_o(true) { continue; }
+        if let Some(p) = n(dato) { r.push((rotulo, format!("{} %", p.round()), Some(p as f32).filter(|_| barras))); }
+    }
+    let red = |b: f64| if v.get("netUnit").texto() == "Mbps" { format!("{:.1} Mb", b * 8.0 / 1e6) } else { format!("{:.1} MB", b / 1_048_576.0) }.replace('.', ",");
+    if v.get("hudNet").bool_o(false) { r.push(("↓", red(n("netDown").unwrap_or(0.0)), None)); }
+    if v.get("hudUp").bool_o(false) { r.push(("↑", red(n("netUp").unwrap_or(0.0)), None)); }
+    if v.get("hudClock").bool_o(false) { r.push(("", clock_str(v.get("clock").texto()), None)); }
+    if r.is_empty() { r.push(("CPU", format!("{} %", n("cpu").unwrap_or(0.0).round()), None)); }
+    r
+}
+
 /// Texto de un aviso, vacío si solo repite el nombre de la app o el título.
 fn cuerpo_util(cuerpo: &str, app: &str, titulo: &str) -> String {
     let b = cuerpo.trim();
@@ -505,7 +526,7 @@ fn leer_datos(v: &Valor) -> Datos {
         titulo_cerrada: v.get("closedTitle").bool_o(true),
         musica_viva: v.get("liveMusic").bool_o(true),
         regla: regla_de(v),
-        oculta: !v.get("island").bool_o(true) || (v.get("hideInFullscreen").bool_o(true) && v.get("fgFull").bool_o(false)) || regla_de(v) == "hide",
+        oculta: !v.get("island").bool_o(true) || (v.get("hideInFullscreen").bool_o(true) && v.get("fgFull").bool_o(false) && regla_de(v) != "hud") || regla_de(v) == "hide",
         retraso_abrir: v.get("openDelay").num().map(|x| x.clamp(0.0, 600.0) as u32).unwrap_or(140),
         forma_reposo: { let b = v.get("mode").texto(); let x = v.get("shapeIdle").texto(); (if x.is_empty() { if b.is_empty() { "flotante" } else { b } } else { x }).to_string() },
         forma_ventana: { let b = v.get("mode").texto(); let x = v.get("shapeWindowed").texto(); (if x.is_empty() { if b.is_empty() { "flotante" } else { b } } else { x }).to_string() },
@@ -564,6 +585,9 @@ fn leer_datos(v: &Valor) -> Datos {
         esconder: v.get("hideUntilHover").bool_o(false),
         texto_grande: match v.get("textSize").texto() { "large" => 1.08, "xlarge" => 1.13, _ => 1.0 },
         reposo_izq: v.get("idleAlign").texto() == "izquierda",
+        franja: if v.get("hudStripOn").bool_o(false) || regla_de(v) == "hud" { franja_de(v) } else { Vec::new() },
+        franja_fondo: v.get("hudBgStyle").texto().to_string(),
+        franja_letra: match v.get("hudFontSize").texto() { "pequena" => 10.5, "mediana" => 13.5, _ => 12.0 },
         pixeles: v.get("visualizer").texto() == "pixeles",
         al_abrir: v.get("openTabMode").texto().to_string(),
         mic_avisa: v.get("micHud").bool_o(true),
@@ -1254,6 +1278,8 @@ enum Modo {
     Musica(Musica),
     Aviso { titulo: String, cuerpo: String, icono: String, app: String },
     Linea(Linea),
+    /// Franja de rendimiento: (rótulo, valor, % para la barrita)
+    Franja(Vec<(&'static str, String, Option<f32>)>),
 }
 
 /// Reloj local de la canción, copia de `compactPos` de la isla HTML: entre estado y estado el
@@ -1371,11 +1397,20 @@ fn temp_fmt(c: f32, unidad: &str) -> String {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Forma { Muesca, Flotante, Fina }
 
+/// Ancho de una medida de la franja y de su valor. El hueco del valor es fijo («100 %»): así no baila.
+fn ancho_medida(l: &Lienzo, d: &Datos, (rotulo, valor, barra): &(&'static str, String, Option<f32>), s: f32) -> (f32, f32) {
+    let t = d.franja_letra * s;
+    let modelo = if rotulo.len() == 3 && rotulo.is_ascii() { "100 %".to_string() } else { valor.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect() };
+    let v = l.medir_con(&d.fuente, &modelo, t, 700) + s;
+    let r = if rotulo.is_empty() { 0.0 } else { l.medir_con(&d.fuente, rotulo, t, 500) + 5.0 * s };
+    (r + v + if barra.is_some() { 29.0 * s } else { 0.0 }, v)
+}
+
 /// La forma según lo que hay delante, como `resolveIslandShape` de la isla HTML.
 fn forma_de(d: &Datos, aviso: bool) -> Forma {
     let f = |x: &str| if x == "muesca" { Forma::Muesca } else { Forma::Flotante };
     if d.regla == "slim" { return if aviso { Forma::Flotante } else { Forma::Fina }; }
-    if d.fg_grande {
+    if d.fg_grande && d.regla != "hud" {
         if aviso { return if d.forma_max == "muesca" { Forma::Muesca } else { Forma::Flotante }; }
         if d.forma_max == "slim" { return Forma::Fina; }
         return f(&d.forma_max);
@@ -1454,6 +1489,8 @@ fn medidas(m: &Modo, d: &Datos, f: Forma) -> (f32, f32, f32) {
             "cpu" => (192.0, 30.0, 14.0 * c),
             _ => (162.0, 30.0, 14.0 * c),
         },
+        (Forma::Flotante, Modo::Franja(_)) => (280.0, 36.0, 18.0),
+        (Forma::Muesca, Modo::Franja(_)) => (280.0, 30.0, 14.0 * c),
         (Forma::Flotante, Modo::Linea(l)) => (if l.ancha { 330.0 } else { 300.0 }, 44.0, 22.0),
         (Forma::Muesca, Modo::Linea(l)) => (if l.ancha { 330.0 } else { 300.0 }, 30.0, 14.0 * c),
         (Forma::Muesca, Modo::Musica(_)) => (if d.titulo_cerrada { 250.0 } else { 144.0 }, 30.0, 14.0 * c),
@@ -1802,6 +1839,7 @@ impl Isla {
                 return Modo::Musica(m);
             }
         }
+        if !self.datos.franja.is_empty() { return Modo::Franja(self.datos.franja.clone()); }
         Modo::Reposo(self.texto_reposo())
     }
 
@@ -1879,6 +1917,9 @@ impl Isla {
             (W_ABIERTO, alto, 28.0 * self.datos.esquina)
         } else {
             let mut md = medidas(&m, &self.datos, forma_compacta);
+            if let (Modo::Franja(p), Some(l), true) = (&m, self.lienzo.as_ref(), forma_compacta != Forma::Fina) {
+                md.0 = (p.iter().map(|x| ancho_medida(l, &self.datos, x, 1.0).0 + 14.0).sum::<f32>() + 18.0).clamp(90.0, 540.0);
+            }
             if let (Modo::Aviso { titulo, cuerpo, app, .. }, Some(l)) = (&m, self.lienzo.as_ref()) {
                 let filas = parte_cuerpo(cuerpo, |t| l.medir_con(&self.datos.fuente, t, 13.0, 400) <= md.0 - 88.0).len();
                 let cab = if (app != titulo || self.rafaga > 0) && !app.is_empty() { 16.0 } else { 0.0 };
@@ -2364,6 +2405,9 @@ fn pintar(i: &mut Isla) {
     let (botones, bot) = (i.con_botones(), i.bot_fade.valor_en(ahora).clamp(0.0, 1.0));
     let (gota, rafaga) = (i.en_gota, i.rafaga);
     let velo = i.velo.valor_en(ahora).clamp(0.0, 1.0);
+    let en_franja = matches!(i.modo, Modo::Franja(_)) && i.apertura.valor_en(ahora) < 0.02;
+    let fondo_franja = i.datos.franja_fondo.clone();
+    let franja_clara = fondo_franja == "acento" && { let c = i.datos.acento; c.0 * 0.3 + c.1 * 0.59 + c.2 * 0.11 > 0.6 };
     let ap = i.apertura.valor_en(ahora).clamp(0.0, 1.0);
     let tinte = i.tinte;
     let extra = (&i.campo, i.minutos, i.clips.as_slice(), i.filtro_clip, i.copiado.filter(|c| c.1.elapsed() < Duration::from_millis(1000)).map(|c| c.0));
@@ -2385,17 +2429,25 @@ fn pintar(i: &mut Isla) {
         let tinte_fondo = if d.music_tint_on && info_ab.has && ap > 0.001 { tinte.unwrap_or(TINTE_DEFECTO) } else { tema };
         let base0 = tema.mezcla(tinte_fondo, 0.42 * ap);
         let base1 = tema.mezcla(tinte_fondo, 0.22 * ap);
-        if cristal {
+        if en_franja && fondo_franja == "ninguno" {
+            l.rellenar(&g, Color::rgb(0, 0, 0).alfa(0.004)); // solo los números
+        } else if en_franja && fondo_franja == "acento" {
+            l.rellenar(&g, acento.alfa(0.92));
+        } else if en_franja && fondo_franja == "cristal" {
+            l.rellenar(&g, base0.alfa(0.34));
+        } else if cristal {
             l.rellenar_lineal(&g, izq0, y0, der0, y0 + h, &[(0.0, base0.alfa(opac)), (1.0, base1.alfa((opac - 0.04).max(0.18)))]);
         } else {
             l.rellenar(&g, base0);
         }
         // borde de cristal y reflejo que sigue al ratón (los valores de syncLightGradient)
+        let sin_borde = en_franja && fondo_franja == "ninguno";
         let k = brillo;
         let a0 = (0.22 + inten * 0.65) * k + 0.08 * (1.0 - k);
         let a1 = (0.09 + inten * 0.28) * k + 0.07 * (1.0 - k);
         let a2 = 0.07 + inten * 0.14;
-        if cristal {
+        if sin_borde {
+        } else if cristal {
             let (mx, my) = raton.unwrap_or((-999.0, -999.0));
             l.contorno_radial(&g, mx, my, 145.0, &[(0.0, ccol.alfa(a0)), (0.55, ccol.alfa(a1)), (1.0, ccol.alfa(a2))], 1.15);
         } else {
@@ -2413,6 +2465,34 @@ fn pintar(i: &mut Isla) {
                 let cuerpo_txt = 12.0 * s;
                 if d.reposo_izq { l.texto_con(&fuente, txt, rect(izq + 16.0 * s, 0.0, w - 32.0 * s, h), cuerpo_txt, 600, texto.alfa(op * 0.95), Alinear::Izq); }
                 else { l.texto_con(&fuente, txt, rect(izq, 0.0, w, h), cuerpo_txt, 600, texto.alfa(op * 0.95), Alinear::Centro); }
+            }
+            Modo::Franja(p) => {
+                let t = d.franja_letra * s;
+                let anchos: Vec<(f32, f32)> = p.iter().map(|x| ancho_medida(l, d, x, s)).collect();
+                let total: f32 = anchos.iter().map(|a| a.0).sum::<f32>() + 14.0 * s * (p.len() as f32 - 1.0).max(0.0);
+                let mut x = cx - total / 2.0;
+                let (tx, ap) = if franja_clara { (Color::rgb(0x11, 0x13, 0x18), 0.72) } else { (texto, 0.72) };
+                // sin fondo o con cristal, una sombra fina para leerse sobre cualquier cosa
+                let sombra = !franja_clara && (fondo_franja == "ninguno" || fondo_franja == "cristal");
+                for ((rotulo, valor, barra), (total, av)) in p.iter().zip(&anchos) {
+                    let fin = x + total;
+                    if sombra {
+                        for (dx, dy) in [(0.0, 1.0), (1.0, 0.0), (-1.0, 0.0), (0.0, -1.0)] {
+                            let n = Color::rgb(0, 0, 0).alfa(op * 0.45);
+                            l.texto_con(&fuente, rotulo, rect(x + dx, dy, total - av, h), t, 500, n, Alinear::Izq);
+                            l.texto_con(&fuente, valor, rect(fin - av + dx, dy, *av, h), t, 700, n, Alinear::Der);
+                        }
+                    }
+                    if !rotulo.is_empty() { l.texto_con(&fuente, rotulo, rect(x, 0.0, total - av, h), t, 500, tx.alfa(op * ap), Alinear::Izq); }
+                    l.texto_con(&fuente, valor, rect(fin - av, 0.0, *av, h), t, 700, tx.alfa(op), Alinear::Der);
+                    if let Some(q) = barra {
+                        let (bx, bw, bh) = (fin - av - 29.0 * s, 24.0 * s, 5.0 * s);
+                        let c = if *q >= 90.0 { Color::rgb(0xff, 0x6b, 0x6b) } else if *q >= 70.0 { Color::rgb(0xff, 0xc8, 0x57) } else { Color::rgb(0x3d, 0xdc, 0x97) };
+                        l.caja(rect(bx, (h - bh) / 2.0, bw, bh), bh / 2.0, tx.alfa(op * 0.18));
+                        l.caja(rect(bx, (h - bh) / 2.0, (bw * q / 100.0).clamp(bh, bw), bh), bh / 2.0, c.alfa(op));
+                    }
+                    x = fin + 14.0 * s;
+                }
             }
             Modo::Linea(li) => {
                 let pad = 14.0 * s;
