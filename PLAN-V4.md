@@ -133,3 +133,7 @@ Es una WebView que muestra `web/phone` servida por el PC.
   - Pruebas de la barra: `NEGA_BARRA_FIJA=1` (no se esconde y admite ratón simulado con mensajes) y `NEGA_BARRA_SUBE=300`.
   - Memoria de Electron: de 6 procesos y unos 560 MB a 4 procesos y unos 340 MB (memoria de trabajo). El núcleo, 56 MB y 0,2 % de un núcleo de CPU en reposo.
   - El instalador compila el núcleo sin depender de Visual C++ y lo mete en `nega/bin`, que también viaja en la actualización automática.
+
+## Estado 22-12, 04:05 (para retomar)
+- Hecho: 7 pestañas de la isla en Rust, fuente Instrument Sans, botones en avisos, reconexión del móvil, pruebas de aguante (isla, barra, menú, servidor).
+- Falta: rehacer el instalador (scripts/build-setup.ps1 con OutputDir relativo) y guardar Nega.exe y nega/bin; pestañas de estante, widgets, teléfono y llamadas; probar con un móvil real.
