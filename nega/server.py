@@ -1886,6 +1886,8 @@ class Server:
         self._require_remote_clip(req)
         try:
             d = await req.json()
+            if not isinstance(d, dict):
+                raise ValueError
             fijar = int(d["pin"]) if "pin" in d else None
             quitar = int(d["remove"]) if "remove" in d else None
         except (ValueError, TypeError, OverflowError):
