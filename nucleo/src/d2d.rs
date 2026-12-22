@@ -98,6 +98,8 @@ pub struct Motor {
     fuentes: RefCell<HashMap<String, IDWriteFontCollection>>,
     /// Para preparar imágenes sueltas (texto que luego se desenfoca) y los efectos de desenfoque y opacidad.
     aparte: RefCell<Option<(ID2D1DeviceContext, ID2D1Effect, ID2D1Effect)>>,
+    /// Textos con emojis ya pintados, para moverlos y escalarlos sin repetir el trabajo.
+    emojis: RefCell<HashMap<u64, ID2D1Bitmap1>>,
 }
 
 thread_local! {
@@ -134,7 +136,7 @@ impl Motor {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let pincel = ctx.CreateSolidColorBrush(&Color(1.0, 1.0, 1.0, 1.0).d2d(), None)?;
-            Ok(Motor { d3d, fabrica_dxgi, ctx, dcomp, dwrite, wic, pincel, formatos: RefCell::new(HashMap::new()), imagenes: RefCell::new(HashMap::new()), medidos: RefCell::new(HashMap::new()), trazos: RefCell::new(HashMap::new()), fuentes: RefCell::new(HashMap::new()), aparte: RefCell::new(None) })
+            Ok(Motor { d3d, fabrica_dxgi, ctx, dcomp, dwrite, wic, pincel, formatos: RefCell::new(HashMap::new()), imagenes: RefCell::new(HashMap::new()), medidos: RefCell::new(HashMap::new()), trazos: RefCell::new(HashMap::new()), fuentes: RefCell::new(HashMap::new()), aparte: RefCell::new(None), emojis: RefCell::new(HashMap::new()) })
         }
     }
 }
@@ -517,7 +519,74 @@ impl Lienzo {
         if s.is_empty() || color.3 <= 0.0 { return; }
         let Some(f) = self.formato(fuente, tam, peso, alinear) else { return };
         let u: Vec<u16> = s.encode_utf16().collect();
+        // Windows vuelve a dibujar cada emoji a cada tamaño o posición nueva (unos 15 ms) y la isla iba a
+        // tirones: se pinta una vez en una imagen y luego solo se mueve y se escala
+        if con_emoji(s) && self.pintar_con_emoji(fuente, s, &u, &f, r, tam, peso, color, alinear) { return; }
         unsafe { self.m.ctx.DrawText(&u, &f, &r, self.pincel(color), self.modo_texto(), DWRITE_MEASURING_MODE_NATURAL); }
+    }
+
+    fn pintar_con_emoji(&self, fuente: &str, s: &str, u: &[u16], f: &IDWriteTextFormat, r: D2D_RECT_F, tam: f32, peso: u32, color: Color, alinear: Alinear) -> bool {
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        if w <= 0.0 || h <= 0.0 { return true; }
+        let mut m = Matrix3x2::identity();
+        unsafe { self.m.ctx.GetTransform(&mut m); }
+        let quieto = !self.suelto.get() && (m.M11 - 1.0).abs() < 1e-4;
+        // la imagen mide lo que el texto, no lo que su hueco: así vale aunque el hueco cambie en cada fotograma
+        let natural = self.medir_con(fuente, s, tam / self.tam(fuente, 1.0).max(0.01), peso);
+        let cabe = natural <= w;
+        // si no cabe, los puntos suspensivos dependen del hueco; mientras cambia, se corta por el borde
+        let corta = !cabe && self.suelto.get() && (m.M11 - 1.0).abs() < 1e-4;
+        let ancho = if cabe || corta { natural.min(2000.0) } else { w };
+        let Some(b) = self.imagen_emoji(fuente, u, f, ancho, h, tam, peso, color, if corta { Alinear::Izq } else { alinear }) else { return false };
+        let x = r.left + if !cabe { 0.0 } else { match alinear { Alinear::Izq => 0.0, Alinear::Centro => (w - ancho) / 2.0, Alinear::Der => w - ancho } };
+        let (mut x, mut y) = (x - AIRE, r.top - AIRE);
+        let e = self.escala.get();
+        if quieto {
+            // en reposo, al píxel justo: queda igual de nítido que el texto normal
+            x = ((x + m.M31) * e).round() / e - m.M31;
+            y = ((y + m.M32) * e).round() / e - m.M32;
+        }
+        let q = unsafe { b.GetSize() };
+        if corta { self.recortar(r); }
+        self.imagen(&b, D2D_RECT_F { left: x, top: y, right: x + q.width, bottom: y + q.height }, color.3);
+        if corta { self.fin_recorte(); }
+        true
+    }
+
+    fn imagen_emoji(&self, fuente: &str, u: &[u16], f: &IDWriteTextFormat, w: f32, h: f32, tam: f32, peso: u32, color: Color, alinear: Alinear) -> Option<ID2D1Bitmap1> {
+        let e = self.escala.get();
+        let clave = {
+            use std::hash::{Hash, Hasher};
+            let mut q = std::collections::hash_map::DefaultHasher::new();
+            (fuente, u, peso, alinear as u8).hash(&mut q);
+            // al medio píxel: las cuentas de la posición varían en la última cifra
+            for v in [w * 2.0, h * 2.0, tam * 100.0, e * 100.0, color.0 * 255.0, color.1 * 255.0, color.2 * 255.0] { (v.round() as i32).hash(&mut q); }
+            q.finish()
+        };
+        if let Some(b) = self.m.emojis.borrow().get(&clave) { return Some(b.clone()); }
+        let (c, ..) = self.aparte()?;
+        let ppp = 96.0 * e;
+        let b = unsafe {
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: ppp, dpiY: ppp, bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET, ..Default::default()
+            };
+            let lado = |v: f32| (((v + 2.0 * AIRE) * e).round() as u32).clamp(1, 4096);
+            let b = c.CreateBitmap(D2D_SIZE_U { width: lado(w), height: lado(h) }, None, 0, &props).ok()?;
+            let pincel = c.CreateSolidColorBrush(&Color(color.0, color.1, color.2, 1.0).d2d(), None).ok()?;
+            c.SetTarget(&b);
+            c.SetDpi(ppp, ppp);
+            c.BeginDraw();
+            c.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+            c.DrawText(u, f, &D2D_RECT_F { left: AIRE, top: AIRE, right: AIRE + w, bottom: AIRE + h }, &pincel, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
+            let ok = c.EndDraw(None, None).is_ok();
+            c.SetTarget(None);
+            ok.then_some(b)?
+        };
+        let mut mapa = self.m.emojis.borrow_mut();
+        if mapa.len() >= 48 { mapa.clear(); }
+        mapa.insert(clave, b.clone());
+        Some(b)
     }
 
     fn modo_texto(&self) -> D2D1_DRAW_TEXT_OPTIONS {
@@ -826,6 +895,11 @@ impl Lienzo {
     }
 }
 
+/// Margen de la imagen de un texto con emojis: algunos asoman un poco de su línea.
+const AIRE: f32 = 4.0;
+/// ¿Lleva emojis en color? (Los símbolos de Segoe Fluent no cuentan: son letras normales.)
+fn con_emoji(s: &str) -> bool { s.chars().any(|c| matches!(c as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0xFE0F)) }
+
 /// Un pelo más de lo que mide: con el ancho justo, el redondeo hacía que «APP» saliera «A…».
 fn holgura(w: f32) -> f32 { if w > 0.0 { w + 0.75 } else { 0.0 } }
 
@@ -1010,6 +1084,13 @@ fn color_principal(a: &[[f32; 3]]) -> [f32; 3] {
 #[cfg(test)]
 mod pruebas_fondo {
     use super::*;
+
+    #[test]
+    fn distingue_los_emojis_de_los_simbolos() {
+        assert!(con_emoji("Marta \u{1F410}") && con_emoji("\u{2764}\u{FE0F}") && con_emoji("\u{1F1EA}\u{1F1F8}"));
+        assert!(!con_emoji("Hola, ¿qué tal? «ñ» …") && !con_emoji("\u{E708}") && !con_emoji("\u{200E}a"));
+    }
+
     fn de(c: [u8; 3]) -> [u8; 4] { let v = fondo_de_pixeles([c[2], c[1], c[0], 255].repeat(60 * 60), 60, None); v[v.len() / 2..][..4].try_into().unwrap() }
 
     #[test]
