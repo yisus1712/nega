@@ -2623,14 +2623,17 @@ fn pintar(i: &mut Isla) {
                         } else {
                             desliz_m.ir_a(0.0);
                         }
-                        if sigue { l.recortar(rect(x, 0.0, ancho, h)); }
+                        let (vieja, entra) = esc.linea_vieja(22.0 * s);
+                        let recorta = sigue || vieja.is_some();
+                        if recorta { l.recortar(rect(x, 0.0, ancho, h)); }
                         let bx = x - off;
                         let w_txt = if sigue { tw + 16.0 * s } else { ancho };
                         let suave = 12.0 * s;
                         l.suelto.set(true);
-                        l.texto_barrido(&fuente, &m.letra, rect(bx, letra_dy, w_txt, h), 12.0 * s, 700, texto.alfa(op * letra_fade), 0.42, bx + frac as f32 * (tw + suave), suave);
+                        if let Some((t, dx, a, letra)) = vieja { l.texto_con(&fuente, t, rect(x + dx, 0.0, ancho, h), 12.0 * s, if letra { 700 } else { 400 }, texto.alfa(op * 0.92 * a), Alinear::Izq); }
+                        l.texto_barrido(&fuente, &m.letra, rect(bx, letra_dy, w_txt, h), 12.0 * s, 700, texto.alfa(op * letra_fade * entra), 0.42, bx + frac as f32 * (tw + suave), suave);
                         l.suelto.set(moviendo);
-                        if sigue { l.fin_recorte(); }
+                        if recorta { l.fin_recorte(); }
                     } else {
                         l.recortar(rect(x - 2.0 * s, 0.0, ancho + 4.0 * s, h));
                         esc.pintar_linea(l, 22.0 * s, |t, dx, a, letra| {

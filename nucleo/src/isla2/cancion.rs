@@ -241,6 +241,12 @@ impl Escena {
     pub fn pintar_linea(&self, l: &Lienzo, recorrido: f32, dibuja: impl FnMut(&str, f32, f32, bool)) {
         self.cruza(l, self.cambio.valor(), recorrido, self.sale.is_some().then_some(&self.linea_sale), &self.linea, dibuja);
     }
+    /// La frase de la canción anterior mientras se va (texto, desvío, opacidad, si era letra) y cuánto ha entrado la nueva.
+    pub fn linea_vieja(&self, recorrido: f32) -> (Option<(&str, f32, f32, bool)>, f32) {
+        let p = self.cambio.valor();
+        if self.sale.is_none() || p >= 0.999 { return (None, 1.0); }
+        (Some((self.linea_sale.0.as_str(), -self.dir * recorrido * p, 1.0 - tramo(p, 0.0, 0.5), self.linea_sale.1)), tramo(p, 0.3, 0.95))
+    }
     fn cruza(&self, l: &Lienzo, p: f32, recorrido: f32, viejo: Option<&(String, bool)>, nuevo: &(String, bool), mut dibuja: impl FnMut(&str, f32, f32, bool)) {
         let Some(v) = viejo.filter(|v| *v != nuevo && p < 0.999) else { dibuja(&nuevo.0, 0.0, 1.0, nuevo.1); return };
         let suelto = l.suelto.replace(true);
