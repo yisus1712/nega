@@ -1238,6 +1238,14 @@ class Server:
                 pass
         return web.json_response({"memMb": round(mem_mb, 1), "cpu": round(proc.cpu_percent(None), 1), "port": self.port})
 
+    async def local_callbtns(self, req):
+        self.local_only(req)
+        try:
+            hwnd = int(req.query.get("hwnd", "0"))
+        except ValueError:
+            raise web.HTTPBadRequest()
+        return web.json_response({"on": await asyncio.get_running_loop().run_in_executor(None, taskbar.call_buttons, hwnd)})
+
     async def local_winthumb(self, req):
         self.local_only(req)
         try:
@@ -2633,6 +2641,8 @@ class Server:
         elif a == "raisedrag":
             # la miniatura del archivo debe quedar por encima de la barra, como en Windows
             await asyncio.get_running_loop().run_in_executor(None, taskbar.raise_drag_image)
+        elif a == "callbtn":
+            await asyncio.get_running_loop().run_in_executor(None, taskbar.press_call_button, d["hwnd"], d["i"])
         elif a == "closewin":
             taskbar.close(d["hwnd"])
         elif a == "killwin":
@@ -3607,6 +3617,7 @@ class Server:
         r.add_get("/api/local/net", self.local_net)
         r.add_get("/api/local/diag", self.local_diag)
         r.add_get("/api/local/winthumb", self.local_winthumb)
+        r.add_get("/api/local/callbtns", self.local_callbtns)
         r.add_get("/api/local/trayapps", self.local_trayapps)
         r.add_get("/api/local/trayicon", self.local_trayicon)
         r.add_post("/api/local/traytap", self.local_traytap)

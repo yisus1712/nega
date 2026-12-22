@@ -43,9 +43,9 @@ static VENTANAS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 static ACTIVA: AtomicBool = AtomicBool::new(false);
 
 /// Lo que se le pide al hilo de datos.
-enum Pide { Accion(String), Leer(&'static str), Borde, Imagen(String, String), Ya }
+enum Pide { Accion(String), Llamada(i64), Leer(&'static str), Borde, Imagen(String, String), Ya }
 /// Lo que devuelve.
-enum Llega { Estado(Box<Valor>), Bandeja(Vec<Valor>, bool), Panel(&'static str, Box<Valor>), Imagen(String, Vec<u8>), Falta(String), Borde(bool) }
+enum Llega { Llamada(i64, bool), Estado(Box<Valor>), Bandeja(Vec<Valor>, bool), Panel(&'static str, Box<Valor>), Imagen(String, Vec<u8>), Falta(String), Borde(bool) }
 
 #[derive(Clone, PartialEq, Debug)]
 struct Vent { hwnd: i64, titulo: String, activa: bool }
@@ -58,7 +58,7 @@ enum Z { Inicio, App(String), Musica, PlayMusica, Tempo, Activ, Obs, Mic, Flecha
 /// Lo que hace una fila de un panel.
 #[derive(Clone, PartialEq, Debug)]
 enum Hace {
-    Accion(String), Pide(&'static str), Enfocar(i64), CerrarVentana(i64),
+    Accion(String), Pide(&'static str), Enfocar(i64), CerrarVentana(i64), Llamada(i64, usize),
     Bandeja(String), Deslizar(Desliza), Silenciar(String), Nada,
 }
 #[derive(Clone, PartialEq, Debug)]
@@ -89,7 +89,7 @@ struct Barra {
     oculta: Muelle, fundido: Muelle, globo: Muelle, /* flechita: media vuelta al abrir y saltito al pasar */ giro: Muelle, salto: Muelle, texto_globo: (String, f32), previa_en: Option<Instant>,
     gracia: Instant, borde_pedido: Instant, visible: bool, region: Vec<[i32; 4]>,
     pulsada: Option<(Z, f32, f32)>, activa_al_pulsar: bool, cancelado: bool, arrastre: Option<Arrastre>, deslizando: Option<(Desliza, R)>, vol_enviado: Instant,
-    boton_antes: bool, minuto: String, arriba_en: Instant, mini_en: Instant, lista: bool, soltar: Option<(String, Instant, bool)>,
+    boton_antes: bool, minuto: String, arriba_en: Instant, mini_en: Instant, /* botones de llamada de Discord: ventana, si hay, cuándo se miró y el recién pulsado */ llamada: (i64, bool, Instant), pulsado: Option<(usize, Instant)>, lista: bool, soltar: Option<(String, Instant, bool)>,
 }
 
 thread_local! { static B: std::cell::RefCell<HashMap<isize, Barra>> = std::cell::RefCell::new(HashMap::new()); }
@@ -98,6 +98,9 @@ fn base_exe(p: &str) -> String {
     let s = p.replace('/', "\\").to_lowercase();
     let b = s.rsplit('\\').next().unwrap_or("");
     if b.ends_with(".exe") { b.to_string() } else { String::new() }
+}
+fn es_discord(exe: &str) -> bool {
+    matches!(exe.rsplit('\\').next().unwrap_or("").to_lowercase().as_str(), "discord.exe" | "discordptb.exe" | "discordcanary.exe")
 }
 fn bn_de(a: &Valor) -> String {
     let bn = a.get("bn").texto();
@@ -633,25 +636,42 @@ impl Barra {
             Panel::Previas(c) => {
                 let a = self.apps.iter().find(|a| a.clave == *c).cloned().filter(|a| !a.vents.is_empty())?;
                 let n = a.vents.len().min(4);
-                let r = coloca(n as f32 * 222.0, 163.0);
+                let w0 = a.vents[0].hwnd;
+                if es_discord(&a.exe) && (self.llamada.0 != w0 || self.llamada.2.elapsed() > Duration::from_millis(1500)) {
+                    self.llamada = (w0, self.llamada.0 == w0 && self.llamada.1, Instant::now());
+                    self.pide(Pide::Llamada(w0));
+                }
+                let mas = if es_discord(&a.exe) && self.llamada.0 == w0 && self.llamada.1 { 38.0 } else { 0.0 };
+                let pulsado = self.pulsado.filter(|q| q.1.elapsed() < Duration::from_millis(220)).map(|q| q.0);
+                let r = coloca(n as f32 * 222.0, 163.0 + mas);
                 let ico = self.icono(&a.rutas);
                 let turno = (ahora() / 1.5) as i64;
                 let mut lista = vec![];
                 for (i, v) in a.vents.iter().take(4).enumerate() {
-                    let rc = R { x: r.x + 4.0 + i as f32 * 222.0, y: r.y + 2.0, w: 214.0, h: 157.0 };
+                    let rc = R { x: r.x + 4.0 + i as f32 * 222.0, y: r.y + 2.0, w: 214.0, h: 157.0 + mas };
                     let k = format!("mini:{}:{turno}", v.hwnd);
                     let ya = self.imagen(&k, || format!("/api/local/winthumb?hwnd={}&t={turno}", v.hwnd));
                     let mini = ya.or_else(|| (1..5).find_map(|q| self.l.imagen_guardada(&format!("mini:{}:{}", v.hwnd, turno - q))));
                     let rx = R { x: rc.x + 186.0, y: rc.y + 7.0, w: 20.0, h: 20.0 };
                     let ex = enc == Some(filas.len());
                     filas.push((rx, Hace::CerrarVentana(v.hwnd)));
+                    let mut bots = vec![];
+                    if mas > 0.0 {
+                        for b in 0..4 {
+                            let rb = R { x: rc.x + 23.0 + b as f32 * 43.0, y: rc.y + 153.0, w: 39.0, h: 30.0 };
+                            bots.push((rb, enc == Some(filas.len()), pulsado == Some(b)));
+                            filas.push((rb, Hace::Llamada(v.hwnd, b)));
+                        }
+                        // el hueco entre botones no abre la ventana sin querer
+                        filas.push((R { x: rc.x, y: rc.y + 149.0, w: rc.w, h: rc.h - 149.0 }, Hace::Nada));
+                    }
                     let ec = enc == Some(filas.len());
                     filas.push((rc, Hace::Enfocar(v.hwnd)));
-                    lista.push((rc, rx, ex, ec, v.titulo.clone(), mini));
+                    lista.push((rc, rx, ex, ec, v.titulo.clone(), mini, bots));
                 }
                 (r, Box::new(move |l, dy| {
                     l.desplazar(0.0, dy);
-                    for (rc, rx, ex, ec, tit, mini) in lista {
+                    for (rc, rx, ex, ec, tit, mini, bots) in lista {
                         l.caja(rc.d(), 14.0, if ec || ex { Color::rgba(26, 26, 30, 0.98) } else { Color::rgba(14, 14, 16, 0.97) });
                         l.borde(rc.d(), 14.0, Color::rgba(255, 255, 255, 0.12), 1.0);
                         if let Some(b) = &ico { l.imagen(b, rect(rc.x + 9.0, rc.y + 10.0, 15.0, 15.0), 1.0); }
@@ -660,13 +680,26 @@ impl Barra {
                         l.simbolo('\u{E711}', rx.d(), 10.0, if ex { Color::rgb(0xff, 0x80, 0x80) } else { gris });
                         let ri = rect(rc.x + 8.0, rc.y + 35.0, 198.0, 112.0);
                         l.caja(ri, 9.0, Color::rgb(0x18, 0x18, 0x1b));
+                        let hay_mini = mini.is_some();
                         if let Some(b) = mini {
                             let z = unsafe { b.GetSize() };
                             let k = (198.0 / z.width.max(1.0)).min(112.0 / z.height.max(1.0));
                             let (w, h) = (z.width * k, z.height * k);
                             let q = rect(ri.left + (198.0 - w) / 2.0, ri.top + (112.0 - h) / 2.0, w, h);
                             if let Some(g) = l.forma(q.left + 7.0, q.top, |s| redondo(s, q, 7.0)) { l.capa_forma(&g, 1.0); l.imagen(&b, q, 1.0); l.fin_capa(); }
-                        } else if let Some(b) = &ico { l.imagen(b, rect(ri.left + 79.0, ri.top + 36.0, 40.0, 40.0), 0.85); }
+                        }
+                        for (k, (rb, e, p)) in bots.iter().enumerate() {
+                            let colgar = k == 3;
+                            let (fondo, tinta) = match (colgar, *e || *p) {
+                                (true, true) => (ROJO, BLANCO),
+                                (true, false) => (ROJO.alfa(0.2), Color::rgb(0xff, 0x8a, 0x8a)),
+                                (false, true) => (BLANCO.alfa(if *p { 0.32 } else { 0.18 }), BLANCO),
+                                (false, false) => (BLANCO.alfa(0.09), BLANCO.alfa(0.9)),
+                            };
+                            l.caja(rb.d(), 9.0, fondo);
+                            l.simbolo(['\u{E714}', '\u{E720}', '\u{E7F6}', '\u{E778}'][k], rb.d(), 15.0, tinta);
+                        }
+                        if hay_mini {} else if let Some(b) = &ico { l.imagen(b, rect(ri.left + 79.0, ri.top + 36.0, 40.0, 40.0), 0.85); }
                     }
                     l.desplazar(0.0, 0.0);
                 }))
@@ -900,6 +933,13 @@ impl Barra {
             Hace::Accion(a) => { self.cerrar_panel(); self.pide(Pide::Accion(a)); }
             Hace::Pide(p) => { self.cerrar_panel(); println!("barra {p}"); }
             Hace::Enfocar(w) => { self.cerrar_panel(); self.acc(&format!("\"a\":\"focuswin\",\"hwnd\":{w}")); }
+            // la miniatura sigue abierta: así se puede silenciar y volver a hablar sin salir de ahí
+            Hace::Llamada(w, i) => {
+                self.pulsado = Some((i, Instant::now()));
+                self.acc(&format!("\"a\":\"callbtn\",\"hwnd\":{w},\"i\":{i}"));
+                self.llamada.2 = Instant::now() - Duration::from_millis(1000);
+                self.despierta();
+            }
             Hace::CerrarVentana(w) => { self.cerrar_panel(); self.acc(&format!("\"a\":\"closewin\",\"hwnd\":{w}")); }
             Hace::Bandeja(id) => { self.cerrar_panel(); self.clic_bandeja(&id, "left", false); }
             Hace::Silenciar(a) => { self.pide(Pide::Accion(a)); self.pide(Pide::Leer("audio_mixer")); }
@@ -988,6 +1028,7 @@ impl Barra {
                 if !self.lista { self.lista = true; self.acc("\"a\":\"diag\",\"msg\":\"barra Rust lista\""); println!("barra lista"); }
                 self.pulso();
             }
+            Llega::Llamada(w, si) => if self.llamada.0 == w { self.llamada.1 = si; },
             Llega::Bandeja(v, entera) => { if entera || !matches!(self.panel, Some((Panel::Bandeja, ..))) { self.bandeja = v; } }
             Llega::Panel("net", v) => { let cx = self.cx_de(&Z::Red); self.abrir_panel(Panel::Red(v), cx); }
             Llega::Panel(_, v) => {
@@ -1054,6 +1095,7 @@ impl Barra {
             }
         }
         if matches!(self.panel, Some((Panel::Previas(_), ..))) && self.mini_en.elapsed() > Duration::from_millis(500) { self.mini_en = ya; self.despierta(); }
+        if self.pulsado.map_or(false, |q| q.1.elapsed() >= Duration::from_millis(220)) { self.pulsado = None; self.despierta(); }
         // imágenes que fallaron: otra oportunidad cada vez más espaciada
         let mut otra = false;
         for r in self.reintento.values_mut() { if r.1.map(|q| ya >= q).unwrap_or(false) { r.1 = None; otra = true; } }
@@ -1210,6 +1252,7 @@ fn datos(puerto: u16, hh: isize, rx: mpsc::Receiver<Pide>, mx: i32, my: i32) {
                     Pide::Accion(a) => { s.post("/api/local/action", "Content-Type: application/json\r\n", a.as_bytes()); toca = toca.min(Instant::now() + Duration::from_millis(150)); toca_bandeja = toca; }
                     Pide::Leer("trayapps") => { let (c, t) = s.get("/api/local/trayapps"); if c == 200 { manda(Llega::Bandeja(json::leer(&t).lista().to_vec(), true)); } }
                     Pide::Leer(que) => { let (c, t) = s.get(&format!("/api/local/{que}")); if c == 200 { manda(Llega::Panel(que, Box::new(json::leer(&t)))); } }
+                    Pide::Llamada(w) => { let (c, t) = s.get(&format!("/api/local/callbtns?hwnd={w}")); if c == 200 { manda(Llega::Llamada(w, json::leer(&t).get("on").verdad())); } }
                     Pide::Borde => { let (c, t) = s.get("/api/local/dock_edge"); manda(Llega::Borde(c == 200 && json::leer(&t).get("block").verdad())); }
                     Pide::Imagen(k, u) => { let (c, b) = s.get_bytes(&u); manda(if c == 200 && !b.is_empty() { Llega::Imagen(k, b) } else { Llega::Falta(k) }); }
                     Pide::Ya => toca = Instant::now(),
@@ -1313,7 +1356,7 @@ fn rehacer(poner: bool) {
             let b = Barra { h, l, esc, mon: RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h - sube }, tx, d: Valor::Nulo, apps: vec![], orden: vec![], bandeja: vec![], pedidas: HashSet::new(), reintento: HashMap::new(),
                 zonas: vec![], caja: R { x: 0.0, y: VENT_H, w: 0.0, h: 0.0 }, filas: vec![], panel: None, caja_panel: None, encima: None, fila_encima: None, raton: None, dentro: false, fuera_desde: ya,
                 pesos: HashMap::new(), posic: HashMap::new(), mezcla: 0.0, mx: -1.0, ultimo: ya, oculta: Muelle::new(1.0, 300.0, 1.0), fundido: Muelle::new(0.0, 420.0, 1.0), globo: Muelle::new(0.0, 420.0, 1.0), giro: Muelle::new(0.0, 230.0, 0.62), salto: Muelle::new(0.0, 420.0, 0.5), texto_globo: (String::new(), 0.0), previa_en: None,
-                gracia: ya, borde_pedido: ya, visible: false, region: vec![], pulsada: None, activa_al_pulsar: false, cancelado: false, arrastre: None, deslizando: None, vol_enviado: ya, boton_antes: false, minuto: String::new(), arriba_en: ya, mini_en: ya, lista: false, soltar: None };
+                gracia: ya, borde_pedido: ya, visible: false, region: vec![], pulsada: None, activa_al_pulsar: false, cancelado: false, arrastre: None, deslizando: None, vol_enviado: ya, boton_antes: false, minuto: String::new(), arriba_en: ya, mini_en: ya, llamada: (0, false, ya), pulsado: None, lista: false, soltar: None };
             B.with(|c| c.borrow_mut().insert(hh, b));
             VENTANAS.lock().unwrap().push(hh);
             let _ = SetWindowRgn(h, Some(CreateRectRgn(0, 0, 0, 0)), false);
@@ -1335,6 +1378,11 @@ mod pruebas {
         assert_eq!(a.len(), 3);
         assert_eq!((a[0].vents.len(), a[0].avisos), (1, 3)); // aunque la versión de la carpeta no coincida
         assert_eq!((a[2].clave.as_str(), a[2].vents.len()), ("U:notas.exe", 2));
+    }
+    #[test]
+    fn solo_discord_lleva_botones_de_llamada() {
+        assert!(es_discord("C:\\d\\app-3\\Discord.exe") && es_discord("C:\\d\\DiscordPTB.exe"));
+        assert!(!es_discord("C:\\x\\2S2H Discord Presence.exe") && !es_discord(""));
     }
     #[test]
     fn un_fundido_acaba_del_todo() {

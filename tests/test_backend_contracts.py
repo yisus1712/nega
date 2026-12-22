@@ -788,5 +788,35 @@ class ServerContractsTests(AioHTTPTestCase):
         m_smv.assert_called_once_with(35.0, "Spotify", r"C:\Spotify\Spotify.exe")
 
 
+class CallButtonTests(unittest.TestCase):
+    """Botones de llamada de Discord en la miniatura: solo Discord, solo en llamada y solo cuatro."""
+
+    def test_only_discord_in_a_call_gets_the_click(self):
+        from unittest import mock
+        from nega import audio, taskbar
+        casos = [("discord.exe", True, 1, True), ("discord.exe", False, 1, False),
+                 ("spotify.exe", True, 1, False), ("discord.exe", True, 4, False), ("discord.exe", True, -1, False)]
+        for exe, llamada, boton, llega in casos:
+            with mock.patch.object(taskbar, "_exe_of", return_value=(7, exe)), \
+                    mock.patch.object(audio, "in_call", return_value=llamada), \
+                    mock.patch.object(taskbar, "press_thumb", return_value=True) as pulsa:
+                self.assertEqual(bool(taskbar.press_call_button(1, boton)), llega, (exe, llamada, boton))
+                self.assertEqual(pulsa.called, llega)
+
+    def test_buttons_stay_while_muted_and_leave_when_the_call_ends(self):
+        from unittest import mock
+        from nega import audio
+        audio._en_llamada.clear()
+        suena = {audio.E_CAPTURE: {"discord.exe"}, audio.E_RENDER: {"discord.exe"}}
+        with mock.patch.object(audio, "_apps_con_sesion", side_effect=lambda f: suena[f]):
+            self.assertTrue(audio._in_call("discord.exe"))
+            suena[audio.E_CAPTURE] = set()
+            self.assertTrue(audio._in_call("discord.exe"))
+            suena[audio.E_RENDER] = set()
+            self.assertFalse(audio._in_call("discord.exe"))
+            suena[audio.E_RENDER] = {"discord.exe"}
+            self.assertFalse(audio._in_call("discord.exe"))
+
+
 if __name__ == "__main__":
     unittest.main()

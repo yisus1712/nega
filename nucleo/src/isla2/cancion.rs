@@ -70,6 +70,7 @@ pub(super) struct Escena {
     arrastre_en: Option<Instant>,
     tinte_de: Color,
     tinte_m: Muelle,
+    fondo_m: Muelle,           // 1 = la carátula desenfocada llena la isla
     aa: Muelle,
     sacude: Option<Instant>,
     pub aa_pedido: Option<Instant>,
@@ -85,7 +86,7 @@ impl Default for Escena {
             m: None, sale: None, linea: Default::default(), linea_sale: Default::default(), dir: 1.0, dir_en: None, cambio: uno(95.0), cambio_en: None, arte: String::new(), arte_sale: String::new(),
             arte_m: Muelle::new(1.0, 95.0, 0.86), clave_lay: None, lay_a: None, lay_de: None, lay_m: Muelle::new(1.0, 230.0, 0.9), letra: None, letra_sale: None,
             letra_in: uno(60.0), letra_out: Muelle::new(0.0, 200.0, 1.0), frac: 0.0, salto: Muelle::new(0.0, 60.0, 1.0), arrastre_en: None,
-            tinte_de: TINTE_DEFECTO, tinte_m: uno(28.0), aa: Muelle::new(0.0, 220.0, 1.0), sacude: None, aa_pedido: None, plano_desde: 0,
+            tinte_de: TINTE_DEFECTO, tinte_m: uno(28.0), fondo_m: Muelle::new(0.0, 90.0, 1.0), aa: Muelle::new(0.0, 220.0, 1.0), sacude: None, aa_pedido: None, plano_desde: 0,
             empuje: Muelle::new(0.0, 320.0, 0.5), info: InfoAbierta::default(),
         }
     }
@@ -120,7 +121,7 @@ impl Escena {
     pub fn tinte(&self, hacia: Color) -> Color { self.tinte_de.mezcla(hacia, self.tinte_m.valor().clamp(0.0, 1.0)) }
 
     pub fn quieta(&self) -> bool {
-        [&self.cambio, &self.arte_m, &self.lay_m, &self.letra_in, &self.letra_out, &self.salto, &self.tinte_m, &self.aa, &self.empuje].iter().all(|m| m.quieto())
+        [&self.cambio, &self.arte_m, &self.lay_m, &self.letra_in, &self.letra_out, &self.salto, &self.tinte_m, &self.fondo_m, &self.aa, &self.empuje].iter().all(|m| m.quieto())
             && self.sacude.map_or(true, |t| t.elapsed().as_secs_f32() > SACUDIDA)
             && !(self.falta_arte() && self.esperando())
             && self.letra.as_ref().map_or(true, |x| x.quieta())
@@ -214,6 +215,21 @@ impl Escena {
         let Some(t) = self.sacude.map(|t| crate::reloj::ahora().saturating_duration_since(t).as_secs_f32() / SACUDIDA).filter(|t| *t < 1.0) else { return (on, 0.0) };
         // se enciende a medias y se apaga mientras se mueve de lado a lado, cada vez menos
         (on.max((t * std::f32::consts::PI).sin() * 0.55), (t * std::f32::consts::TAU * 3.5).sin() * 4.0 * (1.0 - t) * (1.0 - t))
+    }
+
+    /// Con la paleta puesta y música a la vista, la isla se llena con la carátula desenfocada.
+    pub fn pon_fondo(&mut self, l: &Lienzo, on: bool) {
+        self.fondo_m.ir_a(if on && l.imagen_guardada(&format!("fondo:{}", self.arte)).is_some() { 1.0 } else { 0.0 });
+    }
+    pub fn fondo(&self) -> f32 { self.fondo_m.valor().clamp(0.0, 1.0) }
+    pub fn pintar_fondo(&self, l: &Lienzo, g: &windows::Win32::Graphics::Direct2D::ID2D1PathGeometry, r: windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F) {
+        let (f, p) = (self.fondo(), self.arte_m.valor().clamp(0.0, 1.0));
+        if f <= 0.003 { return; }
+        let de = |k: &str| l.imagen_guardada(&format!("fondo:{k}"));
+        let nueva = de(&self.arte);
+        // al cambiar de canción, la nueva aparece encima de la vieja: por debajo nunca asoma el negro
+        if p < 0.997 || nueva.is_none() { if let Some(b) = de(&self.arte_sale) { l.rellenar_imagen(g, &b, r, f); } }
+        if let Some(b) = nueva { l.rellenar_imagen(g, &b, r, f * p); }
     }
 
     /// La carátula, con la que sale y la que entra. `hueco` pinta una nota si la canción no trae.

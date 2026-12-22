@@ -303,6 +303,36 @@ def _set_app_mute(pid, muted=None):
     return new_mute
 
 
+_en_llamada = {}
+
+
+def _apps_con_sesion(flujo):
+    """Ejecutables (en minúsculas) con sonido abierto ahora mismo en ese sentido."""
+    from pycaw.api.audiopolicy import IAudioSessionControl2, IAudioSessionManager2
+    import psutil
+    out = set()
+    col = AudioUtilities.GetDeviceEnumerator().EnumAudioEndpoints(flujo, ACTIVE)
+    for i in range(col.GetCount()):
+        try:
+            m = col.Item(i).Activate(IAudioSessionManager2._iid_, CLSCTX_ALL, None).QueryInterface(IAudioSessionManager2)
+            e = m.GetSessionEnumerator()
+            for j in range(e.GetCount()):
+                c = e.GetSession(j).QueryInterface(IAudioSessionControl2)
+                if c.GetState() == 1 and c.GetProcessId():
+                    out.add(psutil.Process(c.GetProcessId()).name().lower())
+        except Exception:
+            continue
+    return out
+
+
+def _in_call(bn):
+    """¿Esa app está en llamada? Empieza cuando abre el micrófono y dura mientras siga sonando algo:
+    si al silenciarse suelta el micrófono, los botones no pueden desaparecer (haría falta para volver)."""
+    si = bn in _apps_con_sesion(E_CAPTURE) or (_en_llamada.get(bn, False) and bn in _apps_con_sesion(E_RENDER))
+    _en_llamada[bn] = si
+    return si
+
+
 def _run(fn, *a):
     if not HAVE_AUDIO:
         return None
@@ -328,6 +358,10 @@ def toggle_mic(muted=None):
 def mixer_state():
     return _run(lambda: {**_get_state(), "devices": _list_devices(), "inputs": _list_devices(E_CAPTURE),
                          "apps": _list_sessions()}) or {"devices": [], "inputs": [], "apps": []}
+
+
+def in_call(bn):
+    return bool(HAVE_AUDIO and _run(_in_call, bn))
 
 
 def set_default_device(dev_id):

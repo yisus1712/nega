@@ -80,6 +80,9 @@ WM_COPYDATA = 0x004A
 NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETFOCUS, NIM_SETVERSION = 0, 1, 2, 3, 4
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_STATE, NIF_GUID = 0x1, 0x2, 0x4, 0x8, 0x20
 NIS_HIDDEN = 0x1
+u32.GetPropW.argtypes, u32.GetPropW.restype = (wt.HWND, wt.LPCWSTR), ctypes.c_void_p
+u32.SetPropW.argtypes, u32.SetPropW.restype = (wt.HWND, wt.LPCWSTR, ctypes.c_void_p), wt.BOOL
+
 CLASS = "Shell_TrayWnd"
 # Mensajes de sistema (< WM_USER) que las apps envían a la barra y deben llegar a Explorer.
 # El resto (difusiones como WM_SETTINGCHANGE, o la gestión de esta propia ventana) NO se reenvía:
@@ -450,6 +453,11 @@ class TrayTap:
         # Hay apps que leen GetWindowRect(FindWindow("Shell_TrayWnd")): que vean el rectángulo de la barra real
         if not self.explorer:
             return
+        # Windows busca la lista de tareas en la primera «Shell_TrayWnd», que ahora es esta. Sin este dato
+        # ninguna app podía poner sus botones de miniatura, su barra de progreso ni su aviso en el icono.
+        lista = u32.GetPropW(self.explorer, "TaskbandHWND")
+        if lista and u32.GetPropW(self.hwnd, "TaskbandHWND") != lista:
+            u32.SetPropW(self.hwnd, "TaskbandHWND", lista)
         rc = wt.RECT()
         if u32.GetWindowRect(self.explorer, ctypes.byref(rc)):
             u32.SetWindowPos(self.hwnd, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,

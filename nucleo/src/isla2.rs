@@ -248,6 +248,7 @@ struct Datos {
     volumen: f32,           // 0..100
     progress_dots: bool,    // estilo «pixeles»
     arte: Option<(String, Vec<u8>)>,
+    fondo: Option<Vec<u8>>, // la misma carátula, preparada para llenar la isla
     iconos: Vec<(String, Vec<u8>)>,
     colores_icono: Vec<(String, (Color, Option<Color>))>,
     fuente_datos: Option<Vec<u8>>,
@@ -655,6 +656,7 @@ fn leer_datos(v: &Valor) -> Datos {
         volumen: audio.get("volume").num().map(|x| x.clamp(0.0, 100.0) as f32).unwrap_or(100.0),
         progress_dots: { let ps = v.get("progressStyle").texto(); ps.is_empty() || ps == "pixeles" },
         arte: None,
+        fondo: None,
         iconos: Vec::new(),
     }
 }
@@ -2430,6 +2432,9 @@ fn pintar(i: &mut Isla) {
         let t = if !m.letra.is_empty() { m.letra.clone() } else if m.artista.is_empty() { m.titulo.clone() } else { format!("{} · {}", m.titulo, m.artista) };
         i.esc.pon_linea(t, !m.letra.is_empty());
     }
+    // el fondo del álbum: con la pestaña de música abierta o la burbuja cerrada; en la rayita y en los avisos, no
+    let con_musica = if i.abierto { i.pestana == "music" && info_ab.has } else { matches!(i.modo, Modo::Musica(_)) && i.forma != Forma::Fina };
+    i.esc.pon_fondo(l, d.music_tint_on && con_musica && tema.0 < 0.55);
     let esc = &i.esc;
     l.fotograma(|l| {
         l.suelto.set(moviendo);
@@ -2456,6 +2461,7 @@ fn pintar(i: &mut Isla) {
         } else {
             l.rellenar(&g, base0);
         }
+        esc.pintar_fondo(l, &g, rect(izq0 - 14.0 * orejas, y0, w + 28.0 * orejas, h));
         // borde de cristal y reflejo que sigue al ratón (los valores de syncLightGradient)
         let sin_borde = en_franja && fondo_franja == "ninguno";
         let k = brillo;
@@ -2566,7 +2572,7 @@ fn pintar(i: &mut Isla) {
                     let v = if m.sonando { 0.35 + 0.65 * (0.5 + 0.5 * (t * std::f32::consts::TAU + fase).sin()) } else { 0.4 };
                     let bh = (alto_eq * v).max(2.0 * s);
                     let bx = eq_x + k as f32 * (bw + gap);
-                    let col = acento.alfa(op * if m.sonando { 1.0 } else { 0.4 });
+                    let col = acento.mezcla(tinte.unwrap_or(acento).mezcla(Color::rgb(255, 255, 255), 0.45), esc.fondo()).alfa(op * if m.sonando { 1.0 } else { 0.4 });
                     if d.pixeles {
                         // «Píxeles»: la misma barra partida en cuadraditos, de abajo arriba
                         let (alto, paso) = (2.2 * s, 3.4 * s);
@@ -2864,7 +2870,9 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         if *k != i.tinte_clave { Some((k.clone(), crate::d2d::tinte_arte(b))) } else { None }
                     });
                     if let Some(l) = &i.lienzo {
-                        if let Some((k, b)) = &d.arte { let clave = format!("arte:{k}"); let (a, b2) = (format!("arte:{}", i.esc.arte), format!("arte:{}", i.esc.arte_sale)); l.olvidar(|q| q.starts_with("arte:") && q != clave && q != a && q != b2); let _ = l.imagen_de_bytes(&clave, b); }
+                        if let Some((k, b)) = &d.arte { let clave = format!("arte:{k}"); let (a, b2) = (format!("arte:{}", i.esc.arte), format!("arte:{}", i.esc.arte_sale)); let vale = |q: &str| [&clave, &a, &b2].iter().any(|v| v[5..] == *q);
+                            l.olvidar(|q| q.strip_prefix("arte:").or(q.strip_prefix("fondo:")).map_or(false, |x| !vale(x))); let _ = l.imagen_de_bytes(&clave, b);
+                            if let Some(px) = &d.fondo { l.imagen_de_pixeles(&format!("fondo:{k}"), crate::d2d::LADO_FONDO, px); } }
                         for (k, b) in &d.iconos { let _ = l.imagen_de_bytes(&format!("icono:{k}"), b); }
                         if let Some(f) = &d.fuente_datos { let _ = l.cargar_fuente(&d.fuente, f); }
                     }
@@ -2888,7 +2896,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     }
                     let vol = if mio { i.datos.volumen } else { d.volumen };
                     i.niveles[1].ir_a(vol);
-                    i.datos = Datos { controles: None, volumen: vol, arte: None, iconos: Vec::new(), colores_icono: Vec::new(), fuente_datos: None, monitor: None, ..d };
+                    i.datos = Datos { controles: None, volumen: vol, arte: None, fondo: None, iconos: Vec::new(), colores_icono: Vec::new(), fuente_datos: None, monitor: None, ..d };
                     if i.arrastre.is_none() { i.seek_vista = None; i.vol_vista = None; }
                     let n = i.datos.movil.nombres.len();
                     i.arch.mirar_moviles(n);
@@ -3468,7 +3476,7 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
                     if m.sonando { espera = espera.min(700); }
                     if !m.arte.is_empty() && m.arte != arte_visto {
                         let (c2, b) = s.get_bytes(&format!("/api/art?k={}", m.arte));
-                        if c2 == 200 { arte_visto = m.arte.clone(); d.arte = Some((m.arte.clone(), b)); }
+                        if c2 == 200 { arte_visto = m.arte.clone(); d.fondo = crate::d2d::fondo_arte(&b); d.arte = Some((m.arte.clone(), b)); }
                     }
                     // icono de la app que suena para la insignia de la carátula
                     if !m.exe.is_empty() && m.exe != media_icono_exe {
@@ -3599,7 +3607,7 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
                 if let Some(x) = hueco.as_mut() {
                     // ni sus imágenes: ya constan como pedidas y no volverían a bajarse (icono en blanco para siempre)
                     if d.controles.is_none() { d.controles = x.controles.take(); }
-                    if d.arte.is_none() { d.arte = x.arte.take(); }
+                    if d.arte.is_none() { d.arte = x.arte.take(); d.fondo = x.fondo.take(); }
                     if d.fuente_datos.is_none() { d.fuente_datos = x.fuente_datos.take(); }
                     if d.clips.is_none() { d.clips = x.clips.take(); }
                     if d.letras.is_none() { d.letras = x.letras.take(); }

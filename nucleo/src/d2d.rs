@@ -714,6 +714,26 @@ impl Lienzo {
         b
     }
 
+    /// Imagen desde píxeles BGRA ya preparados (el fondo de la carátula), guardada con su clave.
+    pub fn imagen_de_pixeles(&self, clave: &str, lado: u32, px: &[u8]) {
+        if px.len() != (lado * lado * 4) as usize { return; }
+        let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+        let b = unsafe { self.m.ctx.CreateBitmap(D2D_SIZE_U { width: lado, height: lado }, Some(px.as_ptr() as *const _), lado * 4, &props).ok() };
+        self.m.imagenes.borrow_mut().insert(clave.to_string(), b);
+    }
+
+    /// Rellena la forma con una imagen cuadrada que cubre `r` entero, sin deformarla y centrada.
+    pub fn rellenar_imagen(&self, g: &ID2D1PathGeometry, b: &ID2D1Bitmap1, r: D2D_RECT_F, opacidad: f32) {
+        unsafe {
+            let k = (r.right - r.left).max(r.bottom - r.top) / b.GetSize().width.max(1.0);
+            let lado = k * b.GetSize().width;
+            let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: (r.left + r.right - lado) / 2.0, M32: (r.top + r.bottom - lado) / 2.0 };
+            let p = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR };
+            let q = D2D1_BRUSH_PROPERTIES { opacity: opacidad.clamp(0.0, 1.0), transform: m };
+            if let Ok(pincel) = self.m.ctx.CreateBitmapBrush(b, Some(&p), Some(&q)) { self.m.ctx.FillGeometry(g, &pincel, None); }
+        }
+    }
+
     /// Registra una fuente desde un archivo .woff2/.ttf en memoria con el nombre de familia `nombre`.
     /// No hace falta instalarla en Windows. Devuelve si se pudo.
     pub fn cargar_fuente(&self, nombre: &str, datos: &[u8]) -> bool {
@@ -883,6 +903,87 @@ pub fn miniatura_de(datos: &[u8], lado: u32, giro: impl Fn(&[u8]) -> u16) -> Opt
             b.resize(b.len() + paso - nw * 3, 0);
         }
         Some(b)
+    }
+}
+
+/// Lado de la imagen de fondo que saca `fondo_arte`.
+pub const LADO_FONDO: u32 = 320;
+
+/// El fondo de la isla con la paleta puesta: la carátula desenfocada, muy saturada y oscurecida, como en la
+/// 1.3.18. Se prepara una vez por canción, fuera del hilo que pinta. Las muy claras se oscurecen más, para
+/// que la letra blanca se lea siempre.
+pub fn fondo_arte(datos: &[u8]) -> Option<Vec<u8>> {
+    const N: usize = LADO_FONDO as usize;
+    let mut px = vec![0u8; N * N * 4];
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let st = wic.CreateStream().ok()?;
+        st.InitializeFromMemory(datos).ok()?;
+        let fr = wic.CreateDecoderFromStream(&st, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?.GetFrame(0).ok()?;
+        // el cuadrado del centro (las de vídeo vienen apaisadas)
+        let (mut w, mut h) = (0u32, 0u32);
+        fr.GetSize(&mut w, &mut h).ok()?;
+        let q = w.min(h).max(1);
+        let rec = wic.CreateBitmapClipper().ok()?;
+        rec.Initialize(&fr, &WICRect { X: ((w - q) / 2) as i32, Y: ((h - q) / 2) as i32, Width: q as i32, Height: q as i32 }).ok()?;
+        let esc = wic.CreateBitmapScaler().ok()?;
+        esc.Initialize(&rec, LADO_FONDO, LADO_FONDO, WICBitmapInterpolationModeFant).ok()?;
+        let conv = wic.CreateFormatConverter().ok()?;
+        conv.Initialize(&esc, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
+        conv.CopyPixels(std::ptr::null(), LADO_FONDO * 4, &mut px).ok()?;
+    }
+    Some(fondo_de_pixeles(px, N))
+}
+
+fn fondo_de_pixeles(px: Vec<u8>, n: usize) -> Vec<u8> {
+    let mut a: Vec<[f32; 3]> = px.chunks_exact(4).map(|p| [p[2] as f32 / 255.0, p[1] as f32 / 255.0, p[0] as f32 / 255.0]).collect();
+    // tres pasadas de media en cada sentido: casi idéntico a un desenfoque gaussiano
+    let radio = (n / 30).max(1) as isize;
+    let mut b = a.clone();
+    for _ in 0..3 {
+        for (paso, linea) in [(1usize, n), (n, 1usize)] {
+            for l in 0..n {
+                let en = |k: isize| l * linea + k.clamp(0, n as isize - 1) as usize * paso;
+                let mut s = [0.0f32; 3];
+                for k in -radio..=radio { for c in 0..3 { s[c] += a[en(k)][c]; } }
+                for k in 0..n as isize {
+                    for c in 0..3 { b[en(k)][c] = s[c] / (2 * radio + 1) as f32; s[c] += a[en(k + radio + 1)][c] - a[en(k - radio)][c]; }
+                }
+            }
+            std::mem::swap(&mut a, &mut b);
+        }
+    }
+    let luz = |p: &[f32; 3]| p[0] * 0.213 + p[1] * 0.715 + p[2] * 0.072;
+    for p in &mut a {
+        let g = luz(p);
+        for c in p.iter_mut() { *c = (g + (*c - g) * 2.3).clamp(0.0, 1.0); }
+    }
+    let mut luces: Vec<f32> = a.iter().step_by(17).map(luz).collect();
+    luces.sort_by(|x, y| x.total_cmp(y));
+    let brillo = 0.5f32.min(0.34 / luces[luces.len() * 9 / 10].max(0.01));
+    let mut azar = 0x9E37_79B9u32;
+    a.iter().flat_map(|p| {
+        // un grano invisible para que el degradado no haga escalones
+        azar ^= azar << 13; azar ^= azar >> 17; azar ^= azar << 5;
+        let grano = (azar & 0xFFFF) as f32 / 65535.0;
+        let v = |c: f32| (c * brillo * 255.0 + grano).min(255.0) as u8;
+        [v(p[2]), v(p[1]), v(p[0]), 255]
+    }).collect()
+}
+
+#[cfg(test)]
+mod pruebas_fondo {
+    use super::*;
+    fn de(c: [u8; 3]) -> [u8; 4] { let v = fondo_de_pixeles([c[2], c[1], c[0], 255].repeat(60 * 60), 60); v[v.len() / 2..][..4].try_into().unwrap() }
+
+    #[test]
+    fn el_fondo_guarda_el_color_y_nunca_queda_claro() {
+        let blanco = de([255, 255, 255]);
+        assert!(blanco[0] < 92 && blanco[3] == 255, "{blanco:?}");
+        let rojo = de([200, 40, 30]);
+        assert!(rojo[2] > 90 && rojo[1] < 10 && rojo[0] < 10, "{rojo:?}");
+        assert!(de([0, 0, 0])[0] <= 1);
     }
 }
 

@@ -172,6 +172,8 @@ extern "system" {
         instancia: isize,
         datos: *mut c_void,
     ) -> isize;
+    fn GetPropW(h: isize, nombre: *const u16) -> isize;
+    fn SetPropW(h: isize, nombre: *const u16, dato: isize) -> i32;
     fn DefWindowProcW(h: isize, msg: u32, w: usize, l: isize) -> isize;
     fn GetMessageW(m: *mut Msg, h: isize, min: u32, max: u32) -> i32;
     fn TranslateMessage(m: *const Msg) -> i32;
@@ -812,6 +814,15 @@ fn al_frente(h: isize) {
 fn calcar_rect(h: isize, explorer: isize) {
     if h == 0 || explorer == 0 {
         return;
+    }
+    // Windows busca la lista de tareas en la primera `Shell_TrayWnd`, que ahora es esta. Sin este dato
+    // ninguna app podía poner sus botones de miniatura, su barra de progreso ni su aviso en el icono.
+    let clave = ancho("TaskbandHWND");
+    unsafe {
+        let lista = GetPropW(explorer, clave.as_ptr());
+        if lista != 0 && GetPropW(h, clave.as_ptr()) != lista {
+            SetPropW(h, clave.as_ptr(), lista);
+        }
     }
     unsafe {
         let mut r: RECT = std::mem::zeroed();
