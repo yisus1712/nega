@@ -54,7 +54,7 @@ Este texto es una foto del 22-12-2026, y otro agente puede haber avanzado despu�
   - Un solo proceso `--ui` para menú e isla, y animaciones con muelle.
   - Isla compacta en Rust: tres formas (flotante, muesca, rayita), hora, música, avisos con icono y colores de cada app, llamadas, temporizadores, micrófono, OBS, actividades y agentes.
   - En la compacta también: letra tipo karaoke, ajuste `idle_show`, silenciar la alarma con un clic, monitor elegido y temas, incluido el blanco (`b788497`).
-  - Pestaña de música abierta en Rust: carátula, controles, progreso y volumen con arrastre, letras y tinte (`f1afef4`). También avisos, controles, lanzador, actividad, recordatorios y portapapeles (22-12). Las demás pestañas se abren en Electron.
+  - Las once pestañas de la isla abierta en Rust (22-12): música, avisos, controles, lanzador, actividad, recordatorios, portapapeles, estante, móvil, widgets y llamadas. Solo la imagen de la cámara abre la isla HTML.
   - Barra en Rust (22-12), encendida por defecto: iconos, lupa, onda, vistas previas, bandeja, red, volumen, música, menús, reordenar y autoocultar, en todos los monitores. Solo abajo; en los lados sigue la HTML. Si el núcleo falla tres veces, vuelve la de Electron.
   - Icono de Discord («D») y arranque con Windows arreglados. El instalador ya lleva `nega\bin\nega-nucleo.exe`.
   - Barra HTML (respaldo): anclados y apps abiertas se pueden reordenar mezclados, y se cierran ventanas de administrador. Para mover un icono hay que mantenerlo pulsado 200 ms sin moverse; si antes se mueve más de 6 px, se cancela (`4d1fe10` y `a03705b`; constantes `PIN_HOLD_MS` y `PIN_CANCEL_PX`).
@@ -80,14 +80,14 @@ Todo esto está programado, pero no consta que se haya probado en uso real. Lo d
 - Actualizar desde la 1.3.18 con el instalador, conservando los datos.
 - Letra sin sincronizar con una canción real que solo tenga letra plana.
 - Reposo flotante con un juego a pantalla completa: en una captura salió pequeña. Mira `fgFull` y `oculta` en `isla2.rs`. Hazlo solo cuando Don no esté jugando.
-- Que la isla HTML abra cada pestaña que falta en Rust y vuelva a la compacta sin parpadeo ni salto.
+- Que «Revisar cámara» abra la isla HTML y vuelva a la de Rust sin parpadeo ni salto.
 - RAM y CPU en reposo tras 10 minutos abierta, y otra vez tras varias horas.
 - Que al cerrarse de golpe `nega-nucleo.exe` (solo el de `D:\APP`), vuelva a aparecer la isla.
 
 **Lo prueba Don.** Pásale esta lista en una sola tanda y apunta lo que diga:
 1. Pasar el ratón por la isla y hacer clic: ¿se abre suave, sin salto?
 2. Con Spotify: pausar, cambiar de canción, arrastrar el progreso y el volumen, y mirar si la letra va a tiempo.
-3. Pasar de Música a otra pestaña y volver.
+3. Pasar por las once pestañas y volver a Música.
 4. Hacer clics rápidos en la barra: ¿se mueve algún icono sin querer? Luego mantener uno pulsado y moverlo: ¿200 ms es cómodo?
 5. Cerrar y abrir Nega: ¿se conserva el orden de los iconos?
 6. Poner la isla en el segundo monitor (125 %): ¿se ve nítida?
@@ -96,7 +96,7 @@ Todo esto está programado, pero no consta que se haya probado en uso real. Lo d
 
 ## Qué hacer después, en este orden
 
-1. **Fase 2, el resto de pestañas de la isla en Rust**, de una en una (faltan estante, widgets, teléfono y llamadas; llamadas necesita vista previa de la cámara): llamadas y teléfono; portapapeles y estante; widgets; recordatorios, actividad, lanzador y ajustes. Mientras falte una, se abre la de Electron.
+1. **Fase 2, pestañas de la isla en Rust: hecha (22-12).** Queda la vista previa de la cámara y la isla en los lados. El estado al día está al final de `PLAN-V4.md`.
 2. **Fase 3, lo que queda de la barra:** posición a los lados.
 3. **Fase 4:** Electron solo cuando haga falta (ajustes, agente) y que se cierre al terminar. Es donde más RAM se gana.
 4. **Fase 5:** Python más ligero, con carga diferida y menos sondeos.

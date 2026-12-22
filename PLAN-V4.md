@@ -138,8 +138,9 @@ Es una WebView que muestra `web/phone` servida por el PC.
 - Hecho: 7 pestañas de la isla en Rust, fuente Instrument Sans, botones en avisos, reconexión del móvil, pruebas de aguante (isla, barra, menú, servidor).
 - Falta: rehacer el instalador (scripts/build-setup.ps1 con OutputDir relativo) y guardar Nega.exe y nega/bin; pestañas de estante, widgets, teléfono y llamadas; probar con un móvil real.
 
-## Pendiente, 22-12 04:20 (retomar por aquí)
-- Hecho: la isla Rust ya obedece notif_dnd, notif_island, notif_duration y app_rules «hide». El instalador de dist/release-4.0.0 es anterior a ese arreglo: rehacerlo.
-- Ajustes que la isla Rust aún ignora: hide_until_hover, reduce_motion, anim_speed, text_size, high_contrast, idle_align, visualizer, open_tab_mode, anim_idle, island_pos (siempre centrada), app_rules slim/hud, hud_net/ram/gpu/up/clock/battery. Para el movimiento: cambiar Muelle.rigidez recalculando antes origen y velocidad.
-- Avisos (lo último que dijo Don): diseño 1 «sin duda» de principal; diseño 3 (gota: 270 px, una línea, crece a la 1 con el ratón) elegible en Ajustes; 3 avisos de una app en 30 s ofrecen silenciar 15 min / 1 h / hasta mañana, guardado en el servidor y con lista en Ajustes para quitarlo.
-- También pidió: remodelar Ajustes, animar la flechita «^» de la barra (mostrar iconos ocultos), grabar las animaciones y corregir tirones, hacer clic en todo y revisar tamaños.
+## Estado, 22-12 05:20 (retomar por aquí)
+- Hecho en Rust: isla compacta, avisos (Limpia y Gota, silenciar ráfagas), franja de rendimiento, letras y las once pestañas (`isla2.rs`, `isla2/archivos.rs`, `isla2/widgets.rs`, `isla2/llamadas.rs`, `soltar.rs`). La isla obedece todos los ajustes de la lista anterior.
+- La lista de pestañas en Rust está en tres sitios y tiene que ser igual: `TABS_RUST` (isla2.rs), `ISLA_RUST_TABS` (isla/main.js) y `RUST_TABS` (web/island/island.js).
+- Sigue en HTML: la imagen de la cámara en Llamadas («Revisar cámara» abre la isla HTML), la isla en los lados o bordes, la barra en los lados, Ajustes y el agente.
+- Sin probar: la cámara, arrastrar archivos con el ratón de verdad, un móvil real, letras con una canción real, Discord en el PC de un amigo, un reinicio real y actualizar desde la 1.3.18 con el instalador.
+- Publicar la 4.0.0: solo cuando Don la pruebe y lo diga.
