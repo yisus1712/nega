@@ -1318,7 +1318,7 @@ fn datos(puerto: u16, hh: isize, rx: mpsc::Receiver<Pide>, mx: i32, my: i32) {
         if ses.is_none() { ses = crate::http::Sesion::nueva(puerto); }
         if let Some(s) = ses.as_mut() {
             let (c, tx) = s.get(&format!("/api/local/dock?mx={mx}&my={my}"));
-            if c == 200 { if tx != antes { antes = tx; if !manda(Llega::Estado(Box::new(json::leer(&antes)))) { return; } } }
+            if c == 200 { if tx != antes { antes = tx; let v = json::leer(&antes); crate::tecla::poner(v.get("startMenu").texto()); if !manda(Llega::Estado(Box::new(v))) { return; } } }
             else { ses = None; }
         }
         if Instant::now() >= toca_bandeja {

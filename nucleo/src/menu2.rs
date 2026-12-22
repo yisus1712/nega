@@ -537,6 +537,28 @@ fn boton(h: HWND, e: &mut Estado, b: &str) {
 /// Color del velo del acrílico (0xAABBGGRR), que solo está puesto mientras el menú se ve.
 static VELO: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+const T_DELANTE: usize = 31;
+/// Pone el menú delante con el teclado. Un juego a pantalla completa se minimiza al perder el foco y
+/// Windows se lo da entonces a otra ventana: por eso se repite durante el primer medio segundo.
+fn traer_delante(h: HWND) {
+    unsafe {
+        let delante = GetForegroundWindow();
+        let hilo_delante = GetWindowThreadProcessId(delante, None);
+        let hilo_mio = GetCurrentThreadId();
+        let unido = hilo_delante != 0 && hilo_delante != hilo_mio && AttachThreadInput(hilo_mio, hilo_delante, true).as_bool();
+        let _ = BringWindowToTop(h);
+        let _ = SetForegroundWindow(h);
+        // abierto con la tecla Windows no hay clic que dé permiso para ponerse delante: una pulsación
+        // propia, aunque sea de una tecla que no existe, sí lo da
+        if GetForegroundWindow() != h {
+            crate::tecla::mandar_nadie();
+            let _ = SetForegroundWindow(h);
+        }
+        let _ = SetFocus(Some(h));
+        if unido { let _ = AttachThreadInput(hilo_mio, hilo_delante, false); }
+    }
+}
+
 fn mostrar(h: HWND, e: &mut Estado, x: i32, y: i32) {
     *MOSTRADO_EN.lock().unwrap() = Some(Instant::now());
     e.vista = Vista::Inicio; e.busqueda.clear(); e.sel = 0; e.teclado = false; e.scroll = 0.0; e.scroll_obj = 0.0;
@@ -559,14 +581,8 @@ fn mostrar(h: HWND, e: &mut Estado, x: i32, y: i32) {
     unsafe {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, (ANCHO * s).round() as i32, (ALTO * s).round() as i32, SWP_SHOWWINDOW);
         if !modo_prueba() {
-            let delante = GetForegroundWindow();
-            let hilo_delante = GetWindowThreadProcessId(delante, None);
-            let hilo_mio = GetCurrentThreadId();
-            let unido = hilo_delante != 0 && hilo_delante != hilo_mio && AttachThreadInput(hilo_mio, hilo_delante, true).as_bool();
-            let _ = BringWindowToTop(h);
-            let _ = SetForegroundWindow(h);
-            let _ = SetFocus(Some(h));
-            if unido { let _ = AttachThreadInput(hilo_mio, hilo_delante, false); }
+            traer_delante(h);
+            SetTimer(Some(h), T_DELANTE, 90, None);
         }
         crate::reloj::pedir(h);
     }
@@ -698,6 +714,12 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 Some(LRESULT(0))
             }
             WM_ERASEBKGND => Some(LRESULT(1)),
+            WM_TIMER if w.0 == T_DELANTE => {
+                let pronto = MOSTRADO_EN.lock().unwrap().map_or(false, |t| t.elapsed() < Duration::from_millis(550));
+                if !pronto || !e.visible || e.cerrando_desde.is_some() { let _ = KillTimer(Some(h), T_DELANTE); }
+                else if GetForegroundWindow() != h { traer_delante(h); }
+                Some(LRESULT(0))
+            }
             WM_CHAR => {
                 let ch = w.0 as u32;
                 if ch == 8 { e.busqueda.pop(); }
@@ -771,7 +793,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
             WM_CLOSE => { empezar_cierre(h, e); Some(LRESULT(0)) }
             WM_ACTIVATE => {
                 let desactiva = (w.0 & 0xFFFF) == 0;
-                let pronto = MOSTRADO_EN.lock().unwrap().map(|t| t.elapsed() < Duration::from_millis(350)).unwrap_or(true);
+                let pronto = MOSTRADO_EN.lock().unwrap().map(|t| t.elapsed() < Duration::from_millis(550)).unwrap_or(true);
                 if desactiva && !pronto && !modo_prueba() { empezar_cierre(h, e); }
                 Some(LRESULT(0))
             }

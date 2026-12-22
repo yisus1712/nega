@@ -3667,6 +3667,7 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
             if c == 200 {
                 let v = json::leer(&cuerpo);
                 let mut d = leer_datos(&v);
+                crate::tecla::poner(v.get("startMenu").texto());
                 // centro del monitor elegido: el servidor da el estado de la ventana de ESE monitor
                 if let Some(md) = monitor_de(&v) {
                     mx = md.x.saturating_add(md.w / 2);

@@ -27,6 +27,7 @@ mod trazos;
 mod json;
 mod isla2;
 mod soltar;
+mod tecla;
 mod reloj;
 mod d2d;
 mod png;
