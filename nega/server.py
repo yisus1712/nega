@@ -206,6 +206,12 @@ def _foto_cuenta() -> str:
     _FOTO_CUENTA.update(t=now, ruta=ruta)
     return ruta
 
+def cfg_orden(cfg):
+    """Orden de la barra guardado, solo textos."""
+    v = cfg.get("dock_order")
+    return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+
+
 class Server:
     def __init__(self):
         self.store = Store()
@@ -1017,6 +1023,9 @@ class Server:
                                                                      "dockTrayAll": bool(cfg.get("dock_tray_all", False)),
                                    "bandejaRust": bool(cfg.get("bandeja_rust", False)),
                                    "menuRust": bool(cfg.get("menu_rust", True)),
+                                  "dockOrder": cfg_orden(cfg),
+                                  "dockBelow": bool(cfg.get("dock_below")),
+                                  "reduceMotion": bool(cfg.get("reduce_motion", False)),
                                    "trayHidden": cfg.get("tray_hidden", []),
                                   "trayPinned": cfg.get("tray_pinned", []),
                                   "trayUnpinned": cfg.get("tray_unpinned", []),
@@ -2115,6 +2124,7 @@ class Server:
             "dockTrayAll": bool(cfg.get("dock_tray_all", False)),
             "bandejaRust": bool(cfg.get("bandeja_rust", False)),
             "menuRust": bool(cfg.get("menu_rust", True)),
+            "dockRust": bool(cfg.get("dock_rust", False)), "islandRust": bool(cfg.get("island_rust", False)),
             "trayHidden": cfg.get("tray_hidden", []),
             "notifExactTime": bool(cfg.get("notif_exact_time", False)),
             "notifDnd": bool(cfg.get("notif_dnd", False)),
@@ -2271,6 +2281,9 @@ class Server:
                 self.store.config[k] = bool(v)
             elif k == "island_rust":
                 # isla compacta en Rust (en pruebas); se aplica al volver a abrir la isla
+                self.store.config[k] = bool(v)
+            elif k == "dock_rust":
+                # barra de tareas en Rust o HTML; se aplica al volver a abrir la isla
                 self.store.config[k] = bool(v)
             elif k == "menu_rust":
                 # Menú de Inicio en Rust o HTML. Se aplica al volver a abrir la isla (Electron lo
@@ -2599,6 +2612,13 @@ class Server:
             self.store.config["dock_pins"] = pins
             self.store.save_config()
             self._notify_cfg()
+        elif a == "dock_order":
+            # orden completo de la barra (anclados y abiertos). Lo comparten la barra Rust y la HTML.
+            orden = list(dict.fromkeys(x[:400] for x in (d.get("order") or []) if isinstance(x, str) and x))[:200]
+            if not (d.get("migrate") and cfg_orden(self.store.config)) and orden != cfg_orden(self.store.config):
+                self.store.config["dock_order"] = orden
+                self.store.save_config()
+                self._dock_cache = None
         elif a == "pins_order":
             # la barra manda el orden nuevo de los anclados (por su ruta) tras arrastrar uno
             orden = [str(x) for x in (d.get("order") or []) if isinstance(x, str)][:200]

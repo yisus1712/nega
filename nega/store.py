@@ -127,6 +127,8 @@ DEFAULTS = {
     "notify_locks": False,
     "dock": True,
     "dock_style": "muesca",
+    "dock_rust": False,
+    "dock_order": [],
     "dock_magnify": True,
     "dock_magnify_scale": 114,
     "dock_wave_all": True,

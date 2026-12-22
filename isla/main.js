@@ -150,7 +150,7 @@ function markReady(w, st) {
 let windowsReadySent = false;
 function maybeWindowsReady() {
   const wins = [...islandWins, ...docks].filter((w) => w && !w.isDestroyed());
-  if (!wins.length) return;
+  if (!wins.length || (dockRustPuesta && !dockRustLista)) return;
   const all = wins.every((w) => (readyStates.get(w.id) || new Set()).has("data"));
   if (all && !windowsReadySent) {
     windowsReadySent = true;
@@ -304,8 +304,18 @@ function keepDocksInPlace() {
 // la barra vuelve a su sitio en el mismo instante en vez de quedarse subida 3 s.
 setInterval(keepDocksInPlace, 400);
 function createDocks() {
-  if (docks.length) return;
+  if (docks.length || dockRustPuesta) return;
   windowsReadySent = false;
+  if (dockRustSirve()) {
+    dockRustPuesta = true; dockRustLista = false;
+    if (menuRustOrden(dockAllScreens ? "barra crear" : "barra crear una")) {
+      // si en 12 s no ha pintado nada, vuelve la barra de siempre
+      const intento = ++dockRustIntento;
+      setTimeout(() => { if (dockRustPuesta && !dockRustLista && intento === dockRustIntento) dockRustFuera("no llegó a pintar"); }, 12000);
+      return;
+    }
+    dockRustPuesta = false;
+  }
   const targets = dockAllScreens ? screen.getAllDisplays() : [screen.getPrimaryDisplay()];
   for (const disp of targets) {
     const b = disp.bounds;
@@ -349,8 +359,33 @@ function createDocks() {
     docks.push(d);
   }
 }
+/* ---------- barra de tareas nativa (Rust) ----------
+   La dibuja el mismo proceso del menú. Solo abajo: en los lados sigue la de Electron. Si falla o se
+   cae 3 veces, vuelve la barra HTML sola. */
+const DOCK_RUST = process.argv.includes("--dock-rust");
+let dockRustPuesta = false, dockRustLista = false, dockRustMal = false, dockRustIntento = 0;
+const dockRustSirve = () => DOCK_RUST && !!MENU_RUST_EXE && !dockRustMal && menuRustFallos < 3 && dockPos === "abajo";
+function dockRustFuera(motivo) {
+  dockRustMal = true; dockRustPuesta = false;
+  diag(`barra Rust: ${motivo}; vuelve la de Electron`);
+  if (menuRust) menuRustOrden("barra quitar");
+  if (dockOn) createDocks();
+}
+function dockRustDice(resto) {
+  const [que, ...mas] = resto.split(" ");
+  if (que === "lista") {
+    if (!dockRustPuesta) return;
+    dockRustLista = true;
+    hideWinTaskbar().finally(maybeWindowsReady);
+  } else if (que === "fallo") { if (dockRustPuesta) dockRustFuera("sin Direct2D"); }
+  else if (que === "inicio") toggleStart();
+  else if (que === "ajustes") openSettings(mas[0] === "update" ? "update" : "");
+  else if (que === "isla") openIslandTab(mas[0]);
+  else if (que === "salir") act({ a: "quit" });
+}
 function setDock(on) {
   dockOn = on;
+  if (!on && dockRustPuesta) { dockRustPuesta = false; dockRustLista = false; menuRustOrden("barra quitar"); }
   if (on) createDocks();
   else {
     for (const d of docks) { try { d.destroy(); } catch {} }
@@ -566,8 +601,8 @@ function toggleNotch(anchor) {
   notchWin.on("closed", () => { notchWin = null; });
 }
 ipcMain.on("open-agent", (e) => { if (isLocalSender(e)) toggleNotch(); });
-ipcMain.on("open-island-tab", (e, tab) => {
-  if (!isLocalSender(e)) return;
+ipcMain.on("open-island-tab", (e, tab) => { if (isLocalSender(e)) openIslandTab(tab); });
+function openIslandTab(tab) {
   const rawTab = String(tab || "notifs");
   const safeTab = ALLOWED_TABS.has(rawTab) ? rawTab : "notifs";
   const t = JSON.stringify(safeTab);
@@ -576,7 +611,7 @@ ipcMain.on("open-island-tab", (e, tab) => {
     try { w.show(); w.focus(); } catch {}
     w.webContents.executeJavaScript(`window.__openTab && window.__openTab(${t})`).catch(() => {});
   }
-});
+}
 ipcMain.on("toggle-notch", (e, anchor) => { if (isLocalSender(e)) toggleNotch(anchor); });
 ipcMain.on("close-notch", (e) => {
   if (!isLocalSender(e)) return;
@@ -595,6 +630,7 @@ ipcMain.on("notch-shape", (e, rects) => {
 ipcMain.on("content-protection", (e, on) => {
   if (!isLocalSender(e)) return;
   contentProt = !!on;
+  if (menuRust) menuRustOrden(`proteger ${contentProt ? 1 : 0}`);
   for (const w of islandWins) { try { if (!w.isDestroyed()) w.setContentProtection(contentProt); } catch {} }
   for (const d of docks) { try { if (!d.isDestroyed()) d.setContentProtection(contentProt); } catch {} }
   try { if (notchWin && !notchWin.isDestroyed()) notchWin.setContentProtection(contentProt); } catch {}
@@ -671,6 +707,7 @@ function menuRustVivo() {
       while ((i = resto.indexOf("\n")) >= 0) {
         const linea = resto.slice(0, i).trim();
         resto = resto.slice(i + 1);
+        if (linea.startsWith("barra ")) { try { dockRustDice(linea.slice(6)); } catch {} }
         if (linea === "agente") { try { toggleNotch(); } catch {} }
         if (linea === "isla abrir" || linea.startsWith("isla abrir ")) {
           const tab = linea.slice("isla abrir".length).trim();
@@ -684,10 +721,16 @@ function menuRustVivo() {
       if (code) menuRustFallos++;
       if (menuRust === p) menuRust = null;
       // la isla Rust tiene que estar siempre: se vuelve a lanzar (como mucho 3 caídas)
-      if (ISLA_RUST) setTimeout(() => { try { menuRustVivo(); } catch {} }, 800);
+      if (ISLA_RUST && !dockRustPuesta) setTimeout(() => { try { menuRustVivo(); } catch {} }, 800);
+      // y la barra también: se vuelve a poner, o regresa la de Electron si ya van 3 caídas
+      if (dockRustPuesta && !quitting) {
+        dockRustPuesta = false; dockRustLista = false;
+        setTimeout(() => { try { if (dockOn) createDocks(); } catch {} }, menuRustFallos < 3 ? 300 : 0);
+      }
     });
     p.stdin.on("error", () => {});
     menuRust = p;
+    if (contentProt) p.stdin.write("proteger 1\n");
     return p;
   } catch { menuRustFallos++; return null; }
 }
@@ -827,7 +870,7 @@ app.whenReady().then(async () => {
     const before = lastDispSig;
     lastDispSig = sig;
     syncIslands();
-    if (!dockOn) return;
+    if (!dockOn || dockRustPuesta) return; // la barra Rust se recoloca ella sola
     const want = (dockAllScreens ? screen.getAllDisplays() : [screen.getPrimaryDisplay()]).length;
     if (want !== docks.length) { setDock(false); setDock(true); return; }
     placeDocks();
@@ -838,7 +881,7 @@ app.whenReady().then(async () => {
   });
   setInterval(async () => {
     const cur = await state();
-    if (cur && cur.dock && !docks.length) setDock(true);
+    if (cur && cur.dock && !docks.length && !dockRustPuesta) setDock(true);
     const next = !!(cur && cur.update && cur.update.available);
     if (next !== updateAvail) { updateAvail = next; refreshTray(); }
   }, 15000);

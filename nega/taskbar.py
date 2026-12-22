@@ -2264,7 +2264,7 @@ def hide_overlays_from_alt_tab():
                 return True
             pid = wt.DWORD()
             u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
-            if Path(_exe(pid.value) or "").name.lower() not in ("nega.exe", "electron.exe"):
+            if Path(_exe(pid.value) or "").name.lower() not in ("nega.exe", "electron.exe", "nega-nucleo.exe"):
                 return True
             ex = u32.GetWindowLongW(h, GWL_EXSTYLE)
             want = (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW

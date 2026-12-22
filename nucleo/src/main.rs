@@ -14,6 +14,7 @@ mod ajustes;
 mod bandeja;
 mod panel;
 mod dock;
+mod dock2;
 mod estado;
 mod gdi;
 mod isla;

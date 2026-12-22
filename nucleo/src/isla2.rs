@@ -76,7 +76,7 @@ fn icono_instalado<'a>(apps: &'a [(String, String, String)], app: &str, aumid: &
 
 fn clave_icono_actividad(ruta: &str) -> String { format!("act:{}", ruta.to_lowercase()) }
 
-fn codificar_url(t: &str) -> String {
+pub(crate) fn codificar_url(t: &str) -> String {
     t.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
@@ -100,7 +100,7 @@ struct Linea { punto: Option<Color>, negrita: String, texto: String, insignia: S
 fn ahora_unix() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0) }
 
 /// Igual que `fmt` de la isla HTML: m:ss o h:mm:ss.
-fn reloj(seg: f64) -> String {
+pub(crate) fn reloj(seg: f64) -> String {
     let s = seg.max(0.0).round() as u64;
     let (h, m, x) = (s / 3600, s % 3600 / 60, s % 60);
     if h > 0 { format!("{h}:{m:02}:{x:02}") } else { format!("{m}:{x:02}") }
@@ -352,7 +352,7 @@ fn pedir_clima(lat: f64, lon: f64) -> Option<Clima> {
     Some(Clima { icono: icono.to_string(), temp })
 }
 
-fn hex(h: &str) -> Option<Color> {
+pub(crate) fn hex(h: &str) -> Option<Color> {
     let h = h.trim().trim_start_matches('#');
     if h.len() != 6 { return None; }
     Some(Color::rgb(u8::from_str_radix(&h[0..2], 16).ok()?, u8::from_str_radix(&h[2..4], 16).ok()?, u8::from_str_radix(&h[4..6], 16).ok()?))
@@ -382,7 +382,7 @@ fn marca(app: &str) -> Option<(Color, Color)> {
     })
 }
 
-fn fuente_de(clave: &str) -> String {
+pub(crate) fn fuente_de(clave: &str) -> String {
     match clave {
         "nunito" => "Nunito",
         "quicksand" => "Quicksand",
@@ -626,7 +626,7 @@ fn layout_abierto(d: &Datos, info: InfoAbierta, letras: Option<&Letras>) -> Layo
 /// Pasa el ratón (DIPs de la ventana) a coordenadas lógicas de la isla abierta.
 fn raton_a_base(x: f32, y: f32, ox: f32, oy: f32, s: f32) -> (f32, f32) { ((x - ox) / s, (y - oy) / s) }
 
-fn escapar_json(s: &str) -> String {
+pub(crate) fn escapar_json(s: &str) -> String {
     let mut o = String::new();
     for c in s.chars() {
         match c { '"' => o.push_str("\\\""), '\\' => o.push_str("\\\\"), '\n' => o.push_str("\\n"), '\r' => o.push_str("\\r"), '\t' => o.push_str("\\t"), c if (c as u32) < 32 => o.push_str(&format!("\\u{:04x}", c as u32)), c => o.push(c) }
@@ -715,7 +715,7 @@ fn sistema_24h() -> bool {
 }
 
 /// La hora como `clockStr` de la isla HTML: "20:05" o "08:05 p. m.".
-fn clock_str(reloj24: &str) -> String {
+pub(crate) fn clock_str(reloj24: &str) -> String {
     let t = unsafe { GetLocalTime() };
     let es24 = match reloj24 { "24" => true, "12" => false, _ => sistema_24h() };
     if es24 { format!("{:02}:{:02}", t.wHour, t.wMinute) }
@@ -1595,7 +1595,7 @@ fn pintar(i: &mut Isla) {
     i.desliz = desliz_m;
 }
 
-fn escala_en(x: i32, y: i32) -> f32 {
+pub(crate) fn escala_en(x: i32, y: i32) -> f32 {
     unsafe {
         let m = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
         let (mut dx, mut dy) = (96u32, 96u32);

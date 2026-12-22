@@ -1004,7 +1004,7 @@ function items() {
 }
 /* Orden de la barra que el usuario fija arrastrando iconos. Se guarda en este equipo y se comparte
    entre las barras de cada pantalla. Una app cerrada conserva su sitio para cuando se vuelva a abrir. */
-let dockOrder = [];
+let dockOrder = [], _ordenMio = 0;
 try { dockOrder = JSON.parse(localStorage.getItem("nega.dockOrder") || "[]").filter((k) => typeof k === "string"); } catch {}
 window.addEventListener("storage", (e) => {
   if (e.key !== "nega.dockOrder") return;
@@ -1155,6 +1155,8 @@ function pinEnd() {
   // las apps que no están ahora conservan su sitio relativo en la lista guardada
   dockOrder = ahora.concat(dockOrder.filter((k) => !vivos.has(k))).slice(0, 200);
   try { localStorage.setItem("nega.dockOrder", JSON.stringify(dockOrder)); } catch {}
+  _ordenMio = Date.now();
+  act({ a: "dock_order", order: dockOrder });
   sig = "";   // que el próximo repintado respete el orden nuevo
   const pins = ahora.filter((k) => k.startsWith("P:")).map((k) => k.slice(2));
   act({ a: "pins_order", order: pins }).then(poll1);
@@ -1552,7 +1554,7 @@ async function poll() {
     const txt = await fetch(dockUrl(), { signal: ctl.signal }).then((r) => r.text()).finally(() => clearTimeout(tmo));
     _pollOkAt = Date.now();
     /* si nada cambió (ventanas, pines, tema…) no se vuelve a construir el DOM */
-    if (txt !== _dockSig) { _dockSig = txt; D = JSON.parse(txt); render(); }
+    if (txt !== _dockSig) { _dockSig = txt; D = JSON.parse(txt); ordenComun(); render(); }
     renderSys();
     signalData();
     syncFsHideAndShape();
@@ -2091,10 +2093,22 @@ $("#dock").oncontextmenu = (e) => {
   c.querySelector('[data-dc="cfg"]').onclick = () => { c.classList.remove("on"); shape(); if (host.openSettings) host.openSettings(); else act({ a: "openpanel" }); };
   c.querySelector('[data-dc="quit"]').onclick = () => { c.classList.remove("on"); shape(); if (host.quit) host.quit(); else act({ a: "quit" }); };
 };
+/* El orden vive en el servidor para que lo compartan esta barra y la nativa. La primera vez se
+   sube el que hubiera guardado aquí. */
+let _ordenSubido = false;
+function ordenComun() {
+  const o = Array.isArray(D.dockOrder) ? D.dockOrder : [];
+  if (!o.length) {
+    if (!_ordenSubido && dockOrder.length) { _ordenSubido = true; act({ a: "dock_order", order: dockOrder, migrate: true }); }
+  } else if (!pinDrag && Date.now() - _ordenMio > 2500 && o.join("|") !== dockOrder.join("|")) {
+    dockOrder = o; sig = "";
+    try { localStorage.setItem("nega.dockOrder", JSON.stringify(o)); } catch {}
+  }
+}
 async function poll1() {
   try {
     const txt = await fetch(dockUrl()).then((r) => r.text());
-    if (txt !== _dockSig) { _dockSig = txt; D = JSON.parse(txt); render(); }
+    if (txt !== _dockSig) { _dockSig = txt; D = JSON.parse(txt); ordenComun(); render(); }
     renderSys();
     signalData();
     syncFsHideAndShape();
