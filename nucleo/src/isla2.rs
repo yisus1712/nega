@@ -21,7 +21,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::d2d::{rect, Alinear, Color, Lienzo};
@@ -179,6 +179,9 @@ struct Datos {
     server_time: f64,
     musica: Option<Musica>,
     avisos: Vec<Aviso>,
+    mudo: bool, mic_mudo: bool, salida: String,
+    temporizador_id: String, min_enfoque: f64, rueda_al_reves: bool,
+    controles: Option<Controles>, // solo cuando se acaban de pedir
     no_molestar: bool,
     hora_exacta: bool,
     avisos_ok: bool,
@@ -491,6 +494,14 @@ fn leer_datos(v: &Valor) -> Datos {
         server_time: v.get("serverTime").num().unwrap_or(0.0),
         musica,
         avisos,
+        mudo: audio.get("muted").bool_o(false),
+        mic_mudo: audio.get("micMuted").bool_o(false),
+        // «Altavoces (Realtek…)» → «Altavoces»
+        salida: { let t = audio.get("deviceName").texto(); t.split(" (").next().unwrap_or("").trim().to_string() },
+        temporizador_id: match v.get("timers").idx(0).get("id") { Valor::Num(x) => format!("{x}"), Valor::Nulo => String::new(), o => format!("\"{}\"", escapar_json(o.texto())) },
+        min_enfoque: v.get("focusMin").num().unwrap_or(25.0),
+        rueda_al_reves: v.get("invertScroll").bool_o(false),
+        controles: None,
         no_molestar: v.get("notifDnd").bool_o(false),
         hora_exacta: v.get("notifExactTime").bool_o(false),
         avisos_ok: v.get("notifOk").bool_o(true),
@@ -514,7 +525,7 @@ struct InfoAbierta { has: bool, sinc: bool, panel: bool }
 
 /// Lo que se está arrastrando con el ratón en la isla abierta.
 #[derive(Clone, Copy, PartialEq)]
-enum Arrastre { Seek, Vol }
+enum Arrastre { Seek, Vol, Nivel(usize) }
 
 /// Caja en coordenadas lógicas de la isla abierta (464 px de ancho, origen arriba a la izquierda).
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
@@ -718,6 +729,84 @@ fn pintar_avisos(l: &Lienzo, d: &Datos, tonos: &HashMap<String, (Color, Option<C
     }
 }
 
+// ---- pestaña de controles ----
+#[derive(Clone, Default, PartialEq)]
+struct Controles { brillo: Option<f32>, noche: bool, energia: String }
+/// Lo levanta la ventana cuando quiere brillo, luz nocturna y energía frescos; lo atiende el sondeo.
+static PEDIR_CONTROLES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn pedir_controles() {
+    PEDIR_CONTROLES.store(true, std::sync::atomic::Ordering::Relaxed);
+    *DESPIERTA.0.lock().unwrap() = true;
+    DESPIERTA.1.notify_all();
+}
+const CO_ALTO: f32 = 240.0;
+/// Barras verticales: 0 = brillo, 1 = volumen.
+fn co_barra(k: usize) -> R { R { x: 14.0 + k as f32 * 58.0, y: 42.0, w: 50.0, h: 184.0 } }
+fn co_boton(k: usize) -> R { R { x: 130.0 + (k % 3) as f32 * 108.67, y: 42.0 + (k / 3) as f32 * 75.0, w: 102.66, h: 69.0 } }
+fn co_energia(k: usize) -> R { R { x: 133.0 + k as f32 * 105.33, y: 195.0, w: 103.33, h: 28.0 } }
+const CO_ENERGIA: [(&str, &str); 3] = [("battery", "Batería"), ("balanced", "Equilibrado"), ("performance", "Rendimiento")];
+/// Valor (0 a 100) según la altura del ratón en la barra. El brillo no baja de 10: la pantalla se quedaría a oscuras.
+fn co_valor(k: usize, y: f32) -> f32 {
+    let b = co_barra(k);
+    let min = if k == 0 { 10.0 } else { 0.0 };
+    (min + (100.0 - min) * ((b.y + b.h - y) / b.h).clamp(0.0, 1.0)).round()
+}
+
+fn pintar_controles(l: &Lienzo, d: &Datos, ctl: &Controles, niveles: [f32; 2], e: Esc, rb: Option<(f32, f32)>, entra: f32) {
+    let (fuente, s, texto, apagado) = (d.fuente.as_str(), e.s, d.texto, d.apagado);
+    let sobre = |r: R| rb.map_or(false, |(x, y)| r.contiene(x, y));
+    let q = |n: f32| (entra * 1.5 - n * 0.1).clamp(0.0, 1.0);
+    for k in 0..2 {
+        let b = co_barra(k);
+        let hay = k == 1 || ctl.brillo.is_some();
+        let (a, v) = (q(k as f32) * if hay { 1.0 } else { 0.45 }, niveles[k].clamp(0.0, 100.0));
+        l.caja(e.r(b), 16.0 * s, texto.alfa(if sobre(b) && hay { 0.12 } else { 0.08 } * a));
+        let lleno = b.h * v / 100.0;
+        if hay && lleno > 0.5 {
+            // el relleno es la misma caja redondeada, recortada a la altura del nivel
+            l.recortar(rect(e.x(b.x), e.y(b.y + b.h - lleno), e.l(b.w), e.l(lleno)));
+            l.caja(e.r(b), 16.0 * s, texto.alfa(0.93 * a));
+            l.fin_recorte();
+        }
+        let t = if !hay { "--".to_string() } else if k == 1 && d.mudo { "Mudo".into() } else { format!("{}%", v.round() as i32) };
+        l.texto_con(fuente, &t, rect(e.x(b.x), e.y(b.y + 7.0), e.l(b.w), e.l(16.0)), 11.0 * s, 700, if hay && v > 86.0 { d.tema.alfa(a) } else { apagado.alfa(a) }, Alinear::Centro);
+        let g = if k == 0 { '\u{E706}' } else if d.mudo { '\u{E74F}' } else { '\u{E767}' };
+        l.simbolo(g, rect(e.x(b.x), e.y(b.y + b.h - 28.0), e.l(b.w), e.l(20.0)), 15.0 * s, if hay && v > 14.0 { d.tema.alfa(a) } else { texto.alfa(a) });
+    }
+    let enfoque = !d.temporizador_id.is_empty();
+    let salida = if d.salida.is_empty() { "Salida" } else { &d.salida };
+    let botones: [(char, &str, &str, u32, bool); 6] = [
+        ('\u{E702}', "Bluetooth", "Ajustes", 0x3b82f6, false),
+        ('\u{E708}', "Luz nocturna", if ctl.noche { "Activada" } else { "Desactivada" }, 0xf59e0b, ctl.noche),
+        ('\u{E916}', "Enfoque", if enfoque { "Activado" } else { "Desactivado" }, 0xa855f7, enfoque),
+        ('\u{E74F}', "Silenciar", if d.mudo { "Silenciado" } else { "Con sonido" }, 0xef4444, d.mudo),
+        ('\u{E7F6}', "Sonido", salida, 0x64748b, true),
+        ('\u{E720}', "Micro", if d.mic_mudo { "Silenciado" } else { "Activado" }, 0x22c55e, !d.mic_mudo),
+    ];
+    for (k, (g, t, sub, col, on)) in botones.iter().enumerate() {
+        let b = co_boton(k);
+        let a = q(2.0 + (k % 3) as f32);
+        let y = b.y + 6.0 * (1.0 - a);
+        let c = Color::rgb((col >> 16) as u8, (col >> 8) as u8, *col as u8);
+        let caja = e.r(R { y, ..b });
+        l.caja(caja, 14.0 * s, texto.alfa(if sobre(b) { 0.11 } else { 0.06 } * a));
+        if *on { l.caja(caja, 14.0 * s, c.alfa(0.18 * a)); }
+        let (cx, cy) = (e.x(b.x + 20.0), e.y(y + 19.0));
+        l.circulo(cx, cy, 11.5 * s, if *on { c.alfa(a) } else { texto.alfa(0.12 * a) });
+        l.simbolo(*g, rect(cx - 11.5 * s, cy - 11.5 * s, 23.0 * s, 23.0 * s), 12.0 * s, if *on { Color::rgb(255, 255, 255).alfa(a) } else { texto.alfa(a) });
+        l.texto_con(fuente, t, rect(e.x(b.x + 9.0), e.y(y + 34.0), e.l(b.w - 14.0), e.l(16.0)), 11.5 * s, 600, texto.alfa(a), Alinear::Izq);
+        l.texto_con(fuente, sub, rect(e.x(b.x + 9.0), e.y(y + 49.0), e.l(b.w - 14.0), e.l(14.0)), 10.0 * s, 400, apagado.alfa(a), Alinear::Izq);
+    }
+    let a = q(4.0);
+    l.caja(e.r(R { x: 130.0, y: 192.0, w: 320.0, h: 34.0 }), 12.0 * s, texto.alfa(0.06 * a));
+    for (k, (id, t)) in CO_ENERGIA.iter().enumerate() {
+        let b = co_energia(k);
+        let on = ctl.energia == *id;
+        if on { l.caja(e.r(b), 9.0 * s, texto.alfa(0.93 * a)); } else if sobre(b) { l.caja(e.r(b), 9.0 * s, texto.alfa(0.07 * a)); }
+        l.texto_con(fuente, t, e.r(b), 11.5 * s, if on { 600 } else { 400 }, if on { d.tema.alfa(a) } else { apagado.alfa(a) }, Alinear::Centro);
+    }
+}
+
 /// Pasa el ratón (DIPs de la ventana) a coordenadas lógicas de la isla abierta.
 fn raton_a_base(x: f32, y: f32, ox: f32, oy: f32, s: f32) -> (f32, f32) { ((x - ox) / s, (y - oy) / s) }
 
@@ -770,7 +859,11 @@ struct Isla {
     monitor: MonitorDestino,
     prueba_cancion: Option<PruebaCancion>,
     abierto: bool,
-    pestana: &'static str, // «music» o «notifs»: las que dibuja Rust
+    pestana: &'static str, // «music», «notifs» o «controls»: las que dibuja Rust
+    ctl: Controles,
+    niveles: [Muelle; 2],   // brillo y volumen de la pestaña de controles
+    nivel_mio: Instant,     // hasta cuándo manda lo que acaba de mover el usuario
+    nivel_envio: Instant,
     pest_fade: Muelle,
     desp: Muelle,           // desplazamiento de la lista de avisos
     apertura: Muelle,     // 0 = compacta, 1 = isla abierta (pestaña de música)
@@ -987,7 +1080,42 @@ impl Isla {
         self.pestana = t;
         self.desp.fijar(0.0);
         self.pest_fade.fijar(0.0);
+        if t == "controls" { pedir_controles(); }
         self.pest_fade.ir_a(1.0);
+    }
+
+    /// Mueve el brillo (0) o el volumen (1). Mientras se arrastra se manda como mucho cada 70 ms.
+    fn poner_nivel(&mut self, k: usize, v: f32, ya: bool) {
+        let ahora = Instant::now();
+        self.niveles[k].ir_a(v);
+        if k == 0 { self.ctl.brillo = Some(v); } else { self.datos.volumen = v; }
+        self.nivel_mio = ahora + Duration::from_millis(1500);
+        if ya || ahora.duration_since(self.nivel_envio) > Duration::from_millis(70) {
+            self.nivel_envio = ahora;
+            accion(&format!("{{\"a\":\"{}\",\"v\":{v}}}", if k == 0 { "brightness" } else { "volume" }));
+        }
+    }
+
+    /// Clic en la pestaña de controles (lo que no son las barras).
+    fn clic_controles(&mut self, x: f32, y: f32) {
+        if let Some(k) = (0..6).find(|k| co_boton(*k).contiene(x, y)) {
+            match k {
+                0 => accion("{\"a\":\"open_settings\",\"what\":\"bluetooth\"}"),
+                1 => { self.ctl.noche = !self.ctl.noche; accion("{\"a\":\"nightlight_toggle\"}"); }
+                2 => if self.datos.temporizador_id.is_empty() {
+                    accion(&format!("{{\"a\":\"timer\",\"min\":{},\"text\":\"Enfoque\"}}", self.datos.min_enfoque));
+                } else {
+                    accion(&format!("{{\"a\":\"untimer\",\"id\":{}}}", self.datos.temporizador_id));
+                },
+                3 => { self.datos.mudo = !self.datos.mudo; accion("{\"a\":\"mute\"}"); }
+                4 => accion("{\"a\":\"audio_cycle\"}"),
+                _ => { self.datos.mic_mudo = !self.datos.mic_mudo; accion("{\"a\":\"mic\"}"); }
+            }
+        } else if let Some(k) = (0..3).find(|k| co_energia(*k).contiene(x, y)) {
+            self.ctl.energia = CO_ENERGIA[k].0.into();
+            accion(&format!("{{\"a\":\"power_mode\",\"v\":\"{}\"}}", CO_ENERGIA[k].0));
+            pedir_controles();
+        }
     }
 
     /// Vuelve a la isla compacta.
@@ -1088,7 +1216,7 @@ impl Isla {
         let forma_abierta = if self.datos.forma_abierta == "muesca" { Forma::Muesca } else { Forma::Flotante };
         let forma = if self.abierto { forma_abierta } else { forma_compacta };
         let (w, hh, r) = if self.abierto {
-            let alto = if self.pestana == "notifs" { alto_avisos(self.datos.avisos.len()) } else if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
+            let alto = if self.pestana == "notifs" { alto_avisos(self.datos.avisos.len()) } else if self.pestana == "controls" { CO_ALTO } else if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
             (W_ABIERTO, alto, 28.0 * self.datos.esquina)
         } else {
             let mut md = medidas(&m, &self.datos, forma_compacta);
@@ -1122,7 +1250,7 @@ impl Isla {
             self.letra_y.ir_a(0.0);
             self.desliz.fijar(0.0);
         }
-        self.solido.ir_a(if if self.abierto { self.pestana == "notifs" } else { matches!(m, Modo::Aviso { .. }) } { 1.0 } else { 0.0 });
+        self.solido.ir_a(if if self.abierto { self.pestana != "music" } else { matches!(m, Modo::Aviso { .. }) } { 1.0 } else { 0.0 });
         self.modo = m;
         self.ancho.ir_a(w * s);
         self.alto.ir_a(hh * s);
@@ -1145,6 +1273,7 @@ impl Isla {
         !(self.ancho.quieto_en(ahora) && self.alto.quieto_en(ahora) && self.radio.quieto_en(ahora) && self.fundido.quieto_en(ahora)
             && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora) && self.solido.quieto_en(ahora)
             && self.apertura.quieto_en(ahora) && self.pest_fade.quieto_en(ahora) && self.desp.quieto_en(ahora)
+            && self.niveles.iter().all(|m| m.quieto_en(ahora))
             && self.letra_fade.quieto_en(ahora) && self.letra_y.quieto_en(ahora) && self.desliz.quieto_en(ahora))
             || matches!(&self.modo, Modo::Musica(m) if m.sonando)
             || self.aviso.is_some()
@@ -1276,7 +1405,7 @@ fn pintar_abierta(
     can: Option<&Musica>, letras: Option<&Letras>, pos: f64,
     seek_vista: Option<f32>, vol_vista: Option<f32>,
     ox: f32, y0: f32, s: f32, raton: Option<(f32, f32)>,
-    pestana: &str, desp: f32, entra: f32, tonos: &HashMap<String, (Color, Option<Color>)>,
+    pestana: &str, desp: f32, entra: f32, ctl: &Controles, niveles: [f32; 2], tonos: &HashMap<String, (Color, Option<Color>)>,
 ) {
     let fuente = d.fuente.as_str();
     let texto = d.texto;
@@ -1307,6 +1436,7 @@ fn pintar_abierta(
         l.texto_con(fuente, &clock_str(&d.reloj24), rect(e.x(320.0), e.y(8.0), e.l(130.0), e.l(22.0)), 11.0 * s, 500, apagado, Alinear::Der);
     }
 
+    if pestana == "controls" { return pintar_controles(l, d, ctl, niveles, e, rb, entra); }
     if pestana == "notifs" { return pintar_avisos(l, d, tonos, e, rb, desp, entra); }
 
     let Some(m) = can.filter(|_| lay.info.has) else {
@@ -1546,6 +1676,7 @@ fn pintar(i: &mut Isla) {
     let raton = i.raton_en;
     let ap = i.apertura.valor_en(ahora).clamp(0.0, 1.0);
     let tinte = i.tinte;
+    let (ctl, niveles) = (&i.ctl, [i.niveles[0].valor_en(ahora), i.niveles[1].valor_en(ahora)]);
     let (pestana, desp, entra) = (i.pestana, i.desp.valor_en(ahora), i.pest_fade.valor_en(ahora).clamp(0.0, 1.0));
     let seek_vista = i.seek_vista;
     let vol_vista = i.vol_vista;
@@ -1735,7 +1866,7 @@ fn pintar(i: &mut Isla) {
             l.capa(ap);
             let s_ab = i.datos.escala_abierta;
             let ox_ab = cx - W_ABIERTO * s_ab / 2.0;
-            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton, pestana, desp, entra, tonos);
+            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton, pestana, desp, entra, ctl, niveles, tonos);
             l.fin_capa();
         }
         l.desplazar(0.0, 0.0);
@@ -1851,7 +1982,15 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     if let Some(md) = &d.monitor {
                         if md.clave != i.monitor.clave { colocar_ventana(h, i, md); i.monitor = md.clone(); }
                     }
-                    i.datos = Datos { arte: None, iconos: Vec::new(), colores_icono: Vec::new(), fuente_datos: None, monitor: None, ..d };
+                    let mio = Instant::now() < i.nivel_mio;
+                    if let Some(c) = &d.controles {
+                        let brillo = if mio { i.ctl.brillo } else { c.brillo };
+                        i.ctl = Controles { brillo, ..c.clone() };
+                        if let Some(b) = brillo { i.niveles[0].ir_a(b); }
+                    }
+                    let vol = if mio { i.datos.volumen } else { d.volumen };
+                    i.niveles[1].ir_a(vol);
+                    i.datos = Datos { controles: None, volumen: vol, arte: None, iconos: Vec::new(), colores_icono: Vec::new(), fuente_datos: None, monitor: None, ..d };
                     if i.arrastre.is_none() { i.seek_vista = None; i.vol_vista = None; }
                     i.sincronizar_cancion();
                     i.mirar_avisos();
@@ -1871,7 +2010,13 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     let lay = layout_abierto(&i.datos, info, i.datos.letras.as_ref());
                     let (bx, by) = raton_a_base(x, y, g.ox, g.oy, g.s);
                     let vol_hit = R { x: lay.vol.x - 6.0, y: lay.vol_area.y, w: lay.vol.w + 12.0, h: lay.vol_area.h };
-                    if lay.info.has && lay.seek.contiene(bx, by) {
+                    if i.pestana == "controls" {
+                        if let Some(k) = (0..2).find(|k| co_barra(*k).contiene(bx, by) && (*k == 1 || i.ctl.brillo.is_some())) {
+                            i.arrastre = Some(Arrastre::Nivel(k));
+                            SetCapture(h);
+                            i.poner_nivel(k, co_valor(k, by), true);
+                        }
+                    } else if lay.info.has && lay.seek.contiene(bx, by) {
                         i.arrastre = Some(Arrastre::Seek);
                         i.seek_vista = Some(((bx - lay.seek.x) / lay.seek.w).clamp(0.0, 1.0));
                     } else if lay.info.has && vol_hit.contiene(bx, by) {
@@ -1883,7 +2028,17 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 Some(LRESULT(0))
             }
             WM_MOUSEWHEEL => {
-                if i.abierto && i.pestana == "notifs" {
+                if i.abierto && i.pestana == "controls" {
+                    // la rueda sobre una barra la mueve de 4 en 4
+                    let g = geometria_abierta(i);
+                    let (bx, by) = i.raton_en.map(|(x, y)| raton_a_base(x, y, g.ox, g.oy, g.s)).unwrap_or((-1.0, -1.0));
+                    if let Some(k) = (0..2).find(|k| co_barra(*k).contiene(bx, by) && (*k == 1 || i.ctl.brillo.is_some())) {
+                        let sube = (((w.0 >> 16) as i16) > 0) != i.datos.rueda_al_reves;
+                        let v = (i.niveles[k].objetivo() + if sube { 4.0 } else { -4.0 }).clamp(if k == 0 { 10.0 } else { 0.0 }, 100.0);
+                        i.poner_nivel(k, v, true);
+                        despertar(h);
+                    }
+                } else if i.abierto && i.pestana == "notifs" {
                     let paso = ((w.0 >> 16) as i16) as f32 / 120.0 * AV_PASO * 1.5;
                     i.desp.ir_a((i.desp.objetivo() - paso).clamp(0.0, tope_avisos(i.datos.avisos.len())));
                     despertar(h);
@@ -1911,8 +2066,9 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     let info = i.info_abierta();
                     let g = geometria_abierta(i);
                     let lay = layout_abierto(&i.datos, info, i.datos.letras.as_ref());
-                    let (bx, _by) = raton_a_base(x, y, g.ox, g.oy, g.s);
+                    let (bx, by) = raton_a_base(x, y, g.ox, g.oy, g.s);
                     match drag {
+                        Arrastre::Nivel(k) => i.poner_nivel(k, co_valor(k, by), false),
                         Arrastre::Seek => { if lay.info.has { i.seek_vista = Some(((bx - lay.seek.x) / lay.seek.w).clamp(0.0, 1.0)); } }
                         Arrastre::Vol => { i.vol_vista = Some(((bx - lay.vol.x) / lay.vol.w).clamp(0.0, 1.0) * 100.0); }
                     }
@@ -1938,8 +2094,9 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         let info = i.info_abierta();
                         let g = geometria_abierta(i);
                         let lay = layout_abierto(&i.datos, info, i.datos.letras.as_ref());
-                        let (bx, _by) = raton_a_base(x, y, g.ox, g.oy, g.s);
+                        let (bx, by) = raton_a_base(x, y, g.ox, g.oy, g.s);
                         match drag {
+                            Arrastre::Nivel(k) => { let _ = ReleaseCapture(); i.poner_nivel(k, co_valor(k, by), true); }
                             Arrastre::Seek => {
                                 let frac = i.seek_vista.unwrap_or_else(|| ((bx - lay.seek.x) / lay.seek.w).clamp(0.0, 1.0)).clamp(0.0, 1.0);
                                 i.seek_vista = Some(frac);
@@ -1964,13 +2121,18 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     for (k, _, r) in &lay.tabs { if r.contiene(bx, by) { tab_clic = Some(*k); } }
                     if lay.settings.contiene(bx, by) { tab_clic = Some("settings"); }
                     if let Some(t) = tab_clic {
-                        if t == "music" || t == "notifs" {
+                        if t == "music" || t == "notifs" || t == "controls" {
                             if t != i.pestana { i.poner_pestana(t); i.actualizar(h); }
                         } else {
                             // las demás pestañas las sigue abriendo Electron (isla HTML)
                             pedir_abrir_tab(t);
                             if t == "settings" { i.cerrar(h); }
                         }
+                        return Some(LRESULT(0));
+                    }
+                    if i.pestana == "controls" {
+                        i.clic_controles(bx, by);
+                        despertar(h);
                         return Some(LRESULT(0));
                     }
                     if i.pestana == "notifs" {
@@ -2043,11 +2205,12 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         "ocultar" => { i.cedida = true; i.abierto = false; i.arrastre = None; i.apertura.fijar(0.0); i.mostrar_u_ocultar(h); }
                         "mostrar" => { i.cedida = false; i.abierto = false; i.arrastre = None; i.mostrar_u_ocultar(h); i.actualizar(h); }
                         "abrir" => { i.cedida = false; i.abrir(h); }
-                        "abrir notifs" => {
+                        "abrir notifs" | "abrir controls" => {
                             i.cedida = false;
                             i.mostrar_u_ocultar(h);
                             i.abrir(h);
-                            if i.pestana != "notifs" { i.poner_pestana("notifs"); i.actualizar(h); }
+                            let t = if o.ends_with("controls") { "controls" } else { "notifs" };
+                            if i.pestana != t { i.poner_pestana(t); i.actualizar(h); }
                             // abierta desde otro sitio (la campana de la barra): si el ratón no llega, se cierra sola
                             if !i.raton { SetTimer(Some(h), TEMPORIZADOR + 3, 6000, None); }
                         }
@@ -2154,7 +2317,7 @@ pub fn crear(puerto: u16) {
             arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, vivo_prueba: None,
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
             abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
-            tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", pest_fade: Muelle::new(1.0, 120.0, 1.0), desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
+            tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
@@ -2292,7 +2455,18 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
                     let (c2, b) = s.get_bytes(&format!("/static/fonts/{}.woff2", d.fuente.to_lowercase()));
                     if c2 == 200 { d.fuente_datos = Some(b); }
                 }
-                *DATOS.lock().unwrap() = Some(d);
+                if PEDIR_CONTROLES.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    let (c2, cu) = s.get("/api/local/controls");
+                    if c2 == 200 {
+                        let c = json::leer(&cu);
+                        d.controles = Some(Controles { brillo: c.get("brightness").num().map(|x| x as f32), noche: c.get("nightlight").bool_o(false), energia: { let x = c.get("powerMode").texto(); if x.is_empty() { "balanced".into() } else { x.to_string() } } });
+                    }
+                }
+                // si la ventana aún no ha recogido el envío anterior, no se le pierden sus controles
+                let mut hueco = DATOS.lock().unwrap();
+                if d.controles.is_none() { d.controles = hueco.as_mut().and_then(|x| x.controles.take()); }
+                *hueco = Some(d);
+                drop(hueco);
                 unsafe { let _ = PostMessageW(Some(HWND(hh as *mut _)), WM_APP_DATOS, WPARAM(0), LPARAM(0)); }
             } else if c == 0 {
                 ses = None; // el servidor se ha reiniciado: conexión nueva
@@ -2326,6 +2500,18 @@ mod pruebas {
         assert_eq!(letra_en(&l, 5.0), Some(("Segunda".into(), 4.5, 9.0)));
         assert_eq!(letra_en(&l, 10.0), Some((String::new(), 9.0, 12.0)));
         assert_eq!(letra_en(&l, 99.0), Some(("Última".into(), 12.0, 16.5)));
+    }
+
+    #[test]
+    fn barras_de_controles() {
+        let (b, v) = (co_barra(0), co_barra(1));
+        assert_eq!(co_valor(1, v.y - 50.0), 100.0);
+        assert_eq!(co_valor(1, v.y + v.h + 50.0), 0.0);
+        assert_eq!(co_valor(0, b.y + b.h + 50.0), 10.0); // el brillo nunca se apaga del todo
+        assert_eq!(co_valor(1, v.y + v.h / 2.0), 50.0);
+        // nada se pisa ni se sale de la isla
+        assert!(co_boton(2).x + co_boton(2).w <= 450.1 && co_boton(5).y + co_boton(5).h <= 192.0);
+        assert!(co_energia(2).x + co_energia(2).w <= 450.1);
     }
 
     #[test]

@@ -606,8 +606,8 @@ function openIslandTab(tab) {
   const rawTab = String(tab || "notifs");
   const safeTab = ALLOWED_TABS.has(rawTab) ? rawTab : "notifs";
   const t = JSON.stringify(safeTab);
-  // los avisos los dibuja Rust, salvo que la isla HTML ya esté abierta
-  if (ISLA_RUST && safeTab === "notifs" && !islaHtmlAbierta && menuRustVivo()) { menuRustOrden("isla abrir notifs"); return; }
+  // los avisos y los controles los dibuja Rust, salvo que la isla HTML ya esté abierta
+  if (ISLA_RUST && (safeTab === "notifs" || safeTab === "controls") && !islaHtmlAbierta && menuRustVivo()) { menuRustOrden(`isla abrir ${safeTab}`); return; }
   const w = islandWins[0];
   if (w && !w.isDestroyed()) {
     try { w.show(); w.focus(); } catch {}
@@ -792,7 +792,7 @@ ipcMain.on("rust-isla", (e, orden) => {
   if (!isLocalSender(e) || !ISLA_RUST) return;
   if (orden === "mostrar" || orden === "ocultar") { islaHtmlAbierta = orden === "ocultar"; menuRustOrden(`isla ${orden}`); }
   else if (orden === "abrir music") menuRustOrden("isla abrir");
-  else if (orden === "abrir notifs") menuRustOrden("isla abrir notifs");
+  else if (orden === "abrir notifs" || orden === "abrir controls") menuRustOrden(`isla ${orden}`);
 });
 ipcMain.on("hide-start", (e) => {
   if (!isLocalSender(e)) return;

@@ -675,8 +675,8 @@ function showTab(t) {
 }
 $$("#tabs button").forEach((b) => (b.onclick = (e) => {
   e.stopPropagation();
-  // las pestañas de música y avisos las dibuja Rust: se encoge esta y, al volver a la compacta, Rust la abre
-  if (RUST_ISLA && (b.dataset.tab === "music" || b.dataset.tab === "notifs") && host.rustIsla) {
+  // las pestañas de música, avisos y controles las dibuja Rust: se encoge esta y, al volver a la compacta, Rust la abre
+  if (RUST_ISLA && ["music", "notifs", "controls"].includes(b.dataset.tab) && host.rustIsla) {
     setOpen(false);
     setTimeout(() => { if (!open && host.rustIsla) host.rustIsla(`abrir ${b.dataset.tab}`); }, 640);
     return;
@@ -2626,7 +2626,7 @@ if ($("#c-vol")) $("#c-vol").addEventListener("input", (e) => {
 });
 $("#c-mute").onclick = () => act({ a: "mute" }).then(poll1);
 $("#c-mic").onclick = () => act({ a: "mic" }).then(poll1);
-if ($("#c-bt")) $("#c-bt").onclick = () => act({ a: "launch", path: "ms-settings:bluetooth" });
+if ($("#c-bt")) $("#c-bt").onclick = () => act({ a: "open_settings", what: "bluetooth" });
 if ($("#c-night")) $("#c-night").onclick = () => act({ a: "nightlight_toggle" });
 if ($("#c-focus")) $("#c-focus").onclick = () => {
   const ts = S.timers || [];

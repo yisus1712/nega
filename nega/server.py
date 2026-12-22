@@ -2998,6 +2998,7 @@ class Server:
         elif a == "open_settings":
             target = {
                 "sound": "ms-settings:sound",
+                "bluetooth": "ms-settings:bluetooth",
                 "network-wifi": "ms-settings:network-wifi",
                 "network-status": "ms-settings:network-status",
                 "network-ethernet": "ms-settings:network-ethernet",
