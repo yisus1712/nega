@@ -15,9 +15,10 @@ Eres un ingeniero senior de Rust y Windows (Win32, Direct2D, DirectWrite, Direct
 - **Servidor:** Python en `nega/` (aiohttp, puerto 8765). El estado de la isla sale de `GET /api/local/state?lite=1`. Los ajustes se cambian con `POST /api/local/action {"a":"set","key":…,"value":…}`.
 - **Electron (`isla/main.js`, `isla/preload.js`):** ventanas HTML de la isla (`web/island/`), la barra (`web/dock/`), los ajustes y el agente.
 - **Núcleo Rust (`nucleo/`):** un solo proceso, `nega-nucleo.exe --ui --port 8765`, para todo lo visual nativo. Electron lo lanza y le da órdenes por stdin, una por línea. El núcleo contesta por stdout.
-  - `src/ui.rs`: reparte las órdenes («menu …», «isla …», «cerrar»).
+  - `src/ui.rs`: reparte las órdenes («menu …», «isla …», «barra …», «cerrar»).
   - `src/menu2.rs`: menú de inicio nativo, ya en uso.
-  - `src/isla2.rs`: isla compacta nativa, en pruebas. Se activa con el ajuste `island_rust`.
+  - `src/isla2.rs`: isla nativa. Se apaga con el ajuste `island_rust`.
+  - `src/dock2.rs`: barra de tareas nativa. Se apaga con el ajuste `dock_rust`.
   - `src/d2d.rs`: motor de dibujo (lienzo Direct2D, formas, degradados, capas, texto, imágenes, fuentes .woff2 cargadas en memoria).
   - `src/muelle.rs`: muelle amortiguado para animar.
   - `src/json.rs`: lector de JSON sin dependencias.
@@ -49,16 +50,7 @@ Eres un ingeniero senior de Rust y Windows (Win32, Direct2D, DirectWrite, Direct
 - Escribe en español: comentarios, commits y mensajes.
 - Objetivo de la versión: bonita, fluida (nada de saltos ni «mini zoom»: todo interpolado con el muelle), muy poca RAM (meta total por debajo de 120 MB) y CPU casi a cero en reposo.
 
-## Qué hacer, en este orden
-1. **Isla compacta Rust, lo que falta:**
-   - letra de la canción en la compacta (la HTML calcula la línea con `compactLyrics`, `compactLineText` y `compactPos`);
-   - el ajuste `idleShow` (hora, fecha, CPU, tiempo);
-   - clic en la alarma que suena para silenciarla (acción `a:"timer"`, mira cómo lo hace la HTML);
-   - la isla en el monitor elegido (`island_monitor`);
-   - tema blanco.
-2. **Fase 2, pestañas de la isla abierta en Rust**, por orden de uso: música primero. Mientras falte una pestaña, se abre la de Electron.
-3. **Fase 3, la barra en Rust:** anclados y abiertos, reordenar manteniendo pulsado (mira `web/dock/index.html`, que ya funciona bien: el orden se guarda en `nega.dockOrder` y en `pins_order`), vista previa, reloj, volumen, red, autoocultar y varias pantallas. La bandeja ya está en Rust (`--bandeja`).
-4. **Fase 4:** Electron solo bajo demanda (ajustes, agente) y que se cierre al terminar. Mide la RAM antes y después.
-5. **Fase 5:** Python más ligero (carga diferida de módulos, menos sondeos).
+## Qué hacer
+Lo que falta y su orden están en `PLAN-V4.md` (tareas sin marcar y registro del final). Si este texto y el plan no coinciden, manda el plan.
 
 Al terminar cada paso, deja un resumen corto: qué hiciste, cómo lo probaste (con la ruta de las capturas), qué RAM medías y qué queda.

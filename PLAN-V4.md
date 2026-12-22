@@ -71,8 +71,9 @@ Hoy son 2.939 líneas de JS y 1.181 de CSS, con 12 pestañas.
 
 1.976 líneas.
 
-- [ ] Iconos anclados y abiertos, vista previa al pasar el ratón, bandeja, reloj, volumen y red.
-- [ ] Autoocultar, todas las pantallas y la posición abajo, a la izquierda o a la derecha.
+- [x] (22-12, `nucleo/src/dock2.rs`) Iconos anclados y abiertos, vista previa al pasar el ratón, bandeja, reloj, volumen, red, música, menús, lupa y onda. Ajuste `dock_rust`.
+- [~] (22-12) Autoocultar, todas las pantallas y la posición abajo. A izquierda o derecha sigue la de Electron.
+- [ ] Soltar archivos sobre un icono (la HTML sí lo hace; en Rust falta `IDropTarget`).
 - [ ] La bandeja ya está en Rust (`--bandeja`): se integra.
 
 ## Fase 4: quitar Electron del arranque normal (1 sesión)
@@ -102,7 +103,7 @@ Es una WebView que muestra `web/phone` servida por el PC.
 ## Fase 7: versión 4.0 estable (1 sesión)
 
 - [ ] Pruebas completas en el PC de Don durante unos días (él la usa a diario).
-- [ ] Instalador nuevo y actualización automática desde la 1.3.17 conservando sus datos.
+- [~] (22-12) Instalador nuevo con el núcleo Rust dentro (`nega/bin`). Falta probar la actualización desde la 1.3.18 en un PC real.
 - [ ] README y página de descarga para los amigos.
 - [ ] Subir a GitHub solo cuando Don lo confirme.
 
@@ -124,3 +125,10 @@ Es una WebView que muestra `web/phone` servida por el PC.
 - 18-12 (noche): isla Rust con las tres formas (flotante/muesca/rayita al maximizar), cristal líquido con reflejo que sigue al ratón y Nunito cargada desde /static/fonts (woff2 en memoria). Pendiente: comprobar el reposo flotante con juego a pantalla completa (en una captura salió pequeño: mirar fgFull/oculta), colores de marca en avisos, y el paso a la isla abierta de Electron. No hacer pruebas en pantalla mientras Don juega: la ventana de prueba es TOPMOST.
 - 19-12 (mañana): isla compacta Rust terminada en lo que pedía el plan: letra sincronizada tipo karaoke (con `RelojCancion`, muelle para frases largas y fundido de entrada), `idleShow` (time/time_only/date/cpu/time_weather/none; clima por HTTPS a open-meteo), clic en la alarma (`timer_ack`), monitor elegido (`island_monitor`, con DPI por monitor y recreación de la ventana HTML de Electron), tema blanco y los demás temas de CSS. Pruebas: `cargo test --release` (12 verdes, 4 nuevas de isla2), capturas en `%TEMP%\nega-capturas` (idle_show, tema blanco, monitor disp:1 con píldora y rayita al 125 %, letra con «isla canto», alarma con aviso y `timer_ack` verificado por estado; el clic se envió con `WM_LBUTTONUP` a una ventana de prueba, sin tocar el ratón del dueño). Ajustes restaurados por API (theme negro, idle_show time, island_monitor primary, shape_max slim, timer_sound una_vez). RAM medida tras reiniciar: `nega-nucleo` 47,1 MB de trabajo (33,5 MB privados), CPU 1,0 % de un núcleo en reposo; Electron sigue en 574 MB (fase 4).
 - 19-12 (tarde): fase 2, pestaña de música abierta en Rust (`isla2.rs`, `d2d.rs` con `triangulo` y `tinte_arte`; `isla/main.js` y `web/island/island.js` para el puente). Alturas 244/204/268/336, muelle al abrir/cerrar, arrastre de progreso y volumen, Aa (letra), tinte, pestañas, karaoke con letra sincronizada real de Spotify, letra plana/mensajes, sondeo de `/api/lyrics`, `/api/art` (clave numérica o texto), `/api/appicon` e insignia; fondo con tinte neutro para carátulas blancas como `tintFrom`. Las demás pestañas piden `isla abrir <tab>` y se abren en la ventana HTML de Electron; al volver a música el HTML se encoge y oculta su ventana sin cerrar ni recrear ninguna (solo se recrea al cambiar de monitor), comprobado por CDP: `rust=1`, compacta → clic Rust → Avisos HTML → clic música → Rust compacta, con `NegaIsla` única ventana visible y mismos 6 procesos `Nega`. Pruebas: `cargo test --release` (15 verdes, 3 nuevas de isla2), `node --check` en los dos JS, capturas en `%TEMP%\nega-capturas` (`f2_*.png`: vacía, sincronizada de prueba, sin letra, tinte off, arrastre seek, Avisos HTML, vuelta a Rust, y con Spotify real `f2_real_final_rec.png` carátula/insignia/tinte gris/karaoke y `f2_real_plano_rec.png` sin panel de letra; el clic se envió con `WM_LBUTTONUP` a una ventana de prueba y los clics del HTML por CDP). Ajustes restaurados por API (lyrics true, musicTint true, theme negro, island_monitor primary, shape_max slim, timer_sound una_vez). RAM tras reiniciar la copia: `nega-nucleo` 53,1 MB de trabajo (53,7 MB privados; 48,8 MB antes del arreglo de carátula), CPU 0,52 % de un núcleo en reposo, lanzadores `pythonw` 10,8 MB; Electron 596,8 MB en 6 procesos (fase 4). Queda de fase 2: avisos y demás pestañas en Rust (siguen en Electron), pruebas de letra plana con canción real sin letra sincronizada y colores de marca en avisos.
+- 22-12 (madrugada), versión 4.0.0 local, sin publicar:
+  - Discord salía como «D»: el anclado guardaba `Discord\app-1.0.X\Discord.exe` y esa carpeta desaparece al actualizarse. `taskbar.current_exe` busca la carpeta nueva, el anclado se corrige solo y la barra reintenta los iconos que fallan. Un icono de un solo color (EarTrumpet) se cambia por la inicial.
+  - Arranque con Windows: la clave Run usaba `-m nega` sin carpeta de trabajo. Ahora usa `scripts/nega-arranque.pyw`. Falta ver un reinicio real.
+  - Barra en Rust (`dock2.rs`), encendida por defecto igual que la isla. Órdenes: `barra crear [una]`, `barra quitar`, `proteger 1|0`. Contesta `barra lista|fallo|inicio|ajustes|isla <pestaña>|salir`. El orden de los iconos vive ahora en el servidor (`dock_order`). Si el núcleo se cae, vuelve en unos segundos; a la tercera, regresa la de Electron.
+  - Pruebas de la barra: `NEGA_BARRA_FIJA=1` (no se esconde y admite ratón simulado con mensajes) y `NEGA_BARRA_SUBE=300`.
+  - Memoria de Electron: de 6 procesos y unos 560 MB a 4 procesos y unos 340 MB (memoria de trabajo). El núcleo, 56 MB y 0,2 % de un núcleo de CPU en reposo.
+  - El instalador compila el núcleo sin depender de Visual C++ y lo mete en `nega/bin`, que también viaja en la actualización automática.
