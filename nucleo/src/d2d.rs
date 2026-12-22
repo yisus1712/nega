@@ -909,8 +909,9 @@ pub fn miniatura_de(datos: &[u8], lado: u32, giro: impl Fn(&[u8]) -> u16) -> Opt
 /// Lado de la imagen de fondo que saca `fondo_arte`.
 pub const LADO_FONDO: u32 = 320;
 
-/// El fondo de la isla con la paleta puesta: manchas suaves con los colores de la carátula sobre negro, sin
-/// que se reconozca la imagen. Manda el color principal y los demás se quedan como matices. Se prepara una
+/// El fondo de la isla con la paleta puesta: el color principal de la carátula, fundido, con los demás
+/// como matices y sin que se reconozca la imagen. Es el mismo color de la barra y los botones. Solo se va a
+/// negro si la carátula es negra. Se prepara una
 /// vez por canción, fuera del hilo que pinta.
 pub fn fondo_arte(datos: &[u8]) -> Option<Vec<u8>> {
     const N: usize = LADO_FONDO as usize;
@@ -933,13 +934,18 @@ pub fn fondo_arte(datos: &[u8]) -> Option<Vec<u8>> {
         conv.Initialize(&esc, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
         conv.CopyPixels(std::ptr::null(), LADO_FONDO * 4, &mut px).ok()?;
     }
-    Some(fondo_de_pixeles(px, N))
+    let tinte = tinte_arte(datos).map(|c| [c.0, c.1, c.2]);
+    Some(fondo_de_pixeles(px, N, tinte))
 }
 
-fn fondo_de_pixeles(px: Vec<u8>, n: usize) -> Vec<u8> {
+fn fondo_de_pixeles(px: Vec<u8>, n: usize, tinte: Option<[f32; 3]>) -> Vec<u8> {
     let mut a: Vec<[f32; 3]> = px.chunks_exact(4).map(|p| [p[2] as f32 / 255.0, p[1] as f32 / 255.0, p[0] as f32 / 255.0]).collect();
     let luz = |p: &[f32; 3]| p[0] * 0.213 + p[1] * 0.715 + p[2] * 0.072;
-    let principal = color_principal(&a);
+    let parte = |f: &dyn Fn(&[f32; 3]) -> bool| a.iter().filter(|p| f(p)).count() as f32 / a.len() as f32;
+    let viva = parte(&|p| { let (mx, mn) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2])); mx > 0.15 && mx - mn > 0.25 * mx });
+    // 1 = carátula de colores, 0 = casi toda negra
+    let color = (1.25 - 1.9 * parte(&|p| luz(p) < 0.16)).clamp(0.0, 1.0);
+    let principal = tinte.filter(|_| viva > 0.3).unwrap_or_else(|| color_principal(&a));
     let luz_pr = luz(&principal).max(0.02);
     // tres pasadas de media en cada sentido: casi idéntico a un desenfoque gaussiano
     let radio = (n / 8).max(1) as isize;
@@ -960,18 +966,19 @@ fn fondo_de_pixeles(px: Vec<u8>, n: usize) -> Vec<u8> {
     let mut luces: Vec<f32> = a.iter().step_by(17).map(luz).collect();
     luces.sort_by(|x, y| x.total_cmp(y));
     let (bajo, alto) = (luces[luces.len() / 10], luces[luces.len() * 19 / 20]);
-    // lo más claro de la carátula se queda en un brillo bajo y lo demás cae a negro; las oscuras, aún menos
-    let techo = 0.21 * (alto / 0.5).sqrt().clamp(0.0, 1.0);
+    // en una de colores el color llega a toda la isla; en una negra solo asoma en lo más claro
+    let techo = (0.21 + 0.04 * color) * (alto / 0.5).sqrt().clamp(0.0, 1.0);
+    let suelo = 0.12 + 0.33 * color;
     for p in &mut a {
         let l = luz(p);
-        let k = (l / luz_pr).min(1.5) * 0.55;
+        let k = 0.55 * ((l / luz_pr).min(1.5) * (1.0 - color) + (alto / luz_pr).min(1.0) * color);
         for c in 0..3 { p[c] = p[c] * 0.45 + principal[c] * k; }
         let g = luz(p);
-        for c in p.iter_mut() { *c = (g + (*c - g) * 1.6).clamp(0.0, 1.0); }
+        for c in p.iter_mut() { *c = (g + (*c - g) * 1.9).clamp(0.0, 1.0); }
         let t = (1.0 - (alto - l) / (alto - bajo).max(0.22)).clamp(0.0, 1.0).powf(1.4);
-        let brillo = techo * (0.12 + 0.88 * t) / luz(p).max(0.03);
+        let brillo = techo * (suelo + (1.0 - suelo) * t) / luz(p).max(0.03);
         // un rojo o un azul puros tienen poca luz: sin este tope saldrían encendidos
-        let brillo = brillo.min(0.36 / p[0].max(p[1]).max(p[2]).max(0.01));
+        let brillo = brillo.min((0.36 + 0.10 * color) / p[0].max(p[1]).max(p[2]).max(0.01));
         for c in p.iter_mut() { *c *= brillo; }
     }
     let mut azar = 0x9E37_79B9u32;
@@ -1003,15 +1010,26 @@ fn color_principal(a: &[[f32; 3]]) -> [f32; 3] {
 #[cfg(test)]
 mod pruebas_fondo {
     use super::*;
-    fn de(c: [u8; 3]) -> [u8; 4] { let v = fondo_de_pixeles([c[2], c[1], c[0], 255].repeat(60 * 60), 60); v[v.len() / 2..][..4].try_into().unwrap() }
+    fn de(c: [u8; 3]) -> [u8; 4] { let v = fondo_de_pixeles([c[2], c[1], c[0], 255].repeat(60 * 60), 60, None); v[v.len() / 2..][..4].try_into().unwrap() }
 
     #[test]
     fn el_fondo_guarda_el_color_y_nunca_queda_claro() {
         let blanco = de([255, 255, 255]);
-        assert!((30..62).contains(&blanco[0]) && blanco[3] == 255, "{blanco:?}");
+        assert!((40..72).contains(&blanco[0]) && blanco[3] == 255, "{blanco:?}");
         let rojo = de([200, 40, 30]);
-        assert!((60..100).contains(&rojo[2]) && rojo[1] < 12 && rojo[0] < 12, "{rojo:?}");
+        assert!((80..125).contains(&rojo[2]) && rojo[1] < 12 && rojo[0] < 12, "{rojo:?}");
         assert!(de([0, 0, 0])[0] <= 1);
+    }
+
+    #[test]
+    fn una_de_colores_no_se_va_a_negro_y_una_negra_si() {
+        // mitad azul y mitad de otro tono; la isla enseña el azul en las dos mitades
+        let img = |a: [u8; 3], b: [u8; 3]| (0..3600).flat_map(|i| { let c = if i % 60 < 30 { a } else { b }; [c[2], c[1], c[0], 255] }).collect::<Vec<u8>>();
+        let v = fondo_de_pixeles(img([90, 180, 215], [190, 175, 60]), 60, Some([0.4, 0.75, 0.9]));
+        assert!(v.chunks_exact(4).all(|p| p[0].max(p[1]) > 25), "sin huecos negros");
+        assert!(v[30 * 240] > v[30 * 240 + 2], "la mitad azul sigue azul");
+        let v = fondo_de_pixeles(img([0, 0, 0], [8, 8, 8]), 60, Some([0.4, 0.75, 0.9]));
+        assert!(v.chunks_exact(4).all(|p| p[0] < 25));
     }
 
     #[test]
