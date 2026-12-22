@@ -134,6 +134,9 @@ impl Desde for Instant { fn desde_fotograma(&self) -> f32 { crate::reloj::ahora(
 
 const ABRIR_MS: f32 = 220.0;
 const CERRAR_MS: f32 = 120.0;
+/// La ventana se quita aquí, con el contenido casi fundido: el cristal lo pinta Windows y no se funde,
+/// así que esperar hasta el final dejaba a la vista un panel vacío.
+const QUITAR_MS: f32 = 60.0;
 
 /// Progreso de la animación de apertura (0..1) teniendo en cuenta el cierre.
 fn presencia(e: &Estado) -> f32 {
@@ -218,8 +221,9 @@ fn pintar(e: &mut Estado) {
     let q = e.busqueda.clone();
     l.fotograma(|l| {
         // velo sobre el acrílico: da el tono del tema y la legibilidad
-        l.caja(rect(0.0, 0.0, ANCHO, ALTO), 0.0, p.tinte);
-        l.borde(rect(0.0, 0.0, ANCHO, ALTO), 8.0, p.borde, 1.0);
+        // (se funde con el contenido: si no, al cerrar quedaba a la vista un marco vacío)
+        l.caja(rect(0.0, 0.0, ANCHO, ALTO), 0.0, p.tinte.alfa(pres));
+        l.borde(rect(0.0, 0.0, ANCHO, ALTO), 8.0, p.borde.alfa(pres), 1.0);
 
         // el contenido entra subiendo 14 px y fundiéndose
         l.capa(pres);
@@ -612,8 +616,12 @@ fn ocultar_ya(h: HWND, e: &mut Estado) {
     e.visible = false;
     e.cerrando_desde = None;
     unsafe {
-        let _ = ShowWindow(h, SW_HIDE);
+        // primero se vacía, se le quita el cristal y se saca de la pantalla, y solo entonces se oculta:
+        // Windows puede dejar dibujado el marco de una ventana oculta en el sitio donde estaba
+        if let Some(l) = e.lienzo.as_ref() { l.fotograma(|_| {}); }
         crate::d2d::acento_acrilico(h, None);
+        let _ = SetWindowPos(h, None, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        let _ = ShowWindow(h, SW_HIDE);
         crate::reloj::parar(h);
     }
     *OCULTO_EN.lock().unwrap() = Some(Instant::now());
@@ -699,7 +707,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
         match m {
             WM_FOTOGRAMA => {
                 if let Some(c) = e.cerrando_desde {
-                    if c.desde_fotograma() >= CERRAR_MS { ocultar_ya(h, e); return Some(LRESULT(0)); }
+                    if c.desde_fotograma() >= QUITAR_MS { ocultar_ya(h, e); return Some(LRESULT(0)); }
                 }
                 avanzar(e);
                 pintar(e);
