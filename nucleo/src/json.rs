@@ -45,13 +45,15 @@ impl Valor {
 pub fn leer(s: &str) -> Valor {
     let b = s.as_bytes();
     let mut i = 0;
-    valor(b, &mut i)
+    valor(b, &mut i, 0)
 }
 
 fn espacios(b: &[u8], i: &mut usize) { while *i < b.len() && b[*i].is_ascii_whitespace() { *i += 1; } }
 
-fn valor(b: &[u8], i: &mut usize) -> Valor {
+fn valor(b: &[u8], i: &mut usize, hondo: u32) -> Valor {
     espacios(b, i);
+    // nada de lo que manda Nega anida tanto; sin tope, un texto roto agotaría la pila
+    if hondo > 64 { *i = b.len(); }
     if *i >= b.len() { return Valor::Nulo; }
     match b[*i] {
         b'{' => {
@@ -62,10 +64,10 @@ fn valor(b: &[u8], i: &mut usize) -> Valor {
                 if *i >= b.len() { break; }
                 if b[*i] == b'}' { *i += 1; break; }
                 if b[*i] == b',' { *i += 1; continue; }
-                let Valor::Texto(k) = valor(b, i) else { break };
+                let Valor::Texto(k) = valor(b, i, hondo + 1) else { break };
                 espacios(b, i);
                 if *i < b.len() && b[*i] == b':' { *i += 1; }
-                let x = valor(b, i);
+                let x = valor(b, i, hondo + 1);
                 v.push((k, x));
             }
             Valor::Objeto(v)
@@ -79,7 +81,7 @@ fn valor(b: &[u8], i: &mut usize) -> Valor {
                 if b[*i] == b']' { *i += 1; break; }
                 if b[*i] == b',' { *i += 1; continue; }
                 let antes = *i;
-                v.push(valor(b, i));
+                v.push(valor(b, i, hondo + 1));
                 if *i == antes { *i += 1; }
             }
             Valor::Lista(v)
@@ -90,9 +92,10 @@ fn valor(b: &[u8], i: &mut usize) -> Valor {
         b'n' if b[*i..].starts_with(b"null") => { *i += 4; Valor::Nulo }
         _ => {
             let ini = *i;
-            while *i < b.len() && matches!(b[*i], b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E') { *i += 1; }
+            // las letras también: Python escribe NaN e Infinity, y quedan en nulo sin romper lo que sigue
+            while *i < b.len() && (b[*i].is_ascii_alphanumeric() || matches!(b[*i], b'-' | b'+' | b'.')) { *i += 1; }
             if *i == ini { *i += 1; return Valor::Nulo; }
-            std::str::from_utf8(&b[ini..*i]).ok().and_then(|t| t.parse().ok()).map(Valor::Num).unwrap_or(Valor::Nulo)
+            std::str::from_utf8(&b[ini..*i]).ok().and_then(|t| t.parse::<f64>().ok()).filter(|n| n.is_finite()).map(Valor::Num).unwrap_or(Valor::Nulo)
         }
     }
 }
@@ -145,6 +148,16 @@ fn cadena(b: &[u8], i: &mut usize) -> String {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn aguanta_textos_rotos() {
+        leer(&"[".repeat(300_000));
+        leer(&"{\"a\":".repeat(100_000));
+        let v = leer(r#"{"a":NaN,"b":-Infinity,"c":1e999,"d":7,"e":[NaN,2]}"#);
+        assert!(v.get("a").es_nulo() && v.get("b").es_nulo() && v.get("c").es_nulo());
+        assert_eq!((v.get("d").num(), v.get("e").idx(1).num()), (Some(7.0), Some(2.0)));
+        for t in ["", "\"", "\"\\", "\"\\u12", "{\"a\"", "{\"a\":", "[1,", "tru", "-", "{,,}", "[]]", "{1:2}"] { leer(t); }
+    }
 
     #[test]
     fn lee_objetos_listas_y_textos() {

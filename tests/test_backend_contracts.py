@@ -588,6 +588,30 @@ class ServerContractsTests(AioHTTPTestCase):
             self.srv.clients.difference_update({muerto, vivo})
             self.srv.local_clients.discard(isla)
 
+    async def test_ordenes_absurdas_no_dejan_la_isla_sin_datos(self):
+        def estricto(t):
+            return json.loads(t, parse_constant=lambda c: self.fail("JSON con " + c))
+        for m in ("1e308", "Infinity", "NaN", '"x"', "null", "[]"):
+            r = await self.client.post("/api/local/action", data='{"a":"timer","min":%s}' % m,
+                                       headers={"Content-Type": "application/json"})
+            self.assertLess(r.status, 500, m)
+        for d in ({"a": "set", "key": "dock_size", "value": "x"}, {"a": "set", "key": "port", "value": []},
+                  {"a": "startapp"}, {"a": "set", "key": []}):
+            r = await self.client.post("/api/local/action", json=d)
+            self.assertEqual(r.status, 400, d)
+        for d in ({"pin": "x"}, {"remove": None}, []):
+            r = await self.client.post("/api/clip", json=d)
+            self.assertLess(r.status, 500, d)
+        t = estricto(await (await self.client.get("/api/local/state")).text())
+        self.assertTrue(all(x["at"] < time.time() + 366 * 86400 for x in t["timers"]))
+
+    def test_recordatorios_guardados_rotos_se_ignoran(self):
+        ahora = time.time()
+        bueno = {"id": "a", "at": ahora + 60}
+        malos = [None, {}, {"id": "b"}, {"id": "b", "at": "x"}, {"id": "b", "at": float("inf")},
+                 {"id": "b", "at": float("nan")}, {"at": ahora + 60}, {"id": "b", "at": ahora - 5}]
+        self.assertEqual([t for t in malos + [bueno] if server._recordatorio_vale(t, ahora)], [bueno])
+
     async def test_reset_config_restores_defaults(self):
         self.srv.store.config["theme"] = "medianoche"
         self.srv.store.config["dock_autohide_mode"] = "always"

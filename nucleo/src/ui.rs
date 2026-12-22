@@ -45,9 +45,10 @@ pub fn correr(puerto: u16) -> ! {
     dock2::crear(puerto);
     std::thread::spawn(|| {
         use std::io::BufRead;
-        for linea in std::io::stdin().lock().lines() {
+        // por bytes: una línea con UTF-8 roto no puede apagar la interfaz entera
+        for linea in std::io::stdin().lock().split(b'\n') {
             let Ok(t) = linea else { break };
-            repartir(&t);
+            repartir(String::from_utf8_lossy(&t).trim_end_matches('\r'));
         }
         // Electron se ha ido: no se queda nada huérfano
         menu2::orden("cerrar");

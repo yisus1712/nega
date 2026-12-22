@@ -1,6 +1,8 @@
 """Servidor local: sirve la app del móvil y el panel, y recibe órdenes."""
 import asyncio
 import json
+import math
+import logging
 import os
 import re
 import secrets
@@ -212,6 +214,19 @@ def cfg_orden(cfg):
     return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
 
 
+def _recordatorio_vale(t, now):
+    """Uno guardado a medias o con una hora imposible no puede impedir que Nega arranque."""
+    try:
+        return bool(t["id"]) and now < float(t["at"]) < now + 2 * 366 * 86400
+    except (TypeError, ValueError, KeyError):
+        return False
+
+
+def _leer_json(t):
+    """Como json.loads, pero NaN e Infinity entran como nulo: ningún navegador sabe leerlos después."""
+    return json.loads(t, parse_constant=lambda _c: None)
+
+
 class Server:
     def __init__(self):
         self.store = Store()
@@ -242,7 +257,7 @@ class Server:
         }
         self.lyrics = None
         now = time.time()
-        saved_timers = [t for t in (cfg.get("timers") or []) if isinstance(t, dict) and float(t.get("at") or 0) > now]
+        saved_timers = [t for t in (cfg.get("timers") or []) if _recordatorio_vale(t, now)]
         self.timers = saved_timers
         self.state["timers"] = self.timers
         self.tiles = {}
@@ -341,7 +356,12 @@ class Server:
         self.store.save_config()
 
     def add_timer(self, minutes, text):
-        dur = max(0.1, float(minutes)) * 60
+        m = float(minutes)
+        # sin tope, un número enorme acababa en «Infinity»: la isla y el móvil no saben leerlo y se
+        # quedaban sin datos (y se guardaba, así que ni reiniciando)
+        if not math.isfinite(m):
+            raise ValueError("Tiempo no válido")
+        dur = min(max(0.1, m), 60 * 24 * 365) * 60
         t = {"id": secrets.token_hex(4), "at": time.time() + dur, "dur": dur,
              "text": str(text or "Temporizador")[:80]}
         self.timers.append(t)
@@ -1500,7 +1520,7 @@ class Server:
                     await ws.close()
                     break
                 try:
-                    data = json.loads(msg.data)
+                    data = _leer_json(msg.data)
                     if isinstance(data, dict) and data.get("t") == "view":
                         # qué está mirando el móvil: solo se calcula y se manda lo que se ve
                         ws._view = {"tab": str(data.get("tab") or "")[:20], "hidden": bool(data.get("hidden"))}
@@ -1864,13 +1884,18 @@ class Server:
 
     async def api_clip_post(self, req):
         self._require_remote_clip(req)
-        d = await req.json()
+        try:
+            d = await req.json()
+            fijar = int(d["pin"]) if "pin" in d else None
+            quitar = int(d["remove"]) if "remove" in d else None
+        except (ValueError, TypeError, OverflowError):
+            raise web.HTTPBadRequest(text="Datos no válidos")
         if "text" in d:
             clip.set_text(str(d["text"])[:200000])
-        if "pin" in d:
-            self.clip.pin(int(d["pin"]), bool(d.get("value", True)))
-        if "remove" in d:
-            self.clip.remove(int(d["remove"]))
+        if fijar is not None:
+            self.clip.pin(fijar, bool(d.get("value", True)))
+        if quitar is not None:
+            self.clip.remove(quitar)
         if d.get("clear"):
             self.clip.clear()
         return web.json_response({"ok": True})
@@ -2181,9 +2206,17 @@ class Server:
         })
 
     async def local_action(self, req):
+        try:
+            return await self._local_action(req)
+        except (ValueError, TypeError, OverflowError, KeyError, AttributeError) as e:
+            # datos que no cuadran con la orden: se rechaza sin tratarlo como una avería del servidor
+            logging.getLogger("aiohttp.server").warning("orden rechazada: %r", e, exc_info=True)
+            raise web.HTTPBadRequest(text="Orden no válida")
+
+    async def _local_action(self, req):
         self.local_only(req)
         try:
-            d = await req.json()
+            d = await req.json(loads=_leer_json)
         except Exception:
             raise web.HTTPBadRequest(text="JSON inválido")
         if not isinstance(d, dict):

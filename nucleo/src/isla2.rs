@@ -338,10 +338,10 @@ fn monitor_de(v: &Valor) -> Option<MonitorDestino> {
         disps.iter().find(|d| d.get("primary").bool_o(false))
     };
     let d = elegido.or_else(|| disps.first())?;
-    let x = d.get("x").num().unwrap_or(0.0) as i32;
-    let y = d.get("y").num().unwrap_or(0.0) as i32;
-    let w = d.get("width").num().unwrap_or(0.0) as i32;
-    let h = d.get("height").num().unwrap_or(0.0) as i32;
+    let x = d.get("x").num().unwrap_or(0.0).clamp(-1e5, 1e5) as i32;
+    let y = d.get("y").num().unwrap_or(0.0).clamp(-1e5, 1e5) as i32;
+    let w = d.get("width").num().unwrap_or(0.0).clamp(-1e5, 1e5) as i32;
+    let h = d.get("height").num().unwrap_or(0.0).clamp(-1e5, 1e5) as i32;
     Some(MonitorDestino { clave: format!("{mon}:{x}:{y}:{w}:{h}"), x, y, w, h })
 }
 
@@ -1537,6 +1537,8 @@ impl Isla {
 
     /// La isla no roba el teclado nunca, salvo al pulsar en una casilla de texto.
     fn coger_teclado(&mut self, h: HWND) {
+        // la ventana de pruebas no le quita el teclado a nadie
+        if std::env::var_os("NEGA_ISLA_Y").is_some() { self.campo.activo = true; return; }
         unsafe {
             let f = GetForegroundWindow();
             if f != h { self.foco_antes = f.0 as isize; }
@@ -2997,8 +2999,8 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
                 let mut d = leer_datos(&v);
                 // centro del monitor elegido: el servidor da el estado de la ventana de ESE monitor
                 if let Some(md) = monitor_de(&v) {
-                    mx = md.x + md.w / 2;
-                    my = md.y + md.h / 2;
+                    mx = md.x.saturating_add(md.w / 2);
+                    my = md.y.saturating_add(md.h / 2);
                 }
                 // el clima solo se pide si el reposo lo enseña, y se cachea 20 minutos
                 if d.idle == "time_weather" {

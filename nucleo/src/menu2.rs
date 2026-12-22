@@ -544,18 +544,20 @@ fn mostrar(h: HWND, e: &mut Estado, x: i32, y: i32) {
     pintar(e); // primer fotograma ya listo (transparente) antes de enseñar la ventana
     unsafe {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, (ANCHO * s).round() as i32, (ALTO * s).round() as i32, SWP_SHOWWINDOW);
-        let delante = GetForegroundWindow();
-        let hilo_delante = GetWindowThreadProcessId(delante, None);
-        let hilo_mio = GetCurrentThreadId();
-        let unido = hilo_delante != 0 && hilo_delante != hilo_mio && AttachThreadInput(hilo_mio, hilo_delante, true).as_bool();
-        let _ = BringWindowToTop(h);
-        let _ = SetForegroundWindow(h);
-        let _ = SetFocus(Some(h));
-        if unido { let _ = AttachThreadInput(hilo_mio, hilo_delante, false); }
+        if !modo_prueba() {
+            let delante = GetForegroundWindow();
+            let hilo_delante = GetWindowThreadProcessId(delante, None);
+            let hilo_mio = GetCurrentThreadId();
+            let unido = hilo_delante != 0 && hilo_delante != hilo_mio && AttachThreadInput(hilo_mio, hilo_delante, true).as_bool();
+            let _ = BringWindowToTop(h);
+            let _ = SetForegroundWindow(h);
+            let _ = SetFocus(Some(h));
+            if unido { let _ = AttachThreadInput(hilo_mio, hilo_delante, false); }
+        }
         SetTimer(Some(h), TEMPORIZADOR, 15, None);
     }
     let mut g = GANCHO.lock().unwrap();
-    if *g == 0 {
+    if *g == 0 && !modo_prueba() {
         if let Ok(hk) = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(gancho), Some(GetModuleHandleW(None).unwrap_or_default().into()), 0) } {
             *g = hk.0 as isize;
         }
