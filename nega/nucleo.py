@@ -39,6 +39,7 @@ def ruta_exe():
     candidatas = [Path(env)] if env else []
     candidatas += [
         _RAIZ / "nucleo" / "target" / "release" / _NOMBRE,
+        _RAIZ / "nega" / "bin" / _NOMBRE,   # el que llevan el instalador y la actualización
         _RAIZ / "runtime" / _NOMBRE,
     ]
     for c in candidatas:

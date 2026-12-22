@@ -38,6 +38,7 @@
     "nega/server.py",
     "nega/updater.py",
     "nega/runtime_env.py",
+    "nega/bin/nega-nucleo.exe",
     "web/phone/index.html",
     "isla/main.js",
     "isla/preload.js",

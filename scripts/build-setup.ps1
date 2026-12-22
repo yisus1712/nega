@@ -68,6 +68,19 @@ function Test-DevPaths($targets) {
 
 # ---------------------------------------------------------------- validaciones
 Write-Host "== Validando empaquetado ($Variant) =="
+
+# Nucleo Rust (menu de Inicio, isla). Va dentro de nega\bin para que lo lleven tanto el instalador
+# como la actualizacion automatica, que solo copia nega, web, scripts e isla.
+$cargo = Get-Command cargo -EA 0
+if ($cargo) {
+  Write-Host "  compilando nucleo Rust..."
+  # sin esto el exe pide vcruntime140.dll, que no todos los PC tienen
+  $env:RUSTFLAGS = "-C target-feature=+crt-static"
+  & $cargo.Source build --release --quiet --manifest-path (Join-Path $root "nucleo\Cargo.toml") --target-dir (Join-Path $root "nucleo\target\paquete")
+  if ($LASTEXITCODE -ne 0) { Fail "cargo build fallo con codigo $LASTEXITCODE" }
+  New-Item -ItemType Directory -Force (Join-Path $root "nega\bin") | Out-Null
+  Copy-Item -Force (Join-Path $root "nucleo\target\paquete\release\nega-nucleo.exe") (Join-Path $root "nega\bin\nega-nucleo.exe")
+}
 Assert-Files $cfg.requiredFiles "aplicacion"
 
 if (-not $SkipRuntime) {
