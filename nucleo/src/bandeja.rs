@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::io::{BufRead, Write};
 use std::ptr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -232,6 +232,23 @@ extern "system" {
     fn WaitForSingleObject(h: isize, milisegundos: u32) -> u32;
 }
 
+#[link(name = "kernel32")]
+extern "system" {
+    fn VirtualQuery(p: *const c_void, info: *mut Region, tam: usize) -> usize;
+}
+
+#[link(name = "shlwapi")]
+extern "system" {
+    fn SHLockShared(h: isize, pid: u32) -> *mut c_void;
+    fn SHUnlockShared(p: *mut c_void) -> i32;
+    fn SHAllocShared(datos: *const c_void, tam: u32, pid: u32) -> isize;
+    fn SHFreeShared(h: isize, pid: u32) -> i32;
+}
+
+/// MEMORY_BASIC_INFORMATION de 64 bits.
+#[repr(C)]
+struct Region { base: usize, reserva: usize, proteccion0: u32, particion: u32, tam: usize, estado: u32, proteccion: u32, tipo: u32, _r: u32 }
+
 const SYNCHRONIZE: u32 = 0x0010_0000;
 const WAIT_OBJECT_0: u32 = 0;
 const WAIT_TIMEOUT: u32 = 0x102;
@@ -268,8 +285,14 @@ pub struct Icono {
     pub hicon: isize,
 }
 
+/// Un botón que una app ha puesto bajo su miniatura (`ITaskbarList3`).
+#[derive(Clone, Default)]
+pub struct Boton { id: u32, flags: u32, tip: String, irev: u32, png: Vec<u8> }
+
 struct Modelo {
     items: HashMap<String, Icono>,
+    /// Botones de miniatura por ventana.
+    botones: HashMap<isize, Vec<Boton>>,
     rev: u64,
 }
 
@@ -277,6 +300,7 @@ impl Modelo {
     fn new() -> Modelo {
         Modelo {
             items: HashMap::new(),
+            botones: HashMap::new(),
             rev: 0,
         }
     }
@@ -381,8 +405,24 @@ impl Modelo {
         cambio
     }
 
+    /// Pone o cambia los botones de una ventana. Cada botón dice qué campos trae; el resto se queda.
+    fn poner_botones(&mut self, hwnd: isize, nuevos: Vec<(u32, Boton)>) {
+        let lista = self.botones.entry(hwnd).or_default();
+        for (masc, n) in nuevos {
+            let i = lista.iter().position(|b| b.id == n.id).unwrap_or_else(|| { lista.push(Boton { id: n.id, ..Default::default() }); lista.len() - 1 });
+            let v = &mut lista[i];
+            if masc & THB_FLAGS != 0 { v.flags = n.flags; }
+            if masc & THB_TOOLTIP != 0 { v.tip = n.tip; }
+            if masc & THB_ICON != 0 && v.png != n.png { v.png = n.png; v.irev += 1; }
+        }
+        self.rev += 1;
+    }
+
     /// Olvida los iconos de ventanas que ya no existen. Devuelve cuántos quitó.
     fn podar(&mut self) -> usize {
+        let habia = self.botones.len();
+        self.botones.retain(|h, _| unsafe { IsWindow(*h) } != 0);
+        if self.botones.len() != habia { self.rev += 1; }
         let muertos: Vec<String> = self
             .items
             .iter()
@@ -406,6 +446,9 @@ impl Modelo {
 struct Compartido {
     modelo: Mutex<Modelo>,
     explorer: Mutex<isize>,
+    /// Mi ventana que hace de lista de tareas y la de verdad, la de Explorer.
+    lista: AtomicIsize,
+    lista_real: AtomicIsize,
     wm_taskbar_created: u32,
     ventana: Mutex<isize>,
     /// Mensajes de bandeja recibidos y reenviados a Explorer. Sirve para diagnosticar.
@@ -447,6 +490,8 @@ fn compartido() -> &'static Arc<Compartido> {
         Arc::new(Compartido {
             modelo: Mutex::new(Modelo::new()),
             explorer: Mutex::new(0),
+            lista: AtomicIsize::new(0),
+            lista_real: AtomicIsize::new(0),
             wm_taskbar_created: unsafe { RegisterWindowMessageW(crate::win::ancho("TaskbarCreated").as_ptr()) },
             ventana: Mutex::new(0),
             copy_data: AtomicU64::new(0),
@@ -665,6 +710,93 @@ unsafe extern "system" fn wndproc(h: isize, msg: u32, w: usize, l: isize) -> isi
     DefWindowProcW(h, msg, w, l)
 }
 
+// ---------- lista de tareas: botones de miniatura ----------
+//
+// Las apps ponen sus botones de miniatura, su progreso y su aviso con `ITaskbarList3`, que busca en la
+// primera `Shell_TrayWnd` (la de Nega) el dato «TaskbandHWND» y manda ahí mensajes privados. Esta ventana
+// los recibe, apunta los botones y lo reenvía todo a la lista de Explorer, como si no estuviera en medio.
+const THB_ICON: u32 = 2;
+const THB_TOOLTIP: u32 = 4;
+const THB_FLAGS: u32 = 8;
+const LISTA_PONER: u32 = 0x44C;
+const LISTA_CAMBIAR: u32 = 0x44D;
+
+/// Lo que se reenvía y si `l` es memoria compartida, que hay que volver a compartir con Explorer. Lo
+/// que no está aquí no se reenvía: sin saber qué lleva dentro, podría hacerle daño.
+fn mensaje_de_lista(msg: u32) -> Option<bool> {
+    match msg {
+        LISTA_PONER | LISTA_CAMBIAR | 0x450 | 0x451 | 0x455 => Some(true), // botones, texto, recorte y texto del aviso
+        0x432 | 0x43C | 0x440 | 0x441 | 0x443 | 0x444 | 0x447 | 0x448 | 0x44B | 0x44F => Some(false), // activa, pantalla completa, progreso, pestañas y aviso
+        0xC000..=0xFFFF if msg != compartido().wm_taskbar_created => Some(false), // pestaña nueva o quitada
+        _ => None,
+    }
+}
+
+unsafe extern "system" fn lista_proc(h: isize, msg: u32, w: usize, l: isize) -> isize {
+    let Some(comparte) = mensaje_de_lista(msg) else { return if msg >= 0x400 { 0 } else { DefWindowProcW(h, msg, w, l) } };
+    if !comparte || l == 0 { return a_lista_real(msg, w, l); }
+    let yo = GetCurrentProcessId();
+    let p = SHLockShared(l, yo);
+    if p.is_null() { return 0; }
+    let mut r: Region = std::mem::zeroed();
+    VirtualQuery(p, &mut r, std::mem::size_of::<Region>());
+    let n = (r.base + r.tam).saturating_sub(p as usize).min(64 * 1024);
+    let datos = std::slice::from_raw_parts(p as *const u8, n).to_vec();
+    SHUnlockShared(p);
+    if msg == LISTA_PONER || msg == LISTA_CAMBIAR {
+        let v = leer_botones(&datos, |hi| icono_boton(hi));
+        if !v.is_empty() { compartido().modelo.lock().unwrap().poner_botones(w as isize, v); }
+    }
+    let real = compartido().lista_real.load(Ordering::Relaxed);
+    let mut pid = 0u32;
+    if real == 0 || GetWindowThreadProcessId(real, &mut pid) == 0 || pid == 0 { return 1; }
+    let copia = SHAllocShared(datos.as_ptr() as *const c_void, n as u32, pid);
+    if copia == 0 { return 1; }
+    let res = a_lista_real(msg, w, copia);
+    SHFreeShared(copia, pid);
+    if msg == LISTA_PONER { registro(&format!("botones de miniatura de la ventana {w}: Explorer contesta {res}")); }
+    // para la app, los botones están puestos aunque Explorer no conteste
+    if msg == LISTA_PONER || msg == LISTA_CAMBIAR { 1 } else { res }
+}
+
+fn a_lista_real(msg: u32, w: usize, l: isize) -> isize {
+    let real = compartido().lista_real.load(Ordering::Relaxed);
+    if real == 0 { return 0; }
+    let mut res = 0usize;
+    unsafe { SendMessageTimeoutW(real, msg, w, l, SMTO_ABORTIFHUNG, 600, &mut res) };
+    res as isize
+}
+
+/// Cuántos (4 bytes) y, por cada botón, 540 bytes: campos, id, imagen, icono, texto de 260 y estado.
+fn leer_botones(d: &[u8], icono: impl Fn(isize) -> Vec<u8>) -> Vec<(u32, Boton)> {
+    let en = |i: usize| d.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let n = en(0).unwrap_or(0).min(7) as usize;
+    (0..n).filter_map(|k| {
+        let o = 4 + k * 540;
+        let flags = en(o + 536)?;
+        let masc = en(o)?;
+        let tip: Vec<u16> = d[o + 16..o + 536].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let png = if masc & THB_ICON != 0 { icono(en(o + 12)? as i32 as isize) } else { vec![] };
+        Some((masc, Boton { id: en(o + 4)?, flags, tip: de_utf16(&tip), irev: 0, png }))
+    }).collect()
+}
+
+/// La app destruye su icono en cuanto termina la llamada: se copia ya convertido.
+fn icono_boton(h: isize) -> Vec<u8> {
+    let Some((w, al, mut px)) = pixeles(h) else { return vec![] };
+    aclarar(&mut px);
+    png::png_rgba(w as u32, al as u32, &png::bgra_a_rgba(&px))
+}
+
+/// Con Windows en claro, las apps mandan los iconos en gris oscuro y en la miniatura de Nega, que es
+/// oscura, no se verían. Los grises pasan a claros; los colores (la raya roja) se quedan.
+fn aclarar(px: &mut [u8]) {
+    let gris = |p: &[u8]| p[3] > 40 && p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap() < 40;
+    let claro = px.chunks_exact(4).filter(|p| gris(p)).map(|p| p[..3].iter().copied().max().unwrap()).max();
+    if claro.map_or(true, |c| c >= 140) { return; }
+    for p in px.chunks_exact_mut(4) { if gris(p) { p[..3].fill(225); } }
+}
+
 /// Lee el `WM_COPYDATA` de una app y apunta el icono. No cambia el mensaje: se reenvía igual.
 unsafe fn observar(l: isize) {
     let cds = &*(l as *const COPYDATASTRUCT);
@@ -736,6 +868,14 @@ fn arrancar_ventana() {
             hinst,
             ptr::null_mut(),
         );
+        // la que hace de lista de tareas, en este mismo hilo
+        let clase2 = ancho("NegaListaTareas");
+        let mut wc2: WNDCLASSW = std::mem::zeroed();
+        wc2.wndproc = lista_proc as *const () as usize;
+        wc2.instancia = hinst;
+        wc2.nombre_clase = clase2.as_ptr();
+        RegisterClassW(&wc2);
+        compartido().lista.store(CreateWindowExW(0, clase2.as_ptr(), vacio.as_ptr(), 0x8000_0000, 0, 0, 0, 0, 0, 0, hinst, ptr::null_mut()), Ordering::Relaxed);
         *compartido().ventana.lock().unwrap() = h;
         let mut m: Msg = std::mem::zeroed();
         while GetMessageW(&mut m, 0, 0, 0) > 0 {
@@ -818,10 +958,13 @@ fn calcar_rect(h: isize, explorer: isize) {
     // Windows busca la lista de tareas en la primera `Shell_TrayWnd`, que ahora es esta. Sin este dato
     // ninguna app podía poner sus botones de miniatura, su barra de progreso ni su aviso en el icono.
     let clave = ancho("TaskbandHWND");
+    let c = compartido();
     unsafe {
-        let lista = GetPropW(explorer, clave.as_ptr());
-        if lista != 0 && GetPropW(h, clave.as_ptr()) != lista {
-            SetPropW(h, clave.as_ptr(), lista);
+        let real = GetPropW(explorer, clave.as_ptr());
+        c.lista_real.store(real, Ordering::Relaxed);
+        let mia = match c.lista.load(Ordering::Relaxed) { 0 => real, q => q };
+        if real != 0 && GetPropW(h, clave.as_ptr()) != mia {
+            SetPropW(h, clave.as_ptr(), mia);
         }
     }
     unsafe {
@@ -930,10 +1073,10 @@ fn icono_lado(png_bytes: &[u8]) -> u32 {
 
 /// Arma el retrato con el mismo formato que manda `nega/traytap.py` y lo publica.
 fn publicar_retrato(sesion: &mut http::Sesion, token: &str) -> u32 {
-    let (rev, ventana, items) = {
+    let (rev, ventana, items, botones) = {
         let m = compartido().modelo.lock().unwrap();
         let items: Vec<Icono> = m.items.values().take(256).cloned().collect();
-        (m.rev, *compartido().ventana.lock().unwrap(), items)
+        (m.rev, *compartido().ventana.lock().unwrap(), items, m.botones.clone())
     };
     let mut s = format!("{{\"rev\":{rev},\"tap\":{ventana},\"items\":[");
     for (i, it) in items.iter().enumerate() {
@@ -962,6 +1105,14 @@ fn publicar_retrato(sesion: &mut http::Sesion, token: &str) -> u32 {
             png_bytes
         ));
     }
+    s.push_str("],\"thumbs\":[");
+    let mut coma = "";
+    for (h, v) in &botones {
+        for q in v {
+            s.push_str(&format!("{coma}{{\"hwnd\":{h},\"id\":{},\"flags\":{},\"tip\":\"{}\",\"irev\":{},\"png\":\"{}\"}}", q.id, q.flags, esc(&q.tip), q.irev, if q.png.is_empty() { String::new() } else { png::b64_icono(&q.png) }));
+            coma = ",";
+        }
+    }
     s.push_str("]}");
     let cabeceras = format!("Content-Type: application/json\r\nX-Nega-Tap: {token}\r\n");
     let codigo = sesion.post("/api/local/traytap", &cabeceras, s.as_bytes());
@@ -980,10 +1131,10 @@ fn publicador(puerto: u16, token: String) {
     let mut ultima = Instant::now() - Duration::from_secs(60);
     let mut sesion = http::Sesion::nueva(puerto);
     loop {
-        std::thread::sleep(Duration::from_millis(400));
+        std::thread::sleep(Duration::from_millis(120)); // solo mira un número
         let (rev, hay) = {
             let m = compartido().modelo.lock().unwrap();
-            (m.rev, !m.items.is_empty())
+            (m.rev, !m.items.is_empty() || !m.botones.is_empty())
         };
         if !hay {
             continue;
@@ -1046,6 +1197,7 @@ pub fn servir(
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let propia = unsafe { GetCurrentProcessId() };
+    compartido().lista_real.store(unsafe { GetPropW(barra_de_explorer(propia), ancho("TaskbandHWND").as_ptr()) }, Ordering::Relaxed);
     let otros = otros_taps(propia);
     if forzar && !otros.is_empty() {
         // Sustituir al receptor de Python: se le da tiempo a que su ventana desaparezca (si no,
@@ -1141,4 +1293,53 @@ pub fn servir(
     }
     registro("fin");
     std::process::exit(0)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    fn boton(masc: u32, id: u32, icono: u32, tip: &str, flags: u32) -> Vec<u8> {
+        let mut v = vec![];
+        for q in [masc, id, 0, icono] { v.extend(q.to_le_bytes()); }
+        let mut t: Vec<u8> = tip.encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
+        t.resize(520, 0);
+        v.extend(t);
+        v.extend(flags.to_le_bytes());
+        v
+    }
+
+    #[test]
+    fn lee_los_botones_de_una_app_y_sus_cambios() {
+        let mut d = 2u32.to_le_bytes().to_vec();
+        d.extend(boton(0xE, 40001, 7, "Silenciar", 0));
+        d.extend(boton(8, 40002, 0, "", 8));
+        let v = leer_botones(&d, |h| vec![h as u8]);
+        assert_eq!((v.len(), v[0].1.id, v[0].1.tip.as_str(), v[0].1.png.clone(), v[1].1.flags), (2, 40001, "Silenciar", vec![7], 8));
+        let mut m = Modelo::new();
+        m.poner_botones(5, v);
+        // solo cambia el icono: el texto y el estado se quedan
+        let mut c = 1u32.to_le_bytes().to_vec();
+        c.extend(boton(2, 40001, 9, "", 0));
+        m.poner_botones(5, leer_botones(&c, |h| vec![h as u8]));
+        let q = &m.botones[&5];
+        assert_eq!((q.len(), q[0].tip.as_str(), q[0].png[0], q[0].irev), (2, "Silenciar", 9, 2));
+    }
+
+    #[test]
+    fn datos_cortados_o_raros_no_rompen_nada() {
+        assert!(leer_botones(&[], |_| vec![]).is_empty());
+        assert!(leer_botones(&[255; 40], |_| vec![]).is_empty());
+        assert_eq!(leer_botones(&[255; 5000], |_| vec![]).len(), 7);
+        assert!(mensaje_de_lista(0x44E).is_none() && mensaje_de_lista(0x10).is_none());
+    }
+
+    #[test]
+    fn los_iconos_oscuros_se_aclaran_y_la_raya_roja_se_queda() {
+        let mut px = [[96u8, 86, 79, 255], [71, 71, 240, 255], [0, 0, 0, 0]].concat();
+        aclarar(&mut px);
+        assert_eq!(px, [[225u8, 225, 225, 255], [71, 71, 240, 255], [0, 0, 0, 0]].concat());
+        let mut claro = vec![190u8, 187, 185, 255];
+        aclarar(&mut claro);
+        assert_eq!(claro, [190, 187, 185, 255]);
+    }
 }

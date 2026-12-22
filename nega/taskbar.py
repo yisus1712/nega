@@ -1,4 +1,5 @@
 """Barra de tareas de Nega: ventanas abiertas, apps fijadas, y ocultar/devolver la de Windows."""
+import base64
 import ctypes
 import ctypes.wintypes as wt
 import os
@@ -490,52 +491,41 @@ def focus(hwnd, toggle=True, force_minimize=False):
 
 
 WM_COMMAND, THBN_CLICKED = 0x0111, 0x1800
-# Los botones que Discord pone bajo su miniatura (cámara, micrófono, auriculares y colgar). Los crea con
-# Electron, que los numera desde 40001 en ese orden. Windows no deja leerlos desde fuera, pero avisar de
-# que se ha pulsado uno es un mensaje normal a la ventana: el mismo que manda su barra de tareas.
-ELECTRON_THUMB_BASE = 40001
-CALL_BUTTONS = 4
-DISCORD_EXES = ("discord.exe", "discordptb.exe", "discordcanary.exe")
+THBF_DISABLED, THBF_HIDDEN, THBF_NONINTERACTIVE = 0x1, 0x8, 0x10
+# Botones que las apps ponen bajo su miniatura (Discord: cámara, micrófono, auriculares y colgar). Los
+# recibe el receptor de la bandeja, con el icono que la app dibuja en cada momento: {ventana: [botones]}.
+_thumbs = {}
 
 
-def _exe_of(hwnd):
-    pid = wt.DWORD()
-    u32.GetWindowThreadProcessId(wt.HWND(int(hwnd)), ctypes.byref(pid))
-    try:
-        return pid.value, psutil.Process(pid.value).name().lower() if pid.value else ""
-    except Exception:
-        return 0, ""
+def set_thumb_buttons(items):
+    """Guarda lo que manda el receptor. Cada envío trae todas las ventanas."""
+    global _thumbs
+    out = {}
+    for it in items if isinstance(items, list) else []:
+        try:
+            out.setdefault(int(it["hwnd"]), []).append({
+                "id": int(it["id"]), "flags": int(it["flags"]), "tip": str(it.get("tip") or "")[:260],
+                "irev": int(it.get("irev") or 0), "png": base64.b64decode(it.get("png") or "")})
+        except (KeyError, TypeError, ValueError):
+            continue
+    _thumbs = out
 
 
-def call_buttons(hwnd):
-    """¿Tiene ahora esa ventana los botones de llamada? Discord solo los pone mientras hay una."""
-    from . import audio
-    exe = _exe_of(hwnd)[1]
-    return exe in DISCORD_EXES and audio.in_call(exe)
+def thumb_buttons(hwnd):
+    """Los que se ven ahora mismo bajo la miniatura de esa ventana."""
+    return [{"id": b["id"], "tip": b["tip"], "rev": b["irev"], "off": bool(b["flags"] & (THBF_DISABLED | THBF_NONINTERACTIVE))}
+            for b in _thumbs.get(int(hwnd), []) if b["png"] and not b["flags"] & THBF_HIDDEN]
 
 
-def press_thumb(hwnd, i):
-    """Pulsa un botón de la miniatura. Va a todas las ventanas de la app: la llamada puede estar en una
-    ventana aparte, y las que no tienen ese botón no hacen nada con el aviso."""
-    pid = _exe_of(hwnd)[0]
-    if not pid:
+def thumb_icon(hwnd, bid):
+    return next((b["png"] for b in _thumbs.get(int(hwnd), []) if b["id"] == int(bid)), None)
+
+
+def press_thumb(hwnd, bid):
+    """Pulsa uno de esos botones: el mismo aviso que manda a la app la barra de Windows."""
+    if not any(b["id"] == int(bid) and not b["off"] for b in thumb_buttons(hwnd)):
         return False
-    hechas = []
-
-    def cb(h, _):
-        p = wt.DWORD()
-        u32.GetWindowThreadProcessId(h, ctypes.byref(p))
-        if p.value == pid and u32.IsWindowVisible(h):
-            hechas.append(bool(u32.PostMessageW(h, WM_COMMAND, (THBN_CLICKED << 16) | (ELECTRON_THUMB_BASE + int(i)), 0)))
-        return True
-
-    u32.EnumWindows(WNDENUMPROC(cb), 0)
-    return any(hechas)
-
-
-def press_call_button(hwnd, i):
-    """Solo en Discord, solo en llamada y solo los cuatro botones conocidos."""
-    return 0 <= int(i) < CALL_BUTTONS and call_buttons(hwnd) and press_thumb(hwnd, i)
+    return bool(u32.PostMessageW(wt.HWND(int(hwnd)), WM_COMMAND, (THBN_CLICKED << 16) | int(bid), 0))
 
 
 def close(hwnd):

@@ -1238,13 +1238,20 @@ class Server:
                 pass
         return web.json_response({"memMb": round(mem_mb, 1), "cpu": round(proc.cpu_percent(None), 1), "port": self.port})
 
-    async def local_callbtns(self, req):
+    async def local_thumbbtns(self, req):
+        """Botones de miniatura de unas ventanas (h=1,2,3), o el icono de uno (h=1&id=40001)."""
         self.local_only(req)
         try:
-            hwnd = int(req.query.get("hwnd", "0"))
+            hs = [int(x) for x in req.query.get("h", "").split(",") if x][:8]
+            bid = int(req.query.get("id", "0"))
         except ValueError:
             raise web.HTTPBadRequest()
-        return web.json_response({"on": await asyncio.get_running_loop().run_in_executor(None, taskbar.call_buttons, hwnd)})
+        if not bid:
+            return web.json_response({str(h): taskbar.thumb_buttons(h) for h in hs})
+        png = taskbar.thumb_icon(hs[0], bid) if hs else None
+        if not png:
+            raise web.HTTPNotFound()
+        return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "no-store"})
 
     async def local_winthumb(self, req):
         self.local_only(req)
@@ -1396,6 +1403,7 @@ class Server:
             n = tray_native.set_tap_snapshot(data)
         except ValueError:
             raise web.HTTPBadRequest(text="items")
+        taskbar.set_thumb_buttons(data.get("thumbs"))
         rev = data.get("rev")
         if rev != prev:
             self._traytap_rev = rev
@@ -2641,8 +2649,8 @@ class Server:
         elif a == "raisedrag":
             # la miniatura del archivo debe quedar por encima de la barra, como en Windows
             await asyncio.get_running_loop().run_in_executor(None, taskbar.raise_drag_image)
-        elif a == "callbtn":
-            await asyncio.get_running_loop().run_in_executor(None, taskbar.press_call_button, d["hwnd"], d["i"])
+        elif a == "thumbbtn":
+            taskbar.press_thumb(d["hwnd"], d["id"])
         elif a == "closewin":
             taskbar.close(d["hwnd"])
         elif a == "killwin":
@@ -3617,7 +3625,7 @@ class Server:
         r.add_get("/api/local/net", self.local_net)
         r.add_get("/api/local/diag", self.local_diag)
         r.add_get("/api/local/winthumb", self.local_winthumb)
-        r.add_get("/api/local/callbtns", self.local_callbtns)
+        r.add_get("/api/local/thumbbtns", self.local_thumbbtns)
         r.add_get("/api/local/trayapps", self.local_trayapps)
         r.add_get("/api/local/trayicon", self.local_trayicon)
         r.add_post("/api/local/traytap", self.local_traytap)

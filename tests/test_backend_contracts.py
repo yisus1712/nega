@@ -788,34 +788,28 @@ class ServerContractsTests(AioHTTPTestCase):
         m_smv.assert_called_once_with(35.0, "Spotify", r"C:\Spotify\Spotify.exe")
 
 
-class CallButtonTests(unittest.TestCase):
-    """Botones de llamada de Discord en la miniatura: solo Discord, solo en llamada y solo cuatro."""
+class ThumbButtonTests(unittest.TestCase):
+    """Botones que las apps ponen bajo su miniatura (cámara, micrófono, auriculares y colgar en Discord)."""
 
-    def test_only_discord_in_a_call_gets_the_click(self):
+    def test_only_visible_known_buttons_can_be_pressed(self):
         from unittest import mock
-        from nega import audio, taskbar
-        casos = [("discord.exe", True, 1, True), ("discord.exe", False, 1, False),
-                 ("spotify.exe", True, 1, False), ("discord.exe", True, 4, False), ("discord.exe", True, -1, False)]
-        for exe, llamada, boton, llega in casos:
-            with mock.patch.object(taskbar, "_exe_of", return_value=(7, exe)), \
-                    mock.patch.object(audio, "in_call", return_value=llamada), \
-                    mock.patch.object(taskbar, "press_thumb", return_value=True) as pulsa:
-                self.assertEqual(bool(taskbar.press_call_button(1, boton)), llega, (exe, llamada, boton))
-                self.assertEqual(pulsa.called, llega)
-
-    def test_buttons_stay_while_muted_and_leave_when_the_call_ends(self):
-        from unittest import mock
-        from nega import audio
-        audio._en_llamada.clear()
-        suena = {audio.E_CAPTURE: {"discord.exe"}, audio.E_RENDER: {"discord.exe"}}
-        with mock.patch.object(audio, "_apps_con_sesion", side_effect=lambda f: suena[f]):
-            self.assertTrue(audio._in_call("discord.exe"))
-            suena[audio.E_CAPTURE] = set()
-            self.assertTrue(audio._in_call("discord.exe"))
-            suena[audio.E_RENDER] = set()
-            self.assertFalse(audio._in_call("discord.exe"))
-            suena[audio.E_RENDER] = {"discord.exe"}
-            self.assertFalse(audio._in_call("discord.exe"))
+        from nega import taskbar
+        png = "iVBORw0KGgo="
+        taskbar.set_thumb_buttons([
+            {"hwnd": 5, "id": 40001, "flags": 0, "tip": "Silenciar", "irev": 3, "png": png},
+            {"hwnd": 5, "id": 40002, "flags": 1, "tip": "Apagado", "irev": 1, "png": png},
+            {"hwnd": 5, "id": 40005, "flags": 8, "tip": "", "irev": 0, "png": ""}, {"hwnd": "x"}, None])
+        try:
+            self.assertEqual([(b["id"], b["rev"], b["off"]) for b in taskbar.thumb_buttons(5)], [(40001, 3, False), (40002, 1, True)])
+            self.assertTrue(taskbar.thumb_icon(5, 40001).startswith(b"\x89PNG"))
+            with mock.patch.object(taskbar.u32, "PostMessageW", return_value=1) as envia:
+                for hwnd, bid, llega in ((5, 40001, True), (5, 40002, False), (5, 40005, False), (5, 99, False), (6, 40001, False)):
+                    envia.reset_mock()
+                    self.assertEqual(taskbar.press_thumb(hwnd, bid), llega)
+                    self.assertEqual(envia.called, llega)
+        finally:
+            taskbar.set_thumb_buttons(None)
+        self.assertEqual(taskbar.thumb_buttons(5), [])
 
 
 if __name__ == "__main__":

@@ -43,9 +43,9 @@ static VENTANAS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 static ACTIVA: AtomicBool = AtomicBool::new(false);
 
 /// Lo que se le pide al hilo de datos.
-enum Pide { Accion(String), Llamada(i64), Leer(&'static str), Borde, Imagen(String, String), Ya }
+enum Pide { Accion(String), Botones(String), Leer(&'static str), Borde, Imagen(String, String), Ya }
 /// Lo que devuelve.
-enum Llega { Llamada(i64, bool), Estado(Box<Valor>), Bandeja(Vec<Valor>, bool), Panel(&'static str, Box<Valor>), Imagen(String, Vec<u8>), Falta(String), Borde(bool) }
+enum Llega { Botones(Box<Valor>), Estado(Box<Valor>), Bandeja(Vec<Valor>, bool), Panel(&'static str, Box<Valor>), Imagen(String, Vec<u8>), Falta(String), Borde(bool) }
 
 #[derive(Clone, PartialEq, Debug)]
 struct Vent { hwnd: i64, titulo: String, activa: bool }
@@ -58,7 +58,7 @@ enum Z { Inicio, App(String), Musica, PlayMusica, Tempo, Activ, Obs, Mic, Flecha
 /// Lo que hace una fila de un panel.
 #[derive(Clone, PartialEq, Debug)]
 enum Hace {
-    Accion(String), Pide(&'static str), Enfocar(i64), CerrarVentana(i64), Llamada(i64, usize),
+    Accion(String), Pide(&'static str), Enfocar(i64), CerrarVentana(i64), Boton(i64, i64),
     Bandeja(String), Deslizar(Desliza), Silenciar(String), Nada,
 }
 #[derive(Clone, PartialEq, Debug)]
@@ -89,7 +89,7 @@ struct Barra {
     oculta: Muelle, fundido: Muelle, globo: Muelle, /* flechita: media vuelta al abrir y saltito al pasar */ giro: Muelle, salto: Muelle, texto_globo: (String, f32), previa_en: Option<Instant>,
     gracia: Instant, borde_pedido: Instant, visible: bool, region: Vec<[i32; 4]>,
     pulsada: Option<(Z, f32, f32)>, activa_al_pulsar: bool, cancelado: bool, arrastre: Option<Arrastre>, deslizando: Option<(Desliza, R)>, vol_enviado: Instant,
-    boton_antes: bool, minuto: String, arriba_en: Instant, mini_en: Instant, /* botones de llamada de Discord: ventana, si hay, cuándo se miró y el recién pulsado */ llamada: (i64, bool, Instant), pulsado: Option<(usize, Instant)>, lista: bool, soltar: Option<(String, Instant, bool)>,
+    boton_antes: bool, minuto: String, arriba_en: Instant, mini_en: Instant, /* botones que las apps ponen en su miniatura, cuándo se miraron y el recién pulsado */ botones: HashMap<i64, Vec<Boton>>, botones_en: Instant, pulsado: Option<(i64, Instant)>, lista: bool, soltar: Option<(String, Instant, bool)>,
 }
 
 thread_local! { static B: std::cell::RefCell<HashMap<isize, Barra>> = std::cell::RefCell::new(HashMap::new()); }
@@ -98,6 +98,13 @@ fn base_exe(p: &str) -> String {
     let s = p.replace('/', "\\").to_lowercase();
     let b = s.rsplit('\\').next().unwrap_or("");
     if b.ends_with(".exe") { b.to_string() } else { String::new() }
+}
+/// Botón que una app pone bajo su miniatura; `rev` cambia con su icono.
+#[derive(Clone, PartialEq, Debug)]
+struct Boton { id: i64, rev: i64, off: bool }
+fn lee_botones(v: &Valor) -> Vec<Boton> {
+    let n = |b: &Valor, k: &str| b.get(k).num().unwrap_or(0.0) as i64;
+    v.lista().iter().map(|b| Boton { id: n(b, "id"), rev: n(b, "rev"), off: b.get("off").verdad() }).collect()
 }
 fn es_discord(exe: &str) -> bool {
     matches!(exe.rsplit('\\').next().unwrap_or("").to_lowercase().as_str(), "discord.exe" | "discordptb.exe" | "discordcanary.exe")
@@ -234,7 +241,7 @@ impl Barra {
         self.fuera_desde = Instant::now();
         self.despierta();
     }
-    fn cerrar_panel(&mut self) { if self.panel.take().is_some() { self.filas.clear(); self.caja_panel = None; self.fila_encima = None; self.previa_en = None; self.l.olvidar(|q| q.starts_with("mini:")); self.reintento.retain(|k, _| !k.starts_with("mini:")); self.despierta(); } }
+    fn cerrar_panel(&mut self) { if self.panel.take().is_some() { self.filas.clear(); self.caja_panel = None; self.fila_encima = None; self.previa_en = None; self.l.olvidar(|q| q.starts_with("mini:") || q.starts_with("bot:")); self.reintento.retain(|k, _| !k.starts_with("mini:")); self.despierta(); } }
 
     fn menu_app(&mut self, clave: &str, cx: f32) {
         let Some(a) = self.apps.iter().find(|a| a.clave == clave).cloned() else { return };
@@ -636,12 +643,14 @@ impl Barra {
             Panel::Previas(c) => {
                 let a = self.apps.iter().find(|a| a.clave == *c).cloned().filter(|a| !a.vents.is_empty())?;
                 let n = a.vents.len().min(4);
-                let w0 = a.vents[0].hwnd;
-                if es_discord(&a.exe) && (self.llamada.0 != w0 || self.llamada.2.elapsed() > Duration::from_millis(1500)) {
-                    self.llamada = (w0, self.llamada.0 == w0 && self.llamada.1, Instant::now());
-                    self.pide(Pide::Llamada(w0));
+                let hs: Vec<i64> = a.vents.iter().take(4).map(|v| v.hwnd).collect();
+                let hay = hs.iter().any(|h| self.botones.get(h).map_or(false, |b| !b.is_empty()));
+                // con botones a la vista se mira a menudo: el micro tachado tiene que salir en cuanto cambia
+                if self.botones_en.elapsed() > Duration::from_millis(if hay { 150 } else { 700 }) {
+                    self.botones_en = Instant::now();
+                    self.pide(Pide::Botones(hs.iter().map(|h| h.to_string()).collect::<Vec<_>>().join(",")));
                 }
-                let mas = if es_discord(&a.exe) && self.llamada.0 == w0 && self.llamada.1 { 38.0 } else { 0.0 };
+                let mas = if hay { 38.0 } else { 0.0 };
                 let pulsado = self.pulsado.filter(|q| q.1.elapsed() < Duration::from_millis(220)).map(|q| q.0);
                 let r = coloca(n as f32 * 222.0, 163.0 + mas);
                 let ico = self.icono(&a.rutas);
@@ -657,10 +666,17 @@ impl Barra {
                     filas.push((rx, Hace::CerrarVentana(v.hwnd)));
                     let mut bots = vec![];
                     if mas > 0.0 {
-                        for b in 0..4 {
-                            let rb = R { x: rc.x + 23.0 + b as f32 * 43.0, y: rc.y + 153.0, w: 39.0, h: 30.0 };
-                            bots.push((rb, enc == Some(filas.len()), pulsado == Some(b)));
-                            filas.push((rb, Hace::Llamada(v.hwnd, b)));
+                        let bs = self.botones.get(&v.hwnd).cloned().unwrap_or_default();
+                        let nb = bs.len().min(7) as f32;
+                        let bw = ((198.0 - 4.0 * (nb - 1.0)) / nb.max(1.0)).min(39.0);
+                        let bx = rc.x + (rc.w - nb * bw - (nb - 1.0) * 4.0) / 2.0;
+                        for (q, b) in bs.iter().take(7).enumerate() {
+                            let rb = R { x: bx + q as f32 * (bw + 4.0), y: rc.y + 153.0, w: bw, h: 30.0 };
+                            let im = self.imagen(&format!("bot:{}:{}:{}", v.hwnd, b.id, b.rev), || format!("/api/local/thumbbtns?h={}&id={}&r={}", v.hwnd, b.id, b.rev))
+                                .or_else(|| (1..4).find_map(|k| self.l.imagen_guardada(&format!("bot:{}:{}:{}", v.hwnd, b.id, b.rev - k))));
+                            let colgar = es_discord(&a.exe) && b.id == 40004;
+                            bots.push((rb, !b.off && enc == Some(filas.len()), pulsado == Some(b.id), im, colgar, b.off));
+                            filas.push((rb, if b.off { Hace::Nada } else { Hace::Boton(v.hwnd, b.id) }));
                         }
                         // el hueco entre botones no abre la ventana sin querer
                         filas.push((R { x: rc.x, y: rc.y + 149.0, w: rc.w, h: rc.h - 149.0 }, Hace::Nada));
@@ -688,16 +704,13 @@ impl Barra {
                             let q = rect(ri.left + (198.0 - w) / 2.0, ri.top + (112.0 - h) / 2.0, w, h);
                             if let Some(g) = l.forma(q.left + 7.0, q.top, |s| redondo(s, q, 7.0)) { l.capa_forma(&g, 1.0); l.imagen(&b, q, 1.0); l.fin_capa(); }
                         }
-                        for (k, (rb, e, p)) in bots.iter().enumerate() {
-                            let colgar = k == 3;
-                            let (fondo, tinta) = match (colgar, *e || *p) {
-                                (true, true) => (ROJO, BLANCO),
-                                (true, false) => (ROJO.alfa(0.2), Color::rgb(0xff, 0x8a, 0x8a)),
-                                (false, true) => (BLANCO.alfa(if *p { 0.32 } else { 0.18 }), BLANCO),
-                                (false, false) => (BLANCO.alfa(0.09), BLANCO.alfa(0.9)),
-                            };
-                            l.caja(rb.d(), 9.0, fondo);
-                            l.simbolo(['\u{E714}', '\u{E720}', '\u{E7F6}', '\u{E778}'][k], rb.d(), 15.0, tinta);
+                        for (rb, e, p, im, colgar, off) in &bots {
+                            l.caja(rb.d(), 9.0, match (*colgar, *e || *p) {
+                                (true, si) => ROJO.alfa(if si { 1.0 } else { 0.28 }),
+                                (false, _) if *p => BLANCO.alfa(0.32),
+                                (false, si) => BLANCO.alfa(if si { 0.18 } else { 0.09 }),
+                            });
+                            if let Some(b) = im { l.imagen(b, rect(rb.x + rb.w / 2.0 - 10.0, rb.y + 5.0, 20.0, 20.0), if *off { 0.35 } else { 1.0 }); }
                         }
                         if hay_mini {} else if let Some(b) = &ico { l.imagen(b, rect(ri.left + 79.0, ri.top + 36.0, 40.0, 40.0), 0.85); }
                     }
@@ -934,10 +947,9 @@ impl Barra {
             Hace::Pide(p) => { self.cerrar_panel(); println!("barra {p}"); }
             Hace::Enfocar(w) => { self.cerrar_panel(); self.acc(&format!("\"a\":\"focuswin\",\"hwnd\":{w}")); }
             // la miniatura sigue abierta: así se puede silenciar y volver a hablar sin salir de ahí
-            Hace::Llamada(w, i) => {
-                self.pulsado = Some((i, Instant::now()));
-                self.acc(&format!("\"a\":\"callbtn\",\"hwnd\":{w},\"i\":{i}"));
-                self.llamada.2 = Instant::now() - Duration::from_millis(1000);
+            Hace::Boton(w, id) => {
+                self.pulsado = Some((id, Instant::now()));
+                self.acc(&format!("\"a\":\"thumbbtn\",\"hwnd\":{w},\"id\":{id}"));
                 self.despierta();
             }
             Hace::CerrarVentana(w) => { self.cerrar_panel(); self.acc(&format!("\"a\":\"closewin\",\"hwnd\":{w}")); }
@@ -1028,7 +1040,9 @@ impl Barra {
                 if !self.lista { self.lista = true; self.acc("\"a\":\"diag\",\"msg\":\"barra Rust lista\""); println!("barra lista"); }
                 self.pulso();
             }
-            Llega::Llamada(w, si) => if self.llamada.0 == w { self.llamada.1 = si; },
+            Llega::Botones(v) => if let Valor::Objeto(l) = *v {
+                for (h, b) in &l { if let Ok(h) = h.parse() { self.botones.insert(h, lee_botones(b)); } }
+            },
             Llega::Bandeja(v, entera) => { if entera || !matches!(self.panel, Some((Panel::Bandeja, ..))) { self.bandeja = v; } }
             Llega::Panel("net", v) => { let cx = self.cx_de(&Z::Red); self.abrir_panel(Panel::Red(v), cx); }
             Llega::Panel(_, v) => {
@@ -1094,7 +1108,7 @@ impl Barra {
                 if let Some((Panel::Previas(q), x, _)) = self.panel.as_mut() { *q = c; *x = cx; self.despierta(); } else { self.abrir_panel(Panel::Previas(c), cx); }
             }
         }
-        if matches!(self.panel, Some((Panel::Previas(_), ..))) && self.mini_en.elapsed() > Duration::from_millis(500) { self.mini_en = ya; self.despierta(); }
+        if matches!(self.panel, Some((Panel::Previas(_), ..))) && self.mini_en.elapsed() > Duration::from_millis(150) { self.mini_en = ya; self.despierta(); }
         if self.pulsado.map_or(false, |q| q.1.elapsed() >= Duration::from_millis(220)) { self.pulsado = None; self.despierta(); }
         // imágenes que fallaron: otra oportunidad cada vez más espaciada
         let mut otra = false;
@@ -1252,7 +1266,7 @@ fn datos(puerto: u16, hh: isize, rx: mpsc::Receiver<Pide>, mx: i32, my: i32) {
                     Pide::Accion(a) => { s.post("/api/local/action", "Content-Type: application/json\r\n", a.as_bytes()); toca = toca.min(Instant::now() + Duration::from_millis(150)); toca_bandeja = toca; }
                     Pide::Leer("trayapps") => { let (c, t) = s.get("/api/local/trayapps"); if c == 200 { manda(Llega::Bandeja(json::leer(&t).lista().to_vec(), true)); } }
                     Pide::Leer(que) => { let (c, t) = s.get(&format!("/api/local/{que}")); if c == 200 { manda(Llega::Panel(que, Box::new(json::leer(&t)))); } }
-                    Pide::Llamada(w) => { let (c, t) = s.get(&format!("/api/local/callbtns?hwnd={w}")); if c == 200 { manda(Llega::Llamada(w, json::leer(&t).get("on").verdad())); } }
+                    Pide::Botones(h) => { let (c, t) = s.get(&format!("/api/local/thumbbtns?h={h}")); if c == 200 { manda(Llega::Botones(Box::new(json::leer(&t)))); } }
                     Pide::Borde => { let (c, t) = s.get("/api/local/dock_edge"); manda(Llega::Borde(c == 200 && json::leer(&t).get("block").verdad())); }
                     Pide::Imagen(k, u) => { let (c, b) = s.get_bytes(&u); manda(if c == 200 && !b.is_empty() { Llega::Imagen(k, b) } else { Llega::Falta(k) }); }
                     Pide::Ya => toca = Instant::now(),
@@ -1356,7 +1370,7 @@ fn rehacer(poner: bool) {
             let b = Barra { h, l, esc, mon: RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h - sube }, tx, d: Valor::Nulo, apps: vec![], orden: vec![], bandeja: vec![], pedidas: HashSet::new(), reintento: HashMap::new(),
                 zonas: vec![], caja: R { x: 0.0, y: VENT_H, w: 0.0, h: 0.0 }, filas: vec![], panel: None, caja_panel: None, encima: None, fila_encima: None, raton: None, dentro: false, fuera_desde: ya,
                 pesos: HashMap::new(), posic: HashMap::new(), mezcla: 0.0, mx: -1.0, ultimo: ya, oculta: Muelle::new(1.0, 300.0, 1.0), fundido: Muelle::new(0.0, 420.0, 1.0), globo: Muelle::new(0.0, 420.0, 1.0), giro: Muelle::new(0.0, 230.0, 0.62), salto: Muelle::new(0.0, 420.0, 0.5), texto_globo: (String::new(), 0.0), previa_en: None,
-                gracia: ya, borde_pedido: ya, visible: false, region: vec![], pulsada: None, activa_al_pulsar: false, cancelado: false, arrastre: None, deslizando: None, vol_enviado: ya, boton_antes: false, minuto: String::new(), arriba_en: ya, mini_en: ya, llamada: (0, false, ya), pulsado: None, lista: false, soltar: None };
+                gracia: ya, borde_pedido: ya, visible: false, region: vec![], pulsada: None, activa_al_pulsar: false, cancelado: false, arrastre: None, deslizando: None, vol_enviado: ya, boton_antes: false, minuto: String::new(), arriba_en: ya, mini_en: ya, botones: HashMap::new(), botones_en: ya - Duration::from_secs(9), pulsado: None, lista: false, soltar: None };
             B.with(|c| c.borrow_mut().insert(hh, b));
             VENTANAS.lock().unwrap().push(hh);
             let _ = SetWindowRgn(h, Some(CreateRectRgn(0, 0, 0, 0)), false);
