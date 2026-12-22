@@ -606,8 +606,8 @@ function openIslandTab(tab) {
   const rawTab = String(tab || "notifs");
   const safeTab = ALLOWED_TABS.has(rawTab) ? rawTab : "notifs";
   const t = JSON.stringify(safeTab);
-  // los avisos y los controles los dibuja Rust, salvo que la isla HTML ya esté abierta
-  if (ISLA_RUST && (safeTab === "notifs" || safeTab === "controls") && !islaHtmlAbierta && menuRustVivo()) { menuRustOrden(`isla abrir ${safeTab}`); return; }
+  // estas pestañas las dibuja Rust, salvo que la isla HTML ya esté abierta
+  if (ISLA_RUST && ISLA_RUST_TABS.has(safeTab) && !islaHtmlAbierta && menuRustVivo()) { menuRustOrden(`isla abrir ${safeTab}`); return; }
   const w = islandWins[0];
   if (w && !w.isDestroyed()) {
     try { w.show(); w.focus(); } catch {}
@@ -787,12 +787,13 @@ function toggleStart(e) {
   }
 }
 ipcMain.on("toggle-start", (e) => { if (isLocalSender(e)) toggleStart(e); });
+const ISLA_RUST_TABS = new Set(["notifs", "controls", "launcher", "activity"]); // además de «music»
 let islaHtmlAbierta = false; // la isla abierta de Electron tiene el relevo
 ipcMain.on("rust-isla", (e, orden) => {
   if (!isLocalSender(e) || !ISLA_RUST) return;
   if (orden === "mostrar" || orden === "ocultar") { islaHtmlAbierta = orden === "ocultar"; menuRustOrden(`isla ${orden}`); }
   else if (orden === "abrir music") menuRustOrden("isla abrir");
-  else if (orden === "abrir notifs" || orden === "abrir controls") menuRustOrden(`isla ${orden}`);
+  else if (typeof orden === "string" && orden.startsWith("abrir ") && ISLA_RUST_TABS.has(orden.slice(6))) menuRustOrden(`isla ${orden}`);
 });
 ipcMain.on("hide-start", (e) => {
   if (!isLocalSender(e)) return;

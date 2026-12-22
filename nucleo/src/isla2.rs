@@ -181,6 +181,10 @@ struct Datos {
     avisos: Vec<Aviso>,
     mudo: bool, mic_mudo: bool, salida: String,
     temporizador_id: String, min_enfoque: f64, rueda_al_reves: bool,
+    accesos: Vec<Acceso>,
+    tareas: Vec<Tarea>,
+    fichas: Vec<(String, String, String, String)>, // id, título, valor, estado (ok, warn, err)
+    obs: Option<ObsBarra>,
     controles: Option<Controles>, // solo cuando se acaban de pedir
     no_molestar: bool,
     hora_exacta: bool,
@@ -501,6 +505,16 @@ fn leer_datos(v: &Valor) -> Datos {
         temporizador_id: match v.get("timers").idx(0).get("id") { Valor::Num(x) => format!("{x}"), Valor::Nulo => String::new(), o => format!("\"{}\"", escapar_json(o.texto())) },
         min_enfoque: v.get("focusMin").num().unwrap_or(25.0),
         rueda_al_reves: v.get("invertScroll").bool_o(false),
+        accesos: (0..6).map(|k| leer_acceso(v.get("launcherSlots").idx(k), k)).collect(),
+        tareas: v.get("activities").lista().iter().take(40).map(|a| Tarea {
+            titulo: a.get("title").texto().into(), app: a.get("app").texto().into(), estado: a.get("status").texto().into(),
+            icono: a.get("icon").texto().into(), desde: a.get("since").num().unwrap_or(0.0), hecha: a.get("done").bool_o(false), espera: a.get("waiting").bool_o(false),
+        }).collect(),
+        fichas: v.get("tiles").lista().iter().map(|t| {
+            let x = |k: &str| match t.get(k) { Valor::Num(n) => format!("{n}"), o => o.texto().to_string() };
+            (x("id"), x("title"), x("value"), x("state"))
+        }).collect(),
+        obs: { let o = v.get("obs"); o.get("connected").bool_o(false).then(|| ObsBarra { escena: o.get("scene").texto().into(), graba: o.get("recording").bool_o(false), directo: o.get("streaming").bool_o(false), tiempo: o.get("recTime").texto().into() }) },
         controles: None,
         no_molestar: v.get("notifDnd").bool_o(false),
         hora_exacta: v.get("notifExactTime").bool_o(false),
@@ -722,11 +736,154 @@ fn pintar_avisos(l: &Lienzo, d: &Datos, tonos: &HashMap<String, (Color, Option<C
         l.texto_con(fuente, &cuerpo, rect(e.x(68.0), e.y(y + 26.0), e.l(372.0), e.l(17.0)), 12.5 * s, 400, texto.alfa(0.72 * q), Alinear::Izq);
     }
     l.fin_recorte();
-    let tope = tope_avisos(n);
-    if tope > 0.0 {
-        let hb = (alto * alto / (alto + tope)).max(24.0);
-        l.caja(e.r(R { x: 455.0, y: AV_Y + (alto - 6.0 - hb) * (desp / tope).clamp(0.0, 1.0), w: 3.0, h: hb }), 1.5 * s, texto.alfa(0.28));
+    pulgar(l, e, texto, AV_Y, alto, tope_avisos(n), desp);
+}
+
+// ---- pestaña del lanzador ----
+#[derive(Clone, Default, PartialEq, Debug)]
+struct Acceso { nombre: String, ruta: String, icono: String }
+fn leer_acceso(v: &Valor, k: usize) -> Acceso {
+    let ruta = v.get("path").texto().trim().to_string();
+    let baja = ruta.to_lowercase();
+    let web = baja.starts_with("http://") || baja.starts_with("https://");
+    // sin nombre puesto: el de la web o el del archivo
+    let auto = if web {
+        let sitio = baja.split("://").nth(1).unwrap_or("").split(['/', '?', ':']).next().unwrap_or("");
+        let n = sitio.strip_prefix("www.").unwrap_or(sitio).split('.').next().unwrap_or("");
+        n.chars().next().map(|c| c.to_uppercase().collect::<String>() + &n[c.len_utf8()..]).unwrap_or_default()
+    } else {
+        let n = ruta.rsplit(['/', '\\']).next().unwrap_or("");
+        match n.rsplit_once('.') { Some((a, e)) if ["exe", "lnk", "url"].contains(&e.to_lowercase().as_str()) => a.to_string(), _ => n.to_string() }
+    };
+    let puesto = v.get("label").texto().trim();
+    let nombre = if !puesto.is_empty() { puesto.to_string() } else if !auto.is_empty() { auto } else { format!("Espacio {}", k + 1) };
+    let icono = if ruta.is_empty() { String::new() } else if web { format!("/api/favicon?slot={k}&v={}", codificar_url(&ruta)) } else { format!("/api/appicon?p={}", codificar_url(&ruta)) };
+    Acceso { nombre, ruta, icono }
+}
+const LA_ALTO: f32 = 220.0;
+fn la_hueco(k: usize) -> R { R { x: 14.0 + (k % 3) as f32 * 147.33, y: 44.0 + (k / 3) as f32 * 83.0, w: 141.33, h: 77.0 } }
+
+fn pintar_lanzador(l: &Lienzo, d: &Datos, e: Esc, rb: Option<(f32, f32)>, entra: f32) {
+    let (fuente, s, texto, apagado) = (d.fuente.as_str(), e.s, d.texto, d.apagado);
+    for (k, a) in d.accesos.iter().enumerate().take(6) {
+        let b = la_hueco(k);
+        let q = (entra * 1.6 - (k % 3 + k / 3) as f32 * 0.15).clamp(0.0, 1.0);
+        let y = b.y + 8.0 * (1.0 - q);
+        let caja = e.r(R { y, ..b });
+        let encima = rb.map_or(false, |(x, y)| b.contiene(x, y));
+        let cx = b.x + b.w / 2.0;
+        if a.ruta.is_empty() {
+            l.borde(caja, 14.0 * s, texto.alfa(if encima { 0.22 } else { 0.11 } * q), 1.0 * s);
+            l.simbolo('\u{E710}', rect(e.x(cx - 12.0), e.y(y + 18.0), e.l(24.0), e.l(20.0)), 13.0 * s, apagado.alfa(q * if encima { 1.0 } else { 0.6 }));
+            l.texto_con(fuente, if encima { "Añadir en Ajustes" } else { "Vacío" }, rect(e.x(b.x + 6.0), e.y(y + 44.0), e.l(b.w - 12.0), e.l(16.0)), 11.0 * s, 400, apagado.alfa(q * if encima { 1.0 } else { 0.6 }), Alinear::Centro);
+            continue;
+        }
+        l.caja(caja, 14.0 * s, texto.alfa(if encima { 0.13 } else { 0.06 } * q));
+        let lado = if encima { 32.0 } else { 30.0 };
+        let ic = e.r(R { x: cx - lado / 2.0, y: y + 27.0 - lado / 2.0, w: lado, h: lado });
+        if let Some(b) = l.imagen_guardada(&format!("icono:{}", a.icono)) { l.imagen(&b, ic, q); }
+        else {
+            l.caja(ic, 9.0 * s, texto.alfa(0.12 * q));
+            l.texto_con(fuente, &a.nombre.chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default(), ic, 14.0 * s, 700, texto.alfa(q), Alinear::Centro);
+        }
+        l.texto_con(fuente, &a.nombre, rect(e.x(b.x + 8.0), e.y(y + 51.0), e.l(b.w - 16.0), e.l(17.0)), 11.5 * s, 600, texto.alfa(q), Alinear::Centro);
     }
+}
+
+// ---- pestaña de actividad ----
+#[derive(Clone, Default, PartialEq)]
+struct Tarea { titulo: String, app: String, estado: String, icono: String, desde: f64, hecha: bool, espera: bool }
+#[derive(Clone, Default, PartialEq)]
+struct ObsBarra { escena: String, graba: bool, directo: bool, tiempo: String }
+const AC_AGENTE: R = R { x: 340.0, y: 42.0, w: 110.0, h: 24.0 };
+const AC_GRABAR: R = R { x: 250.0, y: 83.0, w: 104.0, h: 26.0 };
+const AC_DIRECTO: R = R { x: 360.0, y: 83.0, w: 84.0, h: 26.0 };
+/// Dónde empieza la lista y cuántas filas se ven, según haya barra de OBS y fichas.
+fn ac_lista(d: &Datos) -> (f32, usize) {
+    let y = AV_Y + if d.obs.is_some() { 42.0 } else { 0.0 } + if d.fichas.is_empty() { 0.0 } else { 34.0 };
+    (y, if y > AV_Y { 3 } else { AV_VISTAS })
+}
+fn alto_actividad(d: &Datos) -> f32 {
+    let (y, vis) = ac_lista(d);
+    if d.tareas.is_empty() { y + 166.0 } else { y + d.tareas.len().min(vis) as f32 * AV_PASO + 8.0 }
+}
+fn ac_ficha(d: &Datos, k: usize) -> R {
+    let n = d.fichas.len().clamp(1, 4) as f32;
+    let w = (436.0 - (n - 1.0) * 6.0) / n;
+    R { x: 14.0 + k as f32 * (w + 6.0), y: ac_lista(d).0 - 34.0, w, h: 28.0 }
+}
+/// Tiempo corto como el de la isla HTML: «0:42», «12:05», «1:02:03».
+fn dura(seg: f64) -> String {
+    let t = seg.max(0.0) as i64;
+    if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t % 3600 / 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) }
+}
+
+fn pintar_actividad(l: &Lienzo, d: &Datos, e: Esc, rb: Option<(f32, f32)>, desp: f32, entra: f32) {
+    let (fuente, s, texto, apagado, acento) = (d.fuente.as_str(), e.s, d.texto, d.apagado, d.acento);
+    let sobre = |r: R| rb.map_or(false, |(x, y)| r.contiene(x, y));
+    let ambar = Color::rgb(0xff, 0xc8, 0x57);
+    let rojo = Color::rgb(0xff, 0x6b, 0x6b);
+    let pastilla = |r: R, t: &str, c: Color| {
+        l.caja(e.r(r), 9.0 * s, texto.alfa(if sobre(r) { 0.16 } else { 0.08 }));
+        l.texto_con(fuente, t, e.r(r), 11.5 * s, 600, c, Alinear::Centro);
+    };
+    l.texto_con(fuente, "Actividad", rect(e.x(18.0), e.y(43.0), e.l(80.0), e.l(22.0)), 14.0 * s, 700, texto, Alinear::Izq);
+    let n = d.tareas.len();
+    if n > 0 { l.texto_con(fuente, &n.to_string(), rect(e.x(90.0), e.y(44.0), e.l(60.0), e.l(22.0)), 11.5 * s, 400, apagado, Alinear::Izq); }
+    pastilla(AC_AGENTE, "Abrir asistente", texto);
+    if let Some(o) = &d.obs {
+        l.caja(e.r(R { x: 14.0, y: AV_Y, w: 436.0, h: 36.0 }), 12.0 * s, texto.alfa(0.05));
+        l.circulo(e.x(30.0), e.y(AV_Y + 18.0), 4.5 * s, rojo.alfa(if o.graba || o.directo { 1.0 } else { 0.35 }));
+        l.texto_con(fuente, "OBS", rect(e.x(42.0), e.y(AV_Y + 8.0), e.l(34.0), e.l(20.0)), 12.5 * s, 700, texto, Alinear::Izq);
+        l.texto_con(fuente, &o.escena, rect(e.x(76.0), e.y(AV_Y + 8.0), e.l(168.0), e.l(20.0)), 12.0 * s, 400, apagado, Alinear::Izq);
+        let g = if o.graba { format!("Detener {}", o.tiempo.split('.').next().unwrap_or("")) } else { "Grabar".into() };
+        pastilla(AC_GRABAR, g.trim(), if o.graba { rojo } else { texto });
+        pastilla(AC_DIRECTO, if o.directo { "Fin directo" } else { "Directo" }, if o.directo { rojo } else { texto });
+    }
+    for (k, (_, t, v, est)) in d.fichas.iter().enumerate().take(4) {
+        let b = ac_ficha(d, k);
+        let c = match est.as_str() { "warn" => ambar, "err" => rojo, _ => texto };
+        l.caja(e.r(b), 9.0 * s, c.alfa(if sobre(b) { 0.14 } else { 0.07 }));
+        // al pasar el ratón se ve que un clic la quita
+        let t = if sobre(b) { "Quitar".to_string() } else { format!("{t}  {v}") };
+        l.texto_con(fuente, &t, e.r(R { x: b.x + 8.0, w: b.w - 16.0, ..b }), 11.5 * s, 500, c, Alinear::Centro);
+    }
+    let (y0, vis) = ac_lista(d);
+    if n == 0 {
+        l.simbolo('\u{E756}', rect(e.x(W_ABIERTO / 2.0 - 13.0), e.y(y0 + 26.0), e.l(26.0), e.l(26.0)), 22.0 * s, texto.alfa(0.6));
+        l.texto_con(fuente, "Nada trabajando ahora", rect(e.x(14.0), e.y(y0 + 60.0), e.l(436.0), e.l(20.0)), 13.0 * s, 700, texto, Alinear::Centro);
+        l.texto_con(fuente, "Los agentes de IA y las descargas en marcha saldrán aquí.", rect(e.x(14.0), e.y(y0 + 81.0), e.l(436.0), e.l(18.0)), 11.0 * s, 400, apagado, Alinear::Centro);
+        return;
+    }
+    let alto = n.min(vis) as f32 * AV_PASO;
+    l.recortar(rect(e.x(10.0), e.y(y0), e.l(444.0), e.l(alto)));
+    let primera = (desp / AV_PASO).max(0.0) as usize;
+    let ahora = ahora_unix();
+    for (k, a) in d.tareas.iter().enumerate().skip(primera).take(vis + 1) {
+        let q = (entra * 1.6 - (k - primera) as f32 * 0.15).clamp(0.0, 1.0);
+        let y = y0 + k as f32 * AV_PASO - desp + 8.0 * (1.0 - q);
+        let caja = e.r(R { x: 14.0, y, w: 436.0, h: AV_PASO - 6.0 });
+        l.caja(caja, 14.0 * s, if a.espera { ambar.alfa(0.12 * q) } else { texto.alfa(0.05 * q) });
+        let ic = e.r(R { x: 24.0, y: y + 10.0, w: 32.0, h: 32.0 });
+        if let Some(b) = l.imagen_guardada(&format!("icono:{}", clave_icono_actividad(&a.icono))) { l.imagen(&b, ic, q); }
+        else {
+            l.caja(ic, 9.0 * s, acento.alfa(0.22 * q));
+            let ini: String = a.app.chars().filter(|c| c.is_alphanumeric()).take(2).collect::<String>().to_uppercase();
+            l.texto_con(fuente, &ini, ic, 12.0 * s, 800, acento.alfa(q), Alinear::Centro);
+        }
+        l.texto_con(fuente, &dura(ahora - a.desde), rect(e.x(370.0), e.y(y + 9.0), e.l(70.0), e.l(17.0)), 11.5 * s, 500, apagado.alfa(q), Alinear::Der);
+        l.texto_con(fuente, &format!("{} · {}", a.titulo, a.app), rect(e.x(68.0), e.y(y + 8.0), e.l(296.0), e.l(18.0)), 13.5 * s, 650, texto.alfa(q), Alinear::Izq);
+        let ce = if a.espera { ambar } else if a.hecha { apagado } else { acento };
+        l.texto_con(fuente, &a.estado, rect(e.x(68.0), e.y(y + 26.0), e.l(372.0), e.l(17.0)), 12.5 * s, 400, ce.alfa(q), Alinear::Izq);
+    }
+    l.fin_recorte();
+    pulgar(l, e, texto, y0, alto, n.saturating_sub(vis) as f32 * AV_PASO, desp);
+}
+/// Marca de por dónde va una lista larga.
+fn pulgar(l: &Lienzo, e: Esc, texto: Color, y0: f32, alto: f32, tope: f32, desp: f32) {
+    if tope <= 0.0 { return; }
+    let hb = (alto * alto / (alto + tope)).max(24.0);
+    l.caja(e.r(R { x: 455.0, y: y0 + (alto - 6.0 - hb) * (desp / tope).clamp(0.0, 1.0), w: 3.0, h: hb }), 1.5 * e.s, texto.alfa(0.28));
 }
 
 // ---- pestaña de controles ----
@@ -1118,6 +1275,30 @@ impl Isla {
         }
     }
 
+    /// Cuánto se puede desplazar la lista de la pestaña abierta.
+    fn tope(&self) -> f32 {
+        match self.pestana {
+            "notifs" => tope_avisos(self.datos.avisos.len()),
+            "activity" => self.datos.tareas.len().saturating_sub(ac_lista(&self.datos).1) as f32 * AV_PASO,
+            _ => 0.0,
+        }
+    }
+
+    /// Clic en la pestaña de actividad.
+    fn clic_actividad(&mut self, x: f32, y: f32) {
+        if AC_AGENTE.contiene(x, y) {
+            use std::io::Write;
+            let mut o = std::io::stdout();
+            let _ = writeln!(o, "agente");
+            let _ = o.flush();
+        } else if self.datos.obs.is_some() && AC_GRABAR.contiene(x, y) { accion("{\"a\":\"obs\",\"cmd\":\"rec_toggle\"}"); }
+        else if self.datos.obs.is_some() && AC_DIRECTO.contiene(x, y) { accion("{\"a\":\"obs\",\"cmd\":\"stream_toggle\"}"); }
+        else if let Some(k) = (0..self.datos.fichas.len().min(4)).find(|k| ac_ficha(&self.datos, *k).contiene(x, y)) {
+            let f = self.datos.fichas.remove(k);
+            accion(&format!("{{\"a\":\"tile_clear\",\"id\":\"{}\"}}", escapar_json(&f.0)));
+        }
+    }
+
     /// Vuelve a la isla compacta.
     fn cerrar(&mut self, h: HWND) {
         if !self.abierto { return; }
@@ -1216,7 +1397,7 @@ impl Isla {
         let forma_abierta = if self.datos.forma_abierta == "muesca" { Forma::Muesca } else { Forma::Flotante };
         let forma = if self.abierto { forma_abierta } else { forma_compacta };
         let (w, hh, r) = if self.abierto {
-            let alto = if self.pestana == "notifs" { alto_avisos(self.datos.avisos.len()) } else if self.pestana == "controls" { CO_ALTO } else if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
+            let alto = if self.pestana == "notifs" { alto_avisos(self.datos.avisos.len()) } else if self.pestana == "controls" { CO_ALTO } else if self.pestana == "launcher" { LA_ALTO } else if self.pestana == "activity" { alto_actividad(&self.datos) } else if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
             (W_ABIERTO, alto, 28.0 * self.datos.esquina)
         } else {
             let mut md = medidas(&m, &self.datos, forma_compacta);
@@ -1279,6 +1460,9 @@ impl Isla {
             || self.aviso.is_some()
     }
 }
+
+/// Pestañas que dibuja Rust; las demás las abre Electron. La misma lista está en isla/main.js y web/island/island.js.
+const TABS_RUST: [&str; 5] = ["music", "notifs", "controls", "launcher", "activity"];
 
 /// Pide a Electron la isla abierta en una pestaña (la lee de nuestra salida).
 /// Sin pestaña abre «música» (la dibuja la propia isla HTML si la pide ella).
@@ -1436,6 +1620,8 @@ fn pintar_abierta(
         l.texto_con(fuente, &clock_str(&d.reloj24), rect(e.x(320.0), e.y(8.0), e.l(130.0), e.l(22.0)), 11.0 * s, 500, apagado, Alinear::Der);
     }
 
+    if pestana == "launcher" { return pintar_lanzador(l, d, e, rb, entra); }
+    if pestana == "activity" { return pintar_actividad(l, d, e, rb, desp, entra); }
     if pestana == "controls" { return pintar_controles(l, d, ctl, niveles, e, rb, entra); }
     if pestana == "notifs" { return pintar_avisos(l, d, tonos, e, rb, desp, entra); }
 
@@ -1994,7 +2180,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     if i.arrastre.is_none() { i.seek_vista = None; i.vol_vista = None; }
                     i.sincronizar_cancion();
                     i.mirar_avisos();
-                    let tope = tope_avisos(i.datos.avisos.len());
+                    let tope = i.tope();
                     if i.desp.objetivo() > tope { i.desp.ir_a(tope); }
                     i.actualizar(h);
                 }
@@ -2038,9 +2224,9 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         i.poner_nivel(k, v, true);
                         despertar(h);
                     }
-                } else if i.abierto && i.pestana == "notifs" {
+                } else if i.abierto && i.tope() > 0.0 {
                     let paso = ((w.0 >> 16) as i16) as f32 / 120.0 * AV_PASO * 1.5;
-                    i.desp.ir_a((i.desp.objetivo() - paso).clamp(0.0, tope_avisos(i.datos.avisos.len())));
+                    i.desp.ir_a((i.desp.objetivo() - paso).clamp(0.0, i.tope()));
                     despertar(h);
                 }
                 Some(LRESULT(0))
@@ -2121,13 +2307,26 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     for (k, _, r) in &lay.tabs { if r.contiene(bx, by) { tab_clic = Some(*k); } }
                     if lay.settings.contiene(bx, by) { tab_clic = Some("settings"); }
                     if let Some(t) = tab_clic {
-                        if t == "music" || t == "notifs" || t == "controls" {
+                        if TABS_RUST.contains(&t) {
                             if t != i.pestana { i.poner_pestana(t); i.actualizar(h); }
                         } else {
                             // las demás pestañas las sigue abriendo Electron (isla HTML)
                             pedir_abrir_tab(t);
                             if t == "settings" { i.cerrar(h); }
                         }
+                        return Some(LRESULT(0));
+                    }
+                    if i.pestana == "launcher" {
+                        if let Some(k) = (0..6).find(|k| la_hueco(*k).contiene(bx, by)) {
+                            if i.datos.accesos.get(k).map_or(true, |a| a.ruta.is_empty()) { pedir_abrir_tab("settings"); }
+                            else { accion(&format!("{{\"a\":\"launcher_run\",\"slot\":{k}}}")); }
+                            i.cerrar(h);
+                        }
+                        return Some(LRESULT(0));
+                    }
+                    if i.pestana == "activity" {
+                        i.clic_actividad(bx, by);
+                        i.actualizar(h);
                         return Some(LRESULT(0));
                     }
                     if i.pestana == "controls" {
@@ -2205,11 +2404,11 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         "ocultar" => { i.cedida = true; i.abierto = false; i.arrastre = None; i.apertura.fijar(0.0); i.mostrar_u_ocultar(h); }
                         "mostrar" => { i.cedida = false; i.abierto = false; i.arrastre = None; i.mostrar_u_ocultar(h); i.actualizar(h); }
                         "abrir" => { i.cedida = false; i.abrir(h); }
-                        "abrir notifs" | "abrir controls" => {
+                        o if o.strip_prefix("abrir ").map_or(false, |t| TABS_RUST.contains(&t)) => {
                             i.cedida = false;
                             i.mostrar_u_ocultar(h);
                             i.abrir(h);
-                            let t = if o.ends_with("controls") { "controls" } else { "notifs" };
+                            let t = TABS_RUST.iter().copied().find(|t| o.ends_with(t)).unwrap_or("music");
                             if i.pestana != t { i.poner_pestana(t); i.actualizar(h); }
                             // abierta desde otro sitio (la campana de la barra): si el ratón no llega, se cierra sola
                             if !i.raton { SetTimer(Some(h), TEMPORIZADOR + 3, 6000, None); }
@@ -2433,6 +2632,14 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
                         }
                     }
                 }
+                // iconos de los accesos del lanzador y de las tareas en marcha, una sola vez cada uno
+                let mut faltan: Vec<(String, String)> = d.accesos.iter().filter(|a| !a.icono.is_empty()).map(|a| (a.icono.clone(), a.icono.clone())).collect();
+                faltan.extend(d.tareas.iter().filter(|t| !t.icono.is_empty()).map(|t| (clave_icono_actividad(&t.icono), format!("/api/appicon?p={}", codificar_url(&t.icono)))));
+                for (k, ruta) in faltan {
+                    if !iconos_vistos.insert(k.clone()) { continue; }
+                    let (c2, b) = s.get_bytes(&ruta);
+                    if c2 == 200 { d.iconos.push((k, b)); }
+                }
                 if let Some((_, _, _, ruta)) = &d.vivo.actividad {
                     let k = clave_icono_actividad(ruta);
                     if !ruta.is_empty() && iconos_vistos.insert(k.clone()) {
@@ -2500,6 +2707,18 @@ mod pruebas {
         assert_eq!(letra_en(&l, 5.0), Some(("Segunda".into(), 4.5, 9.0)));
         assert_eq!(letra_en(&l, 10.0), Some((String::new(), 9.0, 12.0)));
         assert_eq!(letra_en(&l, 99.0), Some(("Última".into(), 12.0, 16.5)));
+    }
+
+    #[test]
+    fn accesos_del_lanzador() {
+        let a = |t: &str| leer_acceso(&json::leer(t), 2);
+        assert_eq!(a(r#"{"label":"","path":"https://www.youtube.com/?hl=es"}"#).nombre, "Youtube");
+        assert_eq!(a(r#"{"label":"Mi web","path":"https://a.es"}"#).nombre, "Mi web");
+        assert_eq!(a(r#"{"label":"","path":"C:\\Juegos\\Prism Launcher.exe"}"#).nombre, "Prism Launcher");
+        assert_eq!(a(r#"{"label":"","path":""}"#), Acceso { nombre: "Espacio 3".into(), ..Default::default() });
+        assert_eq!(leer_acceso(&json::leer("null"), 0).nombre, "Espacio 1");
+        assert!(la_hueco(5).x + la_hueco(5).w <= 450.1 && la_hueco(5).y + la_hueco(5).h < LA_ALTO);
+        assert_eq!((dura(42.0), dura(3723.0)), ("0:42".to_string(), "1:02:03".to_string()));
     }
 
     #[test]

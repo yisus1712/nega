@@ -675,8 +675,8 @@ function showTab(t) {
 }
 $$("#tabs button").forEach((b) => (b.onclick = (e) => {
   e.stopPropagation();
-  // las pestañas de música, avisos y controles las dibuja Rust: se encoge esta y, al volver a la compacta, Rust la abre
-  if (RUST_ISLA && ["music", "notifs", "controls"].includes(b.dataset.tab) && host.rustIsla) {
+  // estas pestañas las dibuja Rust: se encoge esta y, al volver a la compacta, Rust la abre
+  if (RUST_ISLA && ["music", "notifs", "controls", "launcher", "activity"].includes(b.dataset.tab) && host.rustIsla) {
     setOpen(false);
     setTimeout(() => { if (!open && host.rustIsla) host.rustIsla(`abrir ${b.dataset.tab}`); }, 640);
     return;
