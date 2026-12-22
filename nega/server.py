@@ -2125,7 +2125,7 @@ class Server:
             "dockTrayAll": bool(cfg.get("dock_tray_all", False)),
             "bandejaRust": bool(cfg.get("bandeja_rust", False)),
             "menuRust": bool(cfg.get("menu_rust", True)),
-            "dockRust": bool(cfg.get("dock_rust", False)), "islandRust": bool(cfg.get("island_rust", False)),
+            "dockRust": bool(cfg.get("dock_rust", True)), "islandRust": bool(cfg.get("island_rust", True)),
             "trayHidden": cfg.get("tray_hidden", []),
             "notifExactTime": bool(cfg.get("notif_exact_time", False)),
             "notifDnd": bool(cfg.get("notif_dnd", False)),

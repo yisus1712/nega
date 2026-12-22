@@ -1692,7 +1692,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         if *k != i.tinte_clave { Some((k.clone(), crate::d2d::tinte_arte(b))) } else { None }
                     });
                     if let Some(l) = &i.lienzo {
-                        if let Some((k, b)) = &d.arte { let _ = l.imagen_de_bytes(&format!("arte:{k}"), b); }
+                        if let Some((k, b)) = &d.arte { let clave = format!("arte:{k}"); l.olvidar(|q| q.starts_with("arte:") && q != clave); let _ = l.imagen_de_bytes(&clave, b); }
                         for (k, b) in &d.iconos { let _ = l.imagen_de_bytes(&format!("icono:{k}"), b); }
                         if let Some(f) = &d.fuente_datos { let _ = l.cargar_fuente(&d.fuente, f); }
                     }

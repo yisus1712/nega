@@ -33,7 +33,7 @@ const T_PULSO: usize = 2;
 /// Pulsación larga sobre un icono para moverlo.
 const T_LARGA: usize = 3;
 /// Alto lógico de la ventana: barra + mezclador de volumen o vistas previas.
-const VENT_H: f32 = 420.0;
+const VENT_H: f32 = 520.0;
 const ALTO: f32 = 52.0;
 const ROJO: Color = Color::rgb(0xe5, 0x48, 0x4d);
 const PANEL: Color = Color::rgba(15, 15, 18, 0.98);
@@ -82,14 +82,14 @@ struct Arrastre { clave: String, desvio: f32, movido: bool }
 struct Barra {
     h: HWND, l: Lienzo, esc: f32, mon: RECT, tx: mpsc::Sender<Pide>,
     d: Valor, apps: Vec<App>, orden: Vec<String>, bandeja: Vec<Valor>,
-    pedidas: HashSet<String>, reintento: HashMap<String, (u32, Instant)>,
+    pedidas: HashSet<String>, reintento: HashMap<String, (u32, Option<Instant>)>,
     zonas: Vec<(R, Z)>, caja: R, filas: Vec<(R, Hace)>, panel: Option<(Panel, f32, f32)>, caja_panel: Option<R>,
     encima: Option<Z>, fila_encima: Option<usize>, raton: Option<(f32, f32)>, dentro: bool, fuera_desde: Instant,
     pesos: HashMap<String, f32>, posic: HashMap<String, Muelle>, mezcla: f32, mx: f32, ultimo: Instant,
     oculta: Muelle, fundido: Muelle, globo: Muelle, texto_globo: (String, f32), previa_en: Option<Instant>,
     gracia: Instant, borde_pedido: Instant, visible: bool, region: Vec<[i32; 4]>,
     pulsada: Option<(Z, f32, f32)>, activa_al_pulsar: bool, cancelado: bool, arrastre: Option<Arrastre>, deslizando: Option<(Desliza, R)>, vol_enviado: Instant,
-    boton_antes: bool, minuto: String, arriba_en: Instant, lista: bool,
+    boton_antes: bool, minuto: String, arriba_en: Instant, mini_en: Instant, lista: bool,
 }
 
 thread_local! { static B: std::cell::RefCell<HashMap<isize, Barra>> = std::cell::RefCell::new(HashMap::new()); }
@@ -193,6 +193,8 @@ impl Barra {
 
     fn imagen(&mut self, clave: &str, ruta: impl FnOnce() -> String) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1> {
         if let Some(b) = self.l.imagen_guardada(clave) { return Some(b); }
+        // la que acaba de fallar espera su turno; `pedidas` son solo las que vienen de camino
+        if self.reintento.get(clave).map(|r| r.1.is_some()).unwrap_or(false) { return None; }
         if self.pedidas.insert(clave.to_string()) { self.pide(Pide::Imagen(clave.to_string(), ruta())); }
         None
     }
@@ -226,7 +228,7 @@ impl Barra {
         self.fuera_desde = Instant::now();
         self.despierta();
     }
-    fn cerrar_panel(&mut self) { if self.panel.take().is_some() { self.filas.clear(); self.caja_panel = None; self.fila_encima = None; self.previa_en = None; self.despierta(); } }
+    fn cerrar_panel(&mut self) { if self.panel.take().is_some() { self.filas.clear(); self.caja_panel = None; self.fila_encima = None; self.previa_en = None; self.l.olvidar(|q| q.starts_with("mini:")); self.reintento.retain(|k, _| !k.starts_with("mini:")); self.despierta(); } }
 
     fn menu_app(&mut self, clave: &str, cx: f32) {
         let Some(a) = self.apps.iter().find(|a| a.clave == clave).cloned() else { return };
@@ -344,7 +346,8 @@ impl Barra {
             *p += (meta - *p) * k(16.4);
             if (meta - *p).abs() < 0.003 { *p = meta } else { vivo = true }
         }
-        vivo || !self.oculta.quieto() || !self.fundido.quieto() || !self.globo.quieto() || self.posic.values().any(|m| !m.quieto())
+        let fino = [&mut self.oculta, &mut self.fundido, &mut self.globo].into_iter().fold(false, |v, m| !llega_fino(m) || v);
+        vivo || fino || self.posic.values().any(|m| !m.quieto())
             || (self.oculta.valor() < 0.9 && self.d.get("media").get("playing").verdad() && self.d.get("dockMedia").bool_o(true) && self.d.get("dockMediaStyle").texto() != "portada" && !self.d.get("reduceMotion").verdad())
     }
 
@@ -381,7 +384,7 @@ impl Barra {
         let med = self.d.get("media").clone();
         let arte = if med.get("hasArt").verdad() {
             let k = match med.get("artKey") { Valor::Num(n) => format!("{}", *n as i64), v => v.texto().to_string() };
-            self.imagen(&format!("arte:{k}"), || format!("/api/art?k={k}"))
+            self.imagen(&format!("artebarra:{k}"), || format!("/api/art?k={k}"))
         } else { None };
         // los iconos se deslizan a su sitio nuevo al reordenar, abrir o cerrar apps
         for (r, z) in &self.zonas {
@@ -980,11 +983,22 @@ impl Barra {
             Llega::Panel(_, v) => {
                 if let Some((Panel::Volumen(q), ..)) = self.panel.as_mut() { *q = v; } else { let cx = self.cx_de(&Z::Volumen); self.abrir_panel(Panel::Volumen(v), cx); }
             }
-            Llega::Imagen(k, b) => { self.l.imagen_de_bytes(&k, &b); }
-            Llega::Falta(k) => { let n = self.reintento.get(&k).map(|x| x.0).unwrap_or(0) + 1; self.reintento.insert(k, (n, Instant::now() + Duration::from_secs(1u64 << n.min(6)))); }
+            Llega::Imagen(k, b) => {
+                self.pedidas.remove(&k);
+                if self.l.imagen_de_bytes(&k, &b).is_some() { self.reintento.remove(&k); } else { self.l.olvidar(|q| q == k); self.fallo(k); return; }
+                // de cada carátula, miniatura o icono vivo solo hace falta el último
+                let familia = if k.starts_with("artebarra:") { "artebarra:".to_string() } else if k.starts_with("mini:") { k[..=k.rfind(':').unwrap_or(4)].to_string() } else { k.split("&r=").next().filter(|p| p.len() < k.len()).map(|p| format!("{p}&r=")).unwrap_or_default() };
+                if !familia.is_empty() { self.l.olvidar(|q| q.starts_with(&familia) && q != k); }
+            }
+            Llega::Falta(k) => { self.pedidas.remove(&k); self.fallo(k); }
             Llega::Borde(tapado) => if !tapado { self.gracia = Instant::now() + Duration::from_millis(1500); self.pulso(); },
         }
         self.despierta();
+    }
+    fn fallo(&mut self, k: String) {
+        let n = self.reintento.get(&k).map(|x| x.0).unwrap_or(0) + 1;
+        self.reintento.insert(k, (n, Some(Instant::now() + if n < 7 { Duration::from_secs(1 << n) } else { Duration::from_secs(600) })));
+        if self.reintento.len() > 200 { self.reintento.clear(); }
     }
     fn cx_de(&self, z: &Z) -> f32 { self.zonas.iter().find(|q| q.1 == *z).map(|q| q.0.cx()).unwrap_or(self.ancho() / 2.0) }
 
@@ -1013,10 +1027,11 @@ impl Barra {
                 if let Some((Panel::Previas(q), x, _)) = self.panel.as_mut() { *q = c; *x = cx; self.despierta(); } else { self.abrir_panel(Panel::Previas(c), cx); }
             }
         }
-        if matches!(self.panel, Some((Panel::Previas(_), ..))) { self.despierta_una(); }
+        if matches!(self.panel, Some((Panel::Previas(_), ..))) && self.mini_en.elapsed() > Duration::from_millis(500) { self.mini_en = ya; self.despierta(); }
         // imágenes que fallaron: otra oportunidad cada vez más espaciada
-        let otra: Vec<String> = self.reintento.iter().filter(|(k, (n, q))| *n < 7 && ya >= *q && self.pedidas.contains(*k)).map(|(k, _)| k.clone()).collect();
-        for k in otra { self.pedidas.remove(&k); if let Some(r) = self.reintento.get_mut(&k) { r.1 = ya + Duration::from_secs(3600); } self.despierta(); }
+        let mut otra = false;
+        for r in self.reintento.values_mut() { if r.1.map(|q| ya >= q).unwrap_or(false) { r.1 = None; otra = true; } }
+        if otra { self.despierta(); }
         // ocultarse y salir por el borde
         let juego = self.juego_delante();
         if juego == self.visible && self.lista { self.visible = !juego; unsafe { let _ = ShowWindow(self.h, if juego { SW_HIDE } else { SW_SHOWNOACTIVATE }); } self.region.clear(); self.despierta(); }
@@ -1031,11 +1046,17 @@ impl Barra {
         let min = format!("{}{}{tm}", hora(&self.d), fecha());
         if min != self.minuto { self.minuto = min; self.despierta(); }
     }
-    fn despierta_una(&self) { unsafe { SetTimer(Some(self.h), T_ANIMA, 300, None); } }
 }
 
 /// Solo para pruebas (NEGA_BARRA_FIJA=1): no se esconde y acepta un ratón simulado por mensajes.
 fn fija() -> bool { static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *F.get_or_init(|| std::env::var("NEGA_BARRA_FIJA").is_ok()) }
+/// Para valores de 0 a 1: `Muelle::quieto` mide en píxeles y los daría por acabados a medio fundir.
+fn llega_fino(m: &mut Muelle) -> bool {
+    let o = m.objetivo();
+    if (m.valor() - o).abs() > 0.004 || !m.quieto() { return false; }
+    m.fijar(o);
+    true
+}
 fn ahora() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0) }
 fn inicial(s: &str) -> String { s.chars().next().unwrap_or('?').to_uppercase().collect() }
 fn acento_o(_: &str, c: Color) -> Color { c }
@@ -1265,7 +1286,7 @@ fn rehacer(poner: bool) {
             let b = Barra { h, l, esc, mon: RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h - sube }, tx, d: Valor::Nulo, apps: vec![], orden: vec![], bandeja: vec![], pedidas: HashSet::new(), reintento: HashMap::new(),
                 zonas: vec![], caja: R { x: 0.0, y: VENT_H, w: 0.0, h: 0.0 }, filas: vec![], panel: None, caja_panel: None, encima: None, fila_encima: None, raton: None, dentro: false, fuera_desde: ya,
                 pesos: HashMap::new(), posic: HashMap::new(), mezcla: 0.0, mx: -1.0, ultimo: ya, oculta: Muelle::new(1.0, 300.0, 1.0), fundido: Muelle::new(0.0, 420.0, 1.0), globo: Muelle::new(0.0, 420.0, 1.0), texto_globo: (String::new(), 0.0), previa_en: None,
-                gracia: ya, borde_pedido: ya, visible: false, region: vec![], pulsada: None, activa_al_pulsar: false, cancelado: false, arrastre: None, deslizando: None, vol_enviado: ya, boton_antes: false, minuto: String::new(), arriba_en: ya, lista: false };
+                gracia: ya, borde_pedido: ya, visible: false, region: vec![], pulsada: None, activa_al_pulsar: false, cancelado: false, arrastre: None, deslizando: None, vol_enviado: ya, boton_antes: false, minuto: String::new(), arriba_en: ya, mini_en: ya, lista: false };
             B.with(|c| c.borrow_mut().insert(hh, b));
             VENTANAS.lock().unwrap().push(hh);
             let _ = SetWindowRgn(h, Some(CreateRectRgn(0, 0, 0, 0)), false);
@@ -1287,6 +1308,14 @@ mod pruebas {
         assert_eq!(a.len(), 3);
         assert_eq!((a[0].vents.len(), a[0].avisos), (1, 3)); // aunque la versión de la carpeta no coincida
         assert_eq!((a[2].clave.as_str(), a[2].vents.len()), ("U:notas.exe", 2));
+    }
+    #[test]
+    fn un_fundido_acaba_del_todo() {
+        let mut m = Muelle::new(0.0, 420.0, 1.0);
+        m.ir_a(1.0);
+        assert!(!llega_fino(&mut m));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(llega_fino(&mut m) && m.valor() == 1.0);
     }
     #[test]
     fn respeta_el_orden_guardado() {

@@ -105,10 +105,10 @@ def _spawn_island(exe, root, port, cfg, args, island_on=None):
         if exe_menu is not None:
             extra.append(f"--menu-rust={exe_menu}")
             # isla compacta en Rust (en pruebas): la abierta sigue siendo la de Electron
-            if cfg.get("island_rust", False) or os.environ.get("NEGA_ISLA_RUST") == "1":
+            if cfg.get("island_rust", True) or os.environ.get("NEGA_ISLA_RUST") == "1":
                 extra.append("--isla-rust")
             # barra de tareas en Rust (solo abajo; en los lados sigue la de Electron)
-            if cfg.get("dock_rust", False) or os.environ.get("NEGA_DOCK_RUST") == "1":
+            if cfg.get("dock_rust", True) or os.environ.get("NEGA_DOCK_RUST") == "1":
                 extra.append("--dock-rust")
     if getattr(args, "abrir_ajustes", False):
         extra.append("--open-settings")

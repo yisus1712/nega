@@ -544,6 +544,8 @@ impl Lienzo {
 
     /// Ya hay una imagen guardada con esa clave (aunque sea «no se pudo»).
     pub fn tiene_imagen(&self, clave: &str) -> bool { self.m.imagenes.borrow().contains_key(clave) }
+    /// Suelta de memoria las imágenes cuya clave cumpla `f` (carátulas viejas, miniaturas…).
+    pub fn olvidar(&self, f: impl Fn(&str) -> bool) { self.m.imagenes.borrow_mut().retain(|k, _| !f(k)); }
     pub fn imagen_guardada(&self, clave: &str) -> Option<ID2D1Bitmap1> { self.m.imagenes.borrow().get(clave).cloned().flatten() }
 
     pub fn imagen(&self, b: &ID2D1Bitmap1, r: D2D_RECT_F, opacidad: f32) {
