@@ -89,6 +89,8 @@ pub struct Motor {
     pincel: ID2D1SolidColorBrush,
     formatos: RefCell<HashMap<(u32, u32, u8), IDWriteTextFormat>>,
     imagenes: RefCell<HashMap<String, Option<ID2D1Bitmap1>>>,
+    /// Iconos de línea ya convertidos en geometría, por su nombre.
+    trazos: RefCell<HashMap<&'static str, Option<(ID2D1PathGeometry, ID2D1StrokeStyle)>>>,
     /// Fuentes que no están instaladas en Windows (la Nunito de la isla), por nombre.
     fuentes: RefCell<HashMap<String, IDWriteFontCollection>>,
 }
@@ -127,7 +129,7 @@ impl Motor {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let pincel = ctx.CreateSolidColorBrush(&Color(1.0, 1.0, 1.0, 1.0).d2d(), None)?;
-            Ok(Motor { d3d, fabrica_dxgi, ctx, dcomp, dwrite, wic, pincel, formatos: RefCell::new(HashMap::new()), imagenes: RefCell::new(HashMap::new()), fuentes: RefCell::new(HashMap::new()) })
+            Ok(Motor { d3d, fabrica_dxgi, ctx, dcomp, dwrite, wic, pincel, formatos: RefCell::new(HashMap::new()), imagenes: RefCell::new(HashMap::new()), trazos: RefCell::new(HashMap::new()), fuentes: RefCell::new(HashMap::new()) })
         }
     }
 }
@@ -331,6 +333,51 @@ impl Lienzo {
     }
 
     /// Un símbolo de la fuente de iconos de Windows 11 (Segoe Fluent Icons).
+    /// Icono de línea de 24×24 (los mismos de la isla HTML), centrado en `r` con `lado` píxeles.
+    pub fn icono_linea(&self, nombre: &'static str, r: D2D_RECT_F, lado: f32, color: Color, grosor: f32) {
+        let mut mapa = self.m.trazos.borrow_mut();
+        let Some((geo, estilo)) = mapa.entry(nombre).or_insert_with(|| {
+            let d = crate::trazos::PESTANAS.iter().find(|x| x.0 == nombre)?.1;
+            unsafe { self.geometria(&crate::trazos::partes(d)).ok() }
+        }) else { return };
+        let k = lado / 24.0;
+        let (ox, oy) = ((r.left + r.right - lado) / 2.0, (r.top + r.bottom - lado) / 2.0);
+        unsafe {
+            let mut antes = Matrix3x2::identity();
+            self.m.ctx.GetTransform(&mut antes);
+            self.m.ctx.SetTransform(&(Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: ox, M32: oy } * antes));
+            self.m.ctx.DrawGeometry(&*geo, self.pincel(color), grosor, &*estilo);
+            self.m.ctx.SetTransform(&antes);
+        }
+    }
+
+    unsafe fn geometria(&self, pasos: &[crate::trazos::Paso]) -> Result<(ID2D1PathGeometry, ID2D1StrokeStyle)> {
+        use crate::trazos::Paso;
+        let f = self.m.ctx.GetFactory()?;
+        let geo = f.CreatePathGeometry()?;
+        let s = geo.Open()?;
+        let p = |x: f32, y: f32| Vector2 { X: x, Y: y };
+        let (mut abierta, mut ini) = (false, p(0.0, 0.0));
+        for q in pasos {
+            if !abierta && !matches!(q, Paso::Mueve(..) | Paso::Cierra) { s.BeginFigure(ini, D2D1_FIGURE_BEGIN_HOLLOW); abierta = true; }
+            match *q {
+                Paso::Mueve(x, y) => { if abierta { s.EndFigure(D2D1_FIGURE_END_OPEN); } ini = p(x, y); s.BeginFigure(ini, D2D1_FIGURE_BEGIN_HOLLOW); abierta = true; }
+                Paso::Linea(x, y) => s.AddLine(p(x, y)),
+                Paso::Curva(a, b, c, d, x, y) => s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(a, b), point2: p(c, d), point3: p(x, y) }),
+                Paso::Arco(rx, ry, g, grande, horario, x, y) => s.AddArc(&D2D1_ARC_SEGMENT {
+                    point: p(x, y), size: D2D_SIZE_F { width: rx, height: ry }, rotationAngle: g,
+                    sweepDirection: if horario { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE },
+                    arcSize: if grande { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+                }),
+                Paso::Cierra => if abierta { s.EndFigure(D2D1_FIGURE_END_CLOSED); abierta = false; },
+            }
+        }
+        if abierta { s.EndFigure(D2D1_FIGURE_END_OPEN); }
+        s.Close()?;
+        let red = D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() };
+        Ok((geo, f.CreateStrokeStyle(&red, None)?))
+    }
+
     /// Un símbolo girado `grados` sobre su centro.
     pub fn simbolo_girado(&self, glifo: char, r: D2D_RECT_F, tam: f32, color: Color, grados: f32) {
         let (cx, cy) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);

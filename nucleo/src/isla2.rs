@@ -616,17 +616,14 @@ impl Esc {
 }
 
 const W_ABIERTO: f32 = 464.0;
-const TAB_ICONOS: &[(&str, char)] = &[
-    ("music", '\u{E8D6}'), ("notifs", '\u{EA8F}'), ("activity", '\u{E756}'), ("shelf", '\u{E8B7}'),
-    ("clip", '\u{E77F}'), ("widgets", '\u{E8A9}'), ("remind", '\u{E823}'), ("controls", '\u{E9E9}'),
-    ("calls", '\u{E7F6}'), ("launcher", '\u{E945}'), ("phone", '\u{E8EA}'),
-];
+/// Orden de las pestañas; sus iconos están en `trazos.rs`.
+const TABS: [&str; 11] = ["music", "notifs", "activity", "shelf", "clip", "widgets", "remind", "controls", "calls", "launcher", "phone"];
 const TINTE_DEFECTO: Color = Color::rgb(0x3d, 0xdc, 0x97);
 
 /// Todo lo que ocupa la isla abierta en la pestaña de música, en coordenadas lógicas.
 struct LayoutAbierto {
     h: f32,
-    tabs: Vec<(&'static str, char, R)>,
+    tabs: Vec<(&'static str, R)>,
     settings: R,
     aa: R, tinte: R,
     prev: R, play: R, next: R,
@@ -654,13 +651,13 @@ fn layout_abierto(d: &Datos, info: InfoAbierta, letras: Option<&Letras>) -> Layo
     let info = if !info.has || !d.lyrics_on { InfoAbierta { has: info.has, ..Default::default() } } else { info };
     let h = if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
     // pestañas visibles + ajustes, centradas en el ancho interior (padding 0 32px)
-    let vis: Vec<(&'static str, char)> = TAB_ICONOS.iter().copied().filter(|(k, _)| !d.tabs_ocultas.iter().any(|x| x == k)).collect();
+    let vis: Vec<&'static str> = TABS.iter().copied().filter(|k| !d.tabs_ocultas.iter().any(|x| x == k)).collect();
     let n = vis.len() + 1;
     let total = n as f32 * 22.0 + (n as f32 - 1.0) * 2.0 + 8.0;
     let mut x = 14.0 + 32.0 + ((372.0 - total) / 2.0).max(0.0);
     let mut tabs = Vec::new();
-    for (k, g) in vis {
-        tabs.push((k, g, R { x, y: 8.0, w: 22.0, h: 22.0 }));
+    for k in vis {
+        tabs.push((k, R { x, y: 8.0, w: 22.0, h: 22.0 }));
         x += 24.0;
     }
     x += 8.0;
@@ -758,7 +755,7 @@ fn pintar_avisos(l: &Lienzo, d: &Datos, tonos: &HashMap<String, (Color, Option<C
     if n == 0 {
         let (t, b) = if d.avisos_ok { ("Sin avisos", "Cuando te llegue un WhatsApp, un correo o un mensaje de Discord, saldrá aquí.") }
             else { ("Windows no deja leer los avisos", "Actívalo en Configuración → Privacidad → Notificaciones.") };
-        l.simbolo('\u{EA8F}', rect(e.x(W_ABIERTO / 2.0 - 13.0), e.y(104.0), e.l(26.0), e.l(26.0)), 22.0 * s, texto.alfa(0.6));
+        l.icono_linea("notifs", rect(e.x(W_ABIERTO / 2.0 - 13.0), e.y(104.0), e.l(26.0), e.l(26.0)), 24.0 * s, texto.alfa(0.6), 1.6);
         l.texto_con(fuente, t, rect(e.x(14.0), e.y(138.0), e.l(436.0), e.l(20.0)), 13.0 * s, 700, texto, Alinear::Centro);
         l.texto_con(fuente, b, rect(e.x(14.0), e.y(159.0), e.l(436.0), e.l(18.0)), 11.0 * s, 400, apagado, Alinear::Centro);
         return;
@@ -904,7 +901,7 @@ fn pintar_actividad(l: &Lienzo, d: &Datos, e: Esc, rb: Option<(f32, f32)>, desp:
     }
     let (y0, vis) = ac_lista(d);
     if n == 0 {
-        l.simbolo('\u{E756}', rect(e.x(W_ABIERTO / 2.0 - 13.0), e.y(y0 + 26.0), e.l(26.0), e.l(26.0)), 22.0 * s, texto.alfa(0.6));
+        l.icono_linea("activity", rect(e.x(W_ABIERTO / 2.0 - 13.0), e.y(y0 + 26.0), e.l(26.0), e.l(26.0)), 24.0 * s, texto.alfa(0.6), 1.6);
         l.texto_con(fuente, "Nada trabajando ahora", rect(e.x(14.0), e.y(y0 + 60.0), e.l(436.0), e.l(20.0)), 13.0 * s, 700, texto, Alinear::Centro);
         l.texto_con(fuente, "Los agentes de IA y las descargas en marcha saldrán aquí.", rect(e.x(14.0), e.y(y0 + 81.0), e.l(436.0), e.l(18.0)), 11.0 * s, 400, apagado, Alinear::Centro);
         return;
@@ -1031,7 +1028,7 @@ fn pintar_recordatorios(l: &Lienzo, d: &Datos, campo: &Campo, minutos: f64, e: E
     l.texto_con(fuente, "Empezar", e.r(RE_EMPEZAR), 12.5 * s, 700, Color::rgb(0x06, 0x24, 0x17), Alinear::Centro);
     let n = d.recordatorios.len();
     if n == 0 {
-        l.simbolo('\u{E823}', rect(e.x(332.0), e.y(74.0), e.l(26.0), e.l(26.0)), 20.0 * s, texto.alfa(0.6));
+        l.icono_linea("remind", rect(e.x(332.0), e.y(74.0), e.l(26.0), e.l(26.0)), 23.0 * s, texto.alfa(0.6), 1.6);
         l.texto_con(fuente, "Sin recordatorios", rect(e.x(240.0), e.y(106.0), e.l(210.0), e.l(20.0)), 13.0 * s, 700, texto, Alinear::Centro);
         l.texto_con(fuente, "Te aviso aquí y en el móvil.", rect(e.x(240.0), e.y(126.0), e.l(210.0), e.l(18.0)), 11.0 * s, 400, apagado, Alinear::Centro);
         return;
@@ -1108,7 +1105,7 @@ fn pintar_clips(l: &Lienzo, d: &Datos, clips: &[Clip], campo: &Campo, filtro: &s
         let (t, b) = if !busca.trim().is_empty() { ("No hay nada con ese texto", "Prueba con otra palabra o cambia de filtro.") }
             else if filtro == "snippets" { ("Sin fragmentos", "Añade fragmentos rápidos en Ajustes → Pestañas.") }
             else { ("Nada por aquí", "Copia texto, enlaces, archivos o imágenes con Ctrl+C.") };
-        l.simbolo('\u{E77F}', rect(e.x(W_ABIERTO / 2.0 - 13.0), e.y(CL_Y + 44.0), e.l(26.0), e.l(26.0)), 21.0 * s, texto.alfa(0.6));
+        l.icono_linea("clip", rect(e.x(W_ABIERTO / 2.0 - 13.0), e.y(CL_Y + 44.0), e.l(26.0), e.l(26.0)), 23.0 * s, texto.alfa(0.6), 1.6);
         l.texto_con(fuente, t, rect(e.x(14.0), e.y(CL_Y + 78.0), e.l(436.0), e.l(20.0)), 13.0 * s, 700, texto, Alinear::Centro);
         l.texto_con(fuente, b, rect(e.x(14.0), e.y(CL_Y + 99.0), e.l(436.0), e.l(18.0)), 11.0 * s, 400, apagado, Alinear::Centro);
         return;
@@ -1817,7 +1814,9 @@ impl Isla {
         let mut rafaga = 0;
         self.ultimos.retain(|_, v| v.last().map_or(false, |t| t.elapsed() < Duration::from_secs(RAFAGA_SEG)));
         for a in &self.datos.avisos.clone() {
-            if !self.vistos.insert(a.id.clone()) || self.primera || callar || self.callada(&a.app) { continue; }
+            // los que esperaban (al acabar un juego o desbloquear el PC) van a la lista sin saltar
+            let viejo = a.hora > 0.0 && ahora_unix() - a.hora > 90.0;
+            if !self.vistos.insert(a.id.clone()) || self.primera || callar || viejo || self.callada(&a.app) { continue; }
             let n = if abrible(a) { self.contar_aviso(&a.app) } else { 0 };
             if de.as_ref().map_or(false, |d: &Aviso| d.app == a.app) { rafaga = n; }
             if nuevo.is_none() {
@@ -2036,7 +2035,7 @@ fn dibujar_arte(l: &Lienzo, e: Esc, m: &Musica, r: R, radio: f32, texto: Color) 
     } else {
         l.caja(rr, radio * e.s, Color(1.0, 1.0, 1.0, 0.08));
         let (cx, cy) = (rr.left + (rr.right - rr.left) / 2.0, rr.top + (rr.bottom - rr.top) / 2.0);
-        l.simbolo('\u{E8D6}', rect(cx - e.l(14.0), cy - e.l(14.0), e.l(28.0), e.l(28.0)), 20.0 * e.s, texto.alfa(0.5));
+        l.icono_linea("music", rect(cx - e.l(14.0), cy - e.l(14.0), e.l(28.0), e.l(28.0)), 22.0 * e.s, texto.alfa(0.5), 1.6);
     }
     l.borde(rr, radio * e.s, Color(1.0, 1.0, 1.0, 0.10), 1.0 * e.s);
 }
@@ -2105,17 +2104,17 @@ fn pintar_abierta(
     let sobre = |r: R| rb.map_or(false, |(x, y)| r.contiene(x, y));
 
     // ---- barra de pestañas ----
-    for (k, g, r) in &lay.tabs {
+    for (k, r) in &lay.tabs {
         let activo = *k == pestana;
         let c = if activo { texto } else if sobre(*r) { texto.alfa(0.9) } else { texto.alfa(0.5) };
-        l.simbolo(*g, e.r(*r), 13.0 * s, c);
+        l.icono_linea(k, e.r(*r), 14.0 * s, c, 1.9);
         if activo {
             l.caja(e.r(R { x: r.x + r.w / 2.0 - 1.5, y: r.y + r.h + 1.0, w: 3.0, h: 3.0 }), 1.5 * s, texto);
         }
     }
     l.linea(e.x(lay.settings.x - 7.0), e.y(14.0), e.x(lay.settings.x - 7.0), e.y(24.0), texto.alfa(0.15), 1.0 * s);
     let cs = if sobre(lay.settings) { texto.alfa(0.9) } else { texto.alfa(0.5) };
-    l.simbolo('\u{E713}', e.r(lay.settings), 12.5 * s, cs);
+    l.icono_linea("settings", e.r(lay.settings), 14.0 * s, cs, 1.9);
     if !lay.info.has {
         l.texto_con(fuente, &clock_str(&d.reloj24), rect(e.x(320.0), e.y(8.0), e.l(130.0), e.l(22.0)), 11.0 * s, 500, apagado, Alinear::Der);
     }
@@ -2131,7 +2130,7 @@ fn pintar_abierta(
         // ---- estado vacío ----
         let sup = 40.0;
         let cy = sup + (lay.h - sup - 12.0) / 2.0;
-        l.simbolo('\u{E8D6}', rect(e.x(W_ABIERTO / 2.0 - 13.0), e.y(cy - 38.0), e.l(26.0), e.l(26.0)), 22.0 * s, texto.alfa(0.6));
+        l.icono_linea("music", rect(e.x(W_ABIERTO / 2.0 - 13.0), e.y(cy - 38.0), e.l(26.0), e.l(26.0)), 24.0 * s, texto.alfa(0.6), 1.6);
         l.texto_con(fuente, "No suena nada", rect(e.x(14.0), e.y(cy - 4.0), e.l(436.0), e.l(20.0)), 13.0 * s, 700, texto, Alinear::Centro);
         l.texto_con(fuente, "Pon música o un vídeo en cualquier app y aparecerá aquí.", rect(e.x(14.0), e.y(cy + 17.0), e.l(436.0), e.l(18.0)), 11.0 * s, 400, apagado, Alinear::Centro);
         return;
@@ -2912,7 +2911,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     let lay = layout_abierto(&i.datos, info, i.datos.letras.as_ref());
                     let (bx, by) = raton_a_base(x, y, g.ox, g.oy, g.s);
                     let mut tab_clic: Option<&'static str> = None;
-                    for (k, _, r) in &lay.tabs { if r.contiene(bx, by) { tab_clic = Some(*k); } }
+                    for (k, r) in &lay.tabs { if r.contiene(bx, by) { tab_clic = Some(*k); } }
                     if lay.settings.contiene(bx, by) { tab_clic = Some("settings"); }
                     if let Some(t) = tab_clic {
                         if TABS_RUST.contains(&t) {
@@ -3544,11 +3543,11 @@ mod pruebas {
         // pestañas ocultas: no se dibujan ni se pueden pulsar
         d.tabs_ocultas = vec!["phone".into(), "calls".into()];
         let l2 = layout_abierto(&d, repro, None);
-        assert!(l2.tabs.iter().all(|(k, _, _)| *k != "phone" && *k != "calls"));
+        assert!(l2.tabs.iter().all(|(k, _)| *k != "phone" && *k != "calls"));
         assert_eq!(l2.tabs.len(), 9);
         // botones de pestaña dentro de la barra, sin solaparse
-        for w in l2.tabs.windows(2) { assert!(w[0].2.x + w[0].2.w <= w[1].2.x); }
-        assert!(l2.tabs.last().unwrap().2.x + 22.0 <= l2.settings.x);
+        for w in l2.tabs.windows(2) { assert!(w[0].1.x + w[0].1.w <= w[1].1.x); }
+        assert!(l2.tabs.last().unwrap().1.x + 22.0 <= l2.settings.x);
     }
 
     #[test]

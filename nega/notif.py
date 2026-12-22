@@ -65,6 +65,7 @@ class Watcher:
         self.cleared_at = 0.0
         self.cleared_keys = set()
         self.on_clear = None
+        self._en_privado = False
 
     async def poll(self):
         if not HAVE:
@@ -86,7 +87,13 @@ class Watcher:
         except Exception:
             self.listener = None
             return
-        private = _is_private_mode()
+        if _is_private_mode():
+            # Bloqueado, presentando o jugando a pantalla completa: se leen al terminar. Antes se
+            # daban por vistos y esos avisos no salían nunca en la lista (ni los de antes de abrir Nega).
+            self._en_privado = True
+            return
+        callados = self._en_privado   # llegaron entretanto: a la lista, sin saltar de golpe en la isla
+        self._en_privado = False
         fresh = []
         for n in ns:
             nid = n.id
@@ -95,8 +102,6 @@ class Watcher:
             self.seen.add(nid)
             if len(self.seen) > 2000:
                 self.seen = set(list(self.seen)[-1000:])
-            if private:
-                continue  # no guardar si bloqueado/presentación
             try:
                 info = n.app_info
                 app = (info.display_info.display_name or "").strip()
@@ -144,7 +149,7 @@ class Watcher:
         if fresh:
             fresh.sort(key=lambda it: it["time"])
             self.items = (fresh[::-1] + self.items)[:40]
-            if not was_first:   # lo que ya estaba al abrir Nega se lista, pero no salta en la isla
+            if not was_first and not callados:   # lo que ya estaba al abrir Nega se lista, pero no salta en la isla
                 for it in fresh:
                     await self.on_new(it)
 

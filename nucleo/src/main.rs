@@ -23,6 +23,7 @@ mod menu;
 mod menu2;
 mod ui;
 mod muelle;
+mod trazos;
 mod json;
 mod isla2;
 mod d2d;
