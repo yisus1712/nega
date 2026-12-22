@@ -5,7 +5,10 @@ Camera" o la cámara virtual que haya instalada); aquí solo se alimenta. Un hil
 aparte hace la decodificación y el envío, así que la red nunca bloquea la webcam
 y el fotograma más viejo se tira: manda la latencia, no la cola.
 """
+import functools
+import importlib.util
 import io
+import os
 import threading
 import time
 
@@ -13,14 +16,19 @@ try:
     from PIL import Image
 except Exception:  # pragma: no cover - Pillow es dependencia base
     Image = None
-try:
-    import numpy as np
-except Exception:  # pragma: no cover
-    np = None
-try:
-    import pyvirtualcam
-except Exception:  # pragma: no cover
-    pyvirtualcam = None
+
+# numpy y pyvirtualcam se cargan al abrir la cámara, no al arrancar: numpy reserva 32 MB por cada
+# hilo de cálculo (más de 350 MB en total) y casi nunca hacen falta. Aquí basta con un hilo.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+np = pyvirtualcam = None
+
+
+def _load():
+    global np, pyvirtualcam
+    if pyvirtualcam is None:
+        import numpy
+        import pyvirtualcam as pv
+        np, pyvirtualcam = numpy, pv
 
 # el móvil puede mandar el vídeo en vertical (720x1280, 1080x1920): el alto no
 # puede quedarse en 1080 o la cámara recortaría el encuadre.
@@ -30,8 +38,10 @@ IDLE_KEEP = 40.0          # s repitiendo el último fotograma antes de soltar la
 BACKENDS = (None, "obs", "unitycapture")   # None = el que pyvirtualcam encuentre solo
 
 
+@functools.lru_cache(maxsize=1)
 def available():
-    return bool(Image and np is not None and pyvirtualcam is not None)
+    """Si están instalados (sin cargarlos todavía)."""
+    return bool(Image and importlib.util.find_spec("numpy") and importlib.util.find_spec("pyvirtualcam"))
 
 
 def _rgb_array(img):
@@ -196,6 +206,7 @@ class CameraBridge:
     # ---------- hilo de salida ----------
     def _open(self):
         last = None
+        _load()
         for backend in BACKENDS:
             try:
                 kw = {"width": self.w, "height": self.h, "fps": self.fps,
