@@ -150,7 +150,7 @@ function markReady(w, st) {
 let windowsReadySent = false;
 function maybeWindowsReady() {
   const wins = [...islandWins, ...docks].filter((w) => w && !w.isDestroyed());
-  if (!wins.length || (dockRustPuesta && !dockRustLista)) return;
+  if ((!wins.length && !islaSinHtml()) || (dockRustPuesta && !dockRustLista)) return;
   const all = wins.every((w) => (readyStates.get(w.id) || new Set()).has("data"));
   if (all && !windowsReadySent) {
     windowsReadySent = true;
@@ -248,9 +248,37 @@ function makeIslandWindow(disp) {
   });
   return w;
 }
+/* La isla la dibuja Rust: la ventana HTML (~40 MB, más lo que ocupa en la gráfica) solo se crea para
+   lo que Rust no sabe hacer, la imagen de la cámara, y se cierra al poco de terminar. Con la isla en
+   los lados, en todas las pantallas o con el núcleo caído, vuelve a estar siempre, como antes. */
+let htmlPedida = false, htmlSueltaT = null;
+const islaSinHtml = () => islaRustSirve() && islandMonitor !== "all";
+function conIslaHtml(js) {
+  htmlPedida = true;
+  clearTimeout(htmlSueltaT);
+  if (!islandWins.length) syncIslands();
+  const w = islandWins.find((x) => x._rust && !x.isDestroyed()) || islandWins[0];
+  if (!w) return;
+  let quedan = 80; // hasta 8 s para que la página esté pintada
+  const prueba = () => {
+    if (w.isDestroyed()) return;
+    if ((readyStates.get(w.id) || new Set()).has("data")) { w.webContents.executeJavaScript(js).catch(() => {}); soltarIslaHtml(); }
+    else if (--quedan > 0) setTimeout(prueba, 100);
+    else soltarIslaHtml();
+  };
+  prueba();
+}
+function soltarIslaHtml() {
+  clearTimeout(htmlSueltaT);
+  htmlSueltaT = setTimeout(() => {
+    if (islaHtmlAbierta) return; // al cerrarse avisa con «mostrar» y se vuelve a contar
+    htmlPedida = false;
+    if (islaSinHtml() && islandWins.length) syncIslands();
+  }, 30000);
+}
 function syncIslands() {
   windowsReadySent = false;
-  const targets = targetDisplays();
+  const targets = islaSinHtml() && !htmlPedida ? [] : targetDisplays();
   while (islandWins.length > targets.length) {
     const extra = islandWins.pop();
     try { if (extra && !extra.isDestroyed()) extra.destroy(); } catch {}
@@ -428,8 +456,8 @@ ipcMain.on("pos", (e, p) => {
   pos = String(p);
   place();
 });
-ipcMain.on("island-config", (e, cfg) => {
-  if (!isLocalSender(e) || !cfg || typeof cfg !== "object") return;
+ipcMain.on("island-config", (e, cfg) => { if (isLocalSender(e) && cfg && typeof cfg === "object") aplicarIsla(cfg); });
+function aplicarIsla(cfg) {
   const rawPos = String(cfg.pos || pos);
   const nextPos = ALLOWED_POS.has(rawPos) ? rawPos : pos;
   const rawMon = String(cfg.monitor || islandMonitor);
@@ -451,7 +479,7 @@ ipcMain.on("island-config", (e, cfg) => {
       syncIslands();
     } else syncIslands();
   } else if (posChanged) place();
-});
+}
 ipcMain.on("visible", (e, v) => {
   if (!isLocalSender(e)) return;
   const senderWin = BrowserWindow.fromWebContents(e.sender);
@@ -480,8 +508,8 @@ ipcMain.on("visible", (e, v) => {
   }
   refreshTray();
 });
-ipcMain.on("dock-state", (e, on, allScreens, dPos, dBelow, dAuto) => {
-  if (!isLocalSender(e)) return;
+ipcMain.on("dock-state", (e, on, allScreens, dPos, dBelow, dAuto) => { if (isLocalSender(e)) aplicarDock(on, allScreens, dPos, dBelow, dAuto); });
+function aplicarDock(on, allScreens, dPos, dBelow, dAuto) {
   const all = allScreens !== false;
   const nextPos = (dPos === "izquierda" || dPos === "derecha") ? dPos : "abajo";
   const nextBelow = !!dBelow;
@@ -496,7 +524,17 @@ ipcMain.on("dock-state", (e, on, allScreens, dPos, dBelow, dAuto) => {
     if (dockOn && on) { setDock(false); setDock(true); }
     else setDock(on);
   }
-});
+}
+/* Los ajustes que la página de la isla iba pasando a esta ventana: sin página, se leen aquí. */
+let ultimoOpenSeq = 0;
+function aplicarEstado(s) {
+  aplicarIsla({ pos: s.islandPos || "centro", monitor: s.islandMonitor || "primary", sideHeightPct: s.sideHeightPct ?? 50 });
+  aplicarDock(!!s.dock, s.dockAllScreens !== false, s.dockPos || "abajo", !!s.dockBelow, !!(s.dockAutohide || s.dockAutohideMode === "always"));
+  if (!!s.hideInCapture !== contentProt) aplicarCaptura(!!s.hideInCapture);
+  const ve = s.island !== false;
+  if (ve !== islandVisible) { islandVisible = ve; refreshTray(); }
+  if (s.openTab && s.openTab.seq && s.openTab.seq !== ultimoOpenSeq) { ultimoOpenSeq = s.openTab.seq; openIslandTab(s.openTab.tab); }
+}
 ipcMain.on("drag-out", (e, file) => {
   if (!isLocalSender(e)) return;
   try {
@@ -612,6 +650,8 @@ function openIslandTab(tab) {
   const t = JSON.stringify(safeTab);
   // estas pestañas las dibuja Rust, salvo que la isla HTML ya esté abierta
   if (islaRustSirve() && ISLA_RUST_TABS.has(safeTab) && !islaHtmlAbierta && menuRustVivo()) { menuRustOrden(`isla abrir ${safeTab}`); return; }
+  if (safeTab === "settings") { openSettings(); return; }
+  if (islaSinHtml() && !islaHtmlAbierta && menuRustVivo()) { menuRustOrden(safeTab === "media" ? "isla abrir music" : "isla abrir"); return; }
   const w = islandWins[0];
   if (w && !w.isDestroyed()) {
     try { w.show(); w.focus(); } catch {}
@@ -633,15 +673,15 @@ ipcMain.on("notch-shape", (e, rects) => {
     if (arr.length) notchWin.setShape(arr.map((r) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) })));
   } catch {}
 });
-ipcMain.on("content-protection", (e, on) => {
-  if (!isLocalSender(e)) return;
+ipcMain.on("content-protection", (e, on) => { if (isLocalSender(e)) aplicarCaptura(on); });
+function aplicarCaptura(on) {
   contentProt = !!on;
   if (menuRust) menuRustOrden(`proteger ${contentProt ? 1 : 0}`);
   for (const w of islandWins) { try { if (!w.isDestroyed()) w.setContentProtection(contentProt); } catch {} }
   for (const d of docks) { try { if (!d.isDestroyed()) d.setContentProtection(contentProt); } catch {} }
   try { if (notchWin && !notchWin.isDestroyed()) notchWin.setContentProtection(contentProt); } catch {}
   try { if (start && !start.isDestroyed()) start.setContentProtection(contentProt); } catch {}
-});
+}
 
 /* ---------- menú de Inicio de Nega (creación perezosa para ahorrar RAM/GPU) ---------- */
 let start = null, startHiddenAt = 0, startShownAt = 0, startDestroyTimer = null;
@@ -719,8 +759,7 @@ function menuRustVivo() {
         if (linea === "agente") { try { toggleNotch(); } catch {} }
         if (linea === "isla abrir" || linea.startsWith("isla abrir ")) {
           const tab = linea.slice("isla abrir".length).trim();
-          const w = islandWins.find((x) => x._rust && !x.isDestroyed());
-          if (w) w.webContents.executeJavaScript(`window.__rustAbrir && window.__rustAbrir(${JSON.stringify(tab)})`).catch(() => {});
+          conIslaHtml(`window.__rustAbrir && window.__rustAbrir(${JSON.stringify(tab)})`);
         }
       }
     });
@@ -806,8 +845,8 @@ const ISLA_RUST_TABS = new Set(["music", "notifs", "controls", "launcher", "acti
 let islaHtmlAbierta = false; // la isla abierta de Electron tiene el relevo
 ipcMain.on("rust-isla", (e, orden) => {
   if (!isLocalSender(e) || !islaRustSirve()) return;
-  if (typeof orden === "string" && orden.startsWith("relevo ") && ISLA_RUST_TABS.has(orden.slice(7))) { islaHtmlAbierta = false; menuRustOrden(`isla ${orden}`); }
-  else if (orden === "mostrar" || orden === "ocultar") { islaHtmlAbierta = orden === "ocultar"; menuRustOrden(`isla ${orden}`); }
+  if (typeof orden === "string" && orden.startsWith("relevo ") && ISLA_RUST_TABS.has(orden.slice(7))) { islaHtmlAbierta = false; menuRustOrden(`isla ${orden}`); soltarIslaHtml(); }
+  else if (orden === "mostrar" || orden === "ocultar") { islaHtmlAbierta = orden === "ocultar"; menuRustOrden(`isla ${orden}`); if (!islaHtmlAbierta) soltarIslaHtml(); }
   else if (orden === "abrir music") menuRustOrden("isla abrir");
   else if (typeof orden === "string" && orden.startsWith("abrir ") && ISLA_RUST_TABS.has(orden.slice(6))) menuRustOrden(`isla ${orden}`);
 });
@@ -900,6 +939,13 @@ app.whenReady().then(async () => {
       docks.forEach((d) => { try { d.webContents.reloadIgnoringCache(); } catch {} });
     }
   });
+  // sin página de la isla que lo cuente, el estado se mira aquí
+  let mirando = false;
+  setInterval(async () => {
+    if (islandWins.length || mirando || quitting) return;
+    mirando = true;
+    try { const s = await state(); if (s && !islandWins.length) { aplicarEstado(s); maybeWindowsReady(); } } catch {} finally { mirando = false; }
+  }, 1000);
   setInterval(async () => {
     const cur = await state();
     if (cur && cur.dock && !docks.length && !dockRustPuesta) setDock(true);
