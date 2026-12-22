@@ -152,6 +152,22 @@ pub struct Lienzo {
     pub alto: u32,
 }
 
+/// Para probarlo sin tocar la gráfica: la orden «isla gpu» lo pone a true.
+pub static GRAFICA_PERDIDA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FALLOS_SEGUIDOS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// (0x8899000C es D2DERR_RECREATE_TARGET.) Si la gráfica se reinicia, cambia de controlador o se pierde al apagar un monitor, nada de lo creado
+/// vuelve a dibujar: la isla y la barra se quedaban invisibles. Se sale limpio y Nega lanza otro al momento
+/// (código 0: no cuenta como caída). Un error distinto que no cesa sí cuenta.
+fn vigilar_grafica(error: Option<windows::core::HRESULT>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let perdida = GRAFICA_PERDIDA.load(Relaxed)
+        || error.map_or(false, |e| [DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DEVICE_HUNG, windows::core::HRESULT(0x8899000Cu32 as i32)].contains(&e));
+    if perdida { println!("grafica perdida {error:?}"); std::process::exit(0); }
+    if error.is_none() { FALLOS_SEGUIDOS.store(0, Relaxed); }
+    else if FALLOS_SEGUIDOS.fetch_add(1, Relaxed) > 120 { println!("grafica sin respuesta {error:?}"); std::process::exit(1); }
+}
+
 impl Lienzo {
     pub fn nuevo(hwnd: HWND, ancho: u32, alto: u32) -> Result<Lienzo> {
         let m = Motor::del_hilo()?;
@@ -217,8 +233,9 @@ impl Lienzo {
             self.m.ctx.SetTransform(&Matrix3x2::identity());
             self.m.ctx.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
             f(self);
-            let _ = self.m.ctx.EndDraw(None, None);
-            let _ = self.cadena.Present(1, DXGI_PRESENT(0));
+            let fin = self.m.ctx.EndDraw(None, None);
+            let pres = self.cadena.Present(1, DXGI_PRESENT(0)).ok();
+            vigilar_grafica(fin.err().or(pres.err()).map(|e| e.code()));
             let _ = self.m.dcomp.Commit();
         }
     }

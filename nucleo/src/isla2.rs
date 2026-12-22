@@ -1882,6 +1882,7 @@ impl Isla {
             }
             _ => {}
         }
+        if self.primera { pedir_controles(); } // que la primera vez salgan ya con su estado
         self.primera = false;
         // micrófono y batería: una línea breve, sin quitar un aviso que ya se esté viendo
         let mut breve = None;
@@ -2577,7 +2578,7 @@ fn pintar(i: &mut Isla) {
                         let frac = if m.letra_fin > m.letra_t0 {
                             let palabras = m.letra.split_whitespace().count().max(1) as f64;
                             let sing_dur = (m.letra_fin - m.letra_t0).max(0.45).min((palabras * 0.48).max(2.6));
-                            ((pos_musica - m.letra_t0) / (sing_dur * 0.9)).clamp(0.0, 1.0)
+                            ((pos_ab - m.letra_t0) / (sing_dur * 0.9)).clamp(0.0, 1.0)
                         } else { 0.0 };
                         let mut off = 0.0;
                         if sigue {
@@ -2725,12 +2726,23 @@ pub(crate) fn escala_en(x: i32, y: i32) -> f32 {
 
 /// Coloca la ventana en el monitor elegido (`island_monitor`). Si la escala de ese monitor es
 /// distinta, se rehace la cadena de intercambio del lienzo al tamaño nuevo.
-fn colocar_ventana(h: HWND, i: &mut Isla, md: &MonitorDestino) {
+/// Dónde va la ventana en ese monitor: escala, esquina y tamaño, en píxeles.
+fn sitio_ventana(md: &MonitorDestino) -> (f32, i32, i32, i32, i32) {
     let sp = escala_en(md.x + 1, md.y + 1);
     let (vw, vh) = ((VENT_W * sp).round() as i32, (VENT_H * sp).round() as i32);
     let dy: i32 = std::env::var("NEGA_ISLA_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let x = md.x + (md.w as f32 * md.sitio - vw as f32 / 2.0).round() as i32;
-    let y = md.y + dy;
+    (sp, md.x + (md.w as f32 * md.sitio - vw as f32 / 2.0).round() as i32, md.y + dy, vw, vh)
+}
+
+/// Al apagar o desconectar un monitor Windows mueve las ventanas y al volver no las devuelve.
+fn fuera_de_sitio(h: HWND, md: &MonitorDestino) -> bool {
+    let (_, x, y, vw, vh) = sitio_ventana(md);
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(h, &mut r).is_ok() && (r.left, r.top, r.right - r.left, r.bottom - r.top) != (x, y, vw, vh) }
+}
+
+fn colocar_ventana(h: HWND, i: &mut Isla, md: &MonitorDestino) {
+    let (sp, x, y, vw, vh) = sitio_ventana(md);
     unsafe { let _ = SetWindowPos(h, None, x, y, vw, vh, SWP_NOZORDER | SWP_NOACTIVATE); }
     if (sp - i.escala_pantalla).abs() > 0.001 {
         if let Some(l) = i.lienzo.as_mut() {
@@ -2820,7 +2832,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     for (k, c) in &d.colores_icono { i.tonos.insert(k.clone(), *c); }
                     // la isla va en el monitor elegido (island_monitor); solo se mueve cuando cambia
                     if let Some(md) = &d.monitor {
-                        if md.clave != i.monitor.clave { colocar_ventana(h, i, md); i.monitor = md.clone(); }
+                        if md.clave != i.monitor.clave || fuera_de_sitio(h, md) { colocar_ventana(h, i, md); i.monitor = md.clone(); }
                     }
                     let mut d = d;
                     if let Some(c) = d.clips.take() {
@@ -3186,6 +3198,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                             // prueba: lo mismo que hace el clic en la alarma, sin abrir la isla grande
                             accion("{\"a\":\"timer_ack\"}");
                         }
+                        "gpu" => { crate::d2d::GRAFICA_PERDIDA.store(true, std::sync::atomic::Ordering::Relaxed); despertar(h); }
                         o if o.starts_with("canto ") => {
                             // pruebas: «isla canto Título|Artista|Frase 1|Frase 2» o «isla canto off»
                             let t = o[6..].trim();
@@ -3276,6 +3289,7 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
     let mut apps_en: Option<Instant> = None;
     // tiempo actual (open-meteo), solo cuando el reposo lo pide; se renueva cada 20 min
     let mut clima: Option<(String, Clima, Instant)> = None;
+    let traza = std::env::var_os("NEGA_TRAZA").is_some();
     loop {
         if ses.is_none() { ses = crate::http::Sesion::nueva(if puerto == 0 { 8765 } else { puerto }); }
         // órdenes pendientes para el servidor (silenciar la alarma…)
@@ -3297,7 +3311,9 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
         }
         let mut espera = if tras_accion { 150 } else { 1500 };
         if let Some(s) = ses.as_mut() {
+            let t0 = Instant::now();
             let (c, cuerpo) = s.get(&format!("/api/local/state?lite=1&mx={mx}&my={my}"));
+            if traza { println!("traza estado {c} {} bytes en {} ms", cuerpo.len(), t0.elapsed().as_millis()); }
             if c == 200 {
                 let v = json::leer(&cuerpo);
                 let mut d = leer_datos(&v);
@@ -3428,7 +3444,17 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
                 }
                 // si la ventana aún no ha recogido el envío anterior, no se le pierden sus controles
                 let mut hueco = DATOS.lock().unwrap();
-                if d.controles.is_none() { d.controles = hueco.as_mut().and_then(|x| x.controles.take()); }
+                if let Some(x) = hueco.as_mut() {
+                    // ni sus imágenes: ya constan como pedidas y no volverían a bajarse (icono en blanco para siempre)
+                    if d.controles.is_none() { d.controles = x.controles.take(); }
+                    if d.arte.is_none() { d.arte = x.arte.take(); }
+                    if d.fuente_datos.is_none() { d.fuente_datos = x.fuente_datos.take(); }
+                    if d.clips.is_none() { d.clips = x.clips.take(); }
+                    if d.letras.is_none() { d.letras = x.letras.take(); }
+                    let mut ic = std::mem::take(&mut x.iconos); ic.append(&mut d.iconos); d.iconos = ic;
+                    let mut co = std::mem::take(&mut x.colores_icono); co.append(&mut d.colores_icono); d.colores_icono = co;
+                }
+                if traza { println!("traza envío oculta={} isla={:?} hf={:?} full={:?} regla={} a los {} ms", d.oculta, v.get("island"), v.get("hideInFullscreen"), v.get("fgFull"), regla_de(&v), t0.elapsed().as_millis()); }
                 *hueco = Some(d);
                 drop(hueco);
                 unsafe { let _ = PostMessageW(Some(HWND(hh as *mut _)), WM_APP_DATOS, WPARAM(0), LPARAM(0)); }
