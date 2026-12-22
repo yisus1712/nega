@@ -141,7 +141,9 @@ const QUITAR_MS: f32 = 60.0;
 /// Progreso de la animación de apertura (0..1) teniendo en cuenta el cierre.
 fn presencia(e: &Estado) -> f32 {
     if let Some(c) = e.cerrando_desde { return 1.0 - sale(c.desde_fotograma() / CERRAR_MS); }
-    match e.abierto_en { Some(a) => sale(a.desde_fotograma() / ABRIR_MS), None => 1.0 }
+    match e.abierto_en { 
+        // no empieza en cero: el cristal sale entero desde el primer fotograma y se vería vacío
+        Some(a) => 0.45 + 0.55 * sale(a.desde_fotograma() / ABRIR_MS), None => 1.0 }
 }
 
 fn animando(e: &Estado) -> bool {
@@ -580,7 +582,7 @@ fn mostrar(h: HWND, e: &mut Estado, x: i32, y: i32) {
             l.escala.set(s);
         }
     }
-    pintar(e); // primer fotograma ya listo (transparente) antes de enseñar la ventana
+    pintar(e); // primer fotograma ya listo antes de enseñar la ventana
     crate::d2d::acento_acrilico(h, Some(VELO.load(std::sync::atomic::Ordering::Relaxed)));
     unsafe {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, (ANCHO * s).round() as i32, (ALTO * s).round() as i32, SWP_SHOWWINDOW);
@@ -616,12 +618,12 @@ fn ocultar_ya(h: HWND, e: &mut Estado) {
     e.visible = false;
     e.cerrando_desde = None;
     unsafe {
-        // primero se vacía, se le quita el cristal y se saca de la pantalla, y solo entonces se oculta:
-        // Windows puede dejar dibujado el marco de una ventana oculta en el sitio donde estaba
-        if let Some(l) = e.lienzo.as_ref() { l.fotograma(|_| {}); }
-        crate::d2d::acento_acrilico(h, None);
+        // primero se saca de la pantalla y luego se oculta: Windows puede dejar dibujado el marco de una
+        // ventana oculta en el sitio donde estaba. Se vacía al final, cuando ya no se ve.
         let _ = SetWindowPos(h, None, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         let _ = ShowWindow(h, SW_HIDE);
+        crate::d2d::acento_acrilico(h, None);
+        if let Some(l) = e.lienzo.as_ref() { l.fotograma(|_| {}); }
         crate::reloj::parar(h);
     }
     *OCULTO_EN.lock().unwrap() = Some(Instant::now());
