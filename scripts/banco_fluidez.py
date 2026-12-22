@@ -49,7 +49,7 @@ CANCIONES = {
 class Fingido(BaseHTTPRequestHandler):
     real = 8765
     puesto = {"islandMonitor": "", "timers": [], "activities": [], "agents": [], "fgBig": False, "fgWin": False, "fgFull": False,
-              "hideInFullscreen": False, "obs": {}, "appRules": [], "autoHide": False, "islandPos": "centro", "reduceMotion": False, "media": {}}
+              "hideInFullscreen": False, "obs": {}, "appRules": [], "autoHide": False, "islandPos": "centro", "reduceMotion": False, "media": {}, "notifIsland": False}
 
     suena = None; desde = 0.0
 
