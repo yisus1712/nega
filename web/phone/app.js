@@ -136,19 +136,27 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const vibrate = (ms = 8) => navigator.vibrate && navigator.vibrate(ms);
 
 /* ---------- conexión ---------- */
-let ws = null, wsBackoff = 500;
+let ws = null, wsBackoff = 500, wsTimer = null, wsSeen = 0, wsAsk = null;
 function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+/* Siempre una sola conexión: antes, al volver a la app durante una espera, quedaban dos abiertas a la vez. */
 function connect() {
+  clearTimeout(wsTimer); wsTimer = null;
+  if (ws && ws.readyState <= 1) return;
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const q = token ? "?t=" + encodeURIComponent(token) : "";
-  ws = new WebSocket(`${proto}://${location.host}/ws${q}`);
-  ws.onopen = () => { wsBackoff = 500; $("#dot").classList.add("ok"); hideSplash(); sendView(); };
-  ws.onclose = () => {
+  const s = new WebSocket(`${proto}://${location.host}/ws${q}`);
+  ws = s;
+  // con el PC apagado o en otra red el intento puede quedarse colgado más de un minuto
+  setTimeout(() => { if (s.readyState === 0) s.close(); }, 8000);
+  s.onopen = () => { wsBackoff = 500; wsSeen = Date.now(); $("#dot").classList.add("ok"); hideSplash(); sendView(); };
+  s.onclose = () => {
+    if (ws !== s) return;   // ya hay otra en marcha
     $("#dot").classList.remove("ok");
     if (!token) return;
-    setTimeout(connect, wsBackoff); wsBackoff = Math.min(wsBackoff * 2, 8000);
+    wsTimer = setTimeout(connect, wsBackoff); wsBackoff = Math.min(wsBackoff * 2, 8000);
   };
-  ws.onmessage = (e) => {
+  s.onmessage = (e) => {
+    wsSeen = Date.now();
     const m = JSON.parse(e.data);
     if (m.t === "state") onState(m);
     else if (m.t === "files") { if (current === "files") loadFiles(); }
@@ -162,8 +170,26 @@ function connect() {
   };
 }
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && token && (!ws || ws.readyState > 1)) { wsBackoff = 500; connect(); }
+  if (!document.hidden) wsProbe();
 });
+/* Tras dormir el móvil o cambiar de red la conexión puede estar muerta y seguir pareciendo abierta:
+   se pregunta al PC y, si no contesta en 3,5 s, se abre otra. */
+function wsProbe() {
+  if (!token) return;
+  if (!ws || ws.readyState > 1) { wsBackoff = 500; connect(); return; }
+  if (ws.readyState !== 1) return;
+  const s = ws, at = Date.now();
+  sendView();
+  clearTimeout(wsAsk);
+  wsAsk = setTimeout(() => {
+    if (ws !== s || wsSeen >= at) return;
+    ws = null; $("#dot").classList.remove("ok");
+    try { s.close(); } catch {}
+    wsBackoff = 500; connect();
+  }, 3500);
+}
+addEventListener("online", wsProbe);
+setInterval(() => { if (!document.hidden && Date.now() - wsSeen > 15000) wsProbe(); }, 5000);
 
 /* ---------- vincular ---------- */
 function guessName() {
@@ -401,7 +427,7 @@ $("#install-native").onclick = async () => {
 let current = "mouse";
 /* el PC solo mide y manda lo que esta pestaña enseña (música, rendimiento...), y nada en segundo plano */
 function sendView() { try { send({ t: "view", tab: current, hidden: document.hidden }); } catch {} }
-document.addEventListener("visibilitychange", sendView);
+document.addEventListener("visibilitychange", () => { if (document.hidden) sendView(); });   // al volver lo manda wsProbe
 function show(tab) {
   current = tab;
   $$("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === (tab === "screen" ? "mouse" : tab)));
@@ -610,8 +636,8 @@ function screenLoop() {
   };
   s.onclose = () => {
     if (scrWs === s) scrWs = null;
-    if (!got && screenOn) scrWsFailed = true;   // PC sin el directo (versión vieja): se usa el modo de fotos
-    if (screenOn) setTimeout(screenLoop, got ? 400 : 0);
+    if (!got && screenOn && ws && ws.readyState === 1) scrWsFailed = true;   // PC sin el directo (versión vieja): se usa el modo de fotos
+    if (screenOn) setTimeout(screenLoop, got ? 400 : scrWsFailed ? 0 : 1000);
   };
 }
 document.addEventListener("visibilitychange", () => {

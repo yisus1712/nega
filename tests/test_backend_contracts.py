@@ -542,6 +542,52 @@ class ServerContractsTests(AioHTTPTestCase):
                 msg2 = await asyncio.wait_for(ws.receive_json(), timeout=2.0)
                 self.assertEqual(msg2["t"], "revoked")
 
+    async def test_apagar_la_wifi_no_desvincula_el_movil(self):
+        import asyncio
+        self.srv.store.config["lan_enabled"] = True
+        tok = self.srv.store.add_device("PhoneLan")
+        orig_is_local = server._is_local
+        with patch.object(server, "_is_local", side_effect=lambda req: False if req.path == "/ws" else orig_is_local(req)):
+            async with self.client.ws_connect(f"/ws?t={tok}") as ws:
+                await asyncio.wait_for(ws.receive_json(), timeout=2.0)
+                self.srv.store.config["lan_enabled"] = False
+                await ws.send_json({"t": "view", "tab": "mouse"})
+                msg = await asyncio.wait_for(ws.receive(), timeout=2.0)
+                self.assertNotIn("revoked", str(msg.data))
+                self.assertTrue(ws.closed)
+        self.assertTrue(self.srv.store.check(tok))
+
+    async def test_un_movil_colgado_no_para_a_los_demas(self):
+        import asyncio
+
+        class Falso:
+            def __init__(self, cuelga):
+                self.cuelga, self.recibido, self.cerrado = cuelga, [], False
+
+            async def send_json(self, m):
+                if self.cuelga:
+                    await asyncio.sleep(60)
+                self.recibido.append(m)
+
+            async def close(self):
+                self.cerrado = True
+
+        muerto, vivo, isla = Falso(True), Falso(False), Falso(False)
+        self.srv.clients.update({muerto, vivo})
+        self.srv.local_clients.add(isla)
+        try:
+            tarea = asyncio.ensure_future(self.srv.broadcast({"t": "x"}))
+            await asyncio.sleep(0.3)
+            self.assertEqual((len(vivo.recibido), len(isla.recibido)), (1, 1))
+            await asyncio.wait_for(tarea, 6)
+            await asyncio.sleep(0.05)
+            self.assertNotIn(muerto, self.srv.clients)
+            self.assertIn(vivo, self.srv.clients)
+            self.assertTrue(muerto.cerrado)
+        finally:
+            self.srv.clients.difference_update({muerto, vivo})
+            self.srv.local_clients.discard(isla)
+
     async def test_reset_config_restores_defaults(self):
         self.srv.store.config["theme"] = "medianoche"
         self.srv.store.config["dock_autohide_mode"] = "always"

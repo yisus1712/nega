@@ -1488,7 +1488,11 @@ class Server:
                     continue
                 # cada orden revalida el token: revocar un móvil corta su sesión abierta
                 cur_dev = dev if dev.get("id") == "local" else self.store.check(ws._tok)
-                if not cur_dev or (cur_dev.get("id") != "local" and not self.store.config.get("lan_enabled", False)):
+                if cur_dev and cur_dev.get("id") != "local" and not self.store.config.get("lan_enabled", False):
+                    # acceso Wi-Fi apagado: se corta, pero el móvil sigue vinculado para cuando se encienda
+                    await ws.close()
+                    break
+                if not cur_dev:
                     try:
                         await ws.send_json({"t": "revoked"})
                     except Exception:
@@ -3041,16 +3045,24 @@ class Server:
             t = str((msg or {}).get("t") or "?")
             perf.setdefault("msgs", {})
             perf["msgs"][t] = perf["msgs"].get(t, 0) + 1
-        for ws in list(self.clients):
-            try:
-                await ws.send_json(msg)
-            except Exception:
-                self.clients.discard(ws)
-        for ws in list(self.local_clients):
-            try:
-                await ws.send_json(msg)
-            except Exception:
-                self.local_clients.discard(ws)
+        # todos a la vez y con tope: un móvil que se fue de la Wi-Fi no puede parar a la isla ni a los demás
+        await asyncio.gather(*(self._ws_send(g, ws, msg)
+                               for g in (self.local_clients, self.clients) for ws in list(g)))
+
+    async def _ws_send(self, group, ws, msg):
+        try:
+            await asyncio.wait_for(ws.send_json(msg), 4)
+        except Exception:
+            group.discard(ws)
+            asyncio.ensure_future(self._ws_close(ws))
+
+    @staticmethod
+    async def _ws_close(ws):
+        # al cerrarla, el otro lado se entera y vuelve a conectar
+        try:
+            await ws.close()
+        except Exception:
+            pass
 
     def visual_snapshot(self):
         """Estado visual minimo para pintar la interfaz al instante.
