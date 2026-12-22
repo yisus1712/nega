@@ -4,6 +4,25 @@ import unittest
 from nega import traytap as tt
 
 
+_icons_tmp = None
+
+
+def setUpModule():
+    """Los iconos de mentira no deben pisar los que Nega guarda de verdad en datos/."""
+    global _icons_tmp
+    import tempfile
+    from pathlib import Path
+    from nega import tray_native
+    _icons_tmp = (tempfile.TemporaryDirectory(), tray_native._LAST_ICON_DIR)
+    tray_native._LAST_ICON_DIR = Path(_icons_tmp[0].name)
+
+
+def tearDownModule():
+    from nega import tray_native
+    tray_native._LAST_ICON_DIR = _icons_tmp[1]
+    _icons_tmp[0].cleanup()
+
+
 class TrayModelTests(unittest.TestCase):
     def setUp(self):
         self.m = tt.TrayModel()
