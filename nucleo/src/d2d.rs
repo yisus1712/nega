@@ -627,6 +627,47 @@ impl Lienzo {
     pub fn olvidar(&self, f: impl Fn(&str) -> bool) { self.m.imagenes.borrow_mut().retain(|k, _| !f(k)); }
     pub fn imagen_guardada(&self, clave: &str) -> Option<ID2D1Bitmap1> { self.m.imagenes.borrow().get(clave).cloned().flatten() }
 
+    /// Aro (o el trozo `parte`, de 0 a 1, empezando arriba) con las puntas redondas.
+    pub fn anillo(&self, cx: f32, cy: f32, r: f32, parte: f32, color: Color, grosor: f32) {
+        if parte <= 0.001 { return; }
+        unsafe {
+            if parte >= 0.999 { return self.m.ctx.DrawEllipse(&D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: r, radiusY: r }, self.pincel(color), grosor, None); }
+            let a = (parte * 360.0 - 90.0).to_radians();
+            use crate::trazos::Paso;
+            let Ok((g, e)) = self.geometria(&[Paso::Mueve(cx, cy - r), Paso::Arco(r, r, 0.0, parte > 0.5, true, cx + r * a.cos(), cy + r * a.sin())]) else { return };
+            self.m.ctx.DrawGeometry(&g, self.pincel(color), grosor, &e);
+        }
+    }
+
+    /// Dibuja `f` girado sobre un punto.
+    pub fn girado(&self, cx: f32, cy: f32, grados: f32, f: impl FnOnce()) {
+        let (sn, cs) = grados.to_radians().sin_cos();
+        let mut antes = Matrix3x2::identity();
+        let giro = Matrix3x2 { M11: cs, M12: sn, M21: -sn, M22: cs, M31: cx - cx * cs + cy * sn, M32: cy - cx * sn - cy * cs };
+        unsafe { self.m.ctx.GetTransform(&mut antes); self.m.ctx.SetTransform(&(giro * antes)); }
+        f();
+        unsafe { self.m.ctx.SetTransform(&antes); }
+    }
+
+    /// Imagen puesta en `destino` y recortada a una caja de esquinas redondas.
+    pub fn imagen_en_caja(&self, b: &ID2D1Bitmap1, caja: D2D_RECT_F, radio: f32, destino: D2D_RECT_F, opacidad: f32) {
+        let Some(g) = (unsafe { self.m.ctx.GetFactory().and_then(|f| f.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT { rect: caja, radiusX: radio, radiusY: radio })) }).ok() else { return };
+        unsafe {
+            let p = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: caja,
+                geometricMask: std::mem::ManuallyDrop::new(g.cast().ok()),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: 1.0,
+                ..Default::default()
+            };
+            self.m.ctx.PushLayer(&p, None);
+            self.imagen(b, destino, opacidad);
+            self.m.ctx.PopLayer();
+            std::mem::ManuallyDrop::drop(&mut { p }.geometricMask);
+        }
+    }
+
     pub fn imagen(&self, b: &ID2D1Bitmap1, r: D2D_RECT_F, opacidad: f32) {
         unsafe {
             self.m.ctx.DrawBitmap(b, Some(&r), opacidad, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
@@ -667,14 +708,18 @@ impl Trazo<'_> {
 /// Miniatura de una foto del disco como BMP, con su giro (`giro` lo lee de la cabecera) y como mucho
 /// `lado` px de lado: una foto del móvil entera ocuparía 48 MB de memoria de vídeo. Sirve en cualquier hilo.
 pub fn miniatura(ruta: &str, lado: u32, giro: impl Fn(&[u8]) -> u16) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let mut cab = Vec::new();
-    std::fs::File::open(ruta).ok()?.take(65536).read_to_end(&mut cab).ok()?;
-    let g = giro(&cab);
+    miniatura_de(&std::fs::read(ruta).ok()?, lado, giro)
+}
+
+/// Lo mismo con la foto ya en memoria.
+pub fn miniatura_de(datos: &[u8], lado: u32, giro: impl Fn(&[u8]) -> u16) -> Option<Vec<u8>> {
+    let g = giro(datos);
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
-        let dec = wic.CreateDecoderFromFilename(&windows::core::HSTRING::from(ruta), None, windows::Win32::Foundation::GENERIC_READ, WICDecodeMetadataCacheOnDemand).ok()?;
+        let st = wic.CreateStream().ok()?;
+        st.InitializeFromMemory(datos).ok()?;
+        let dec = wic.CreateDecoderFromStream(&st, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
         let fr = dec.GetFrame(0).ok()?;
         let (mut w, mut h) = (0, 0);
         fr.GetSize(&mut w, &mut h).ok()?;

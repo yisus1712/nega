@@ -31,6 +31,12 @@ use crate::muelle::Muelle;
 #[path = "isla2/archivos.rs"]
 mod archivos;
 use archivos::{Archivo, EstadoArchivos, Movil};
+#[path = "isla2/widgets.rs"]
+mod widgets;
+use widgets::EstadoW;
+#[path = "isla2/llamadas.rs"]
+mod llamadas;
+use llamadas::EstadoL;
 
 const WM_APP_DATOS: u32 = WM_APP + 21;
 const WM_APP_ORDEN_ISLA: u32 = WM_APP + 22;
@@ -58,6 +64,13 @@ fn accion(cuerpo: &str) {
     ACCIONES.lock().unwrap().push(cuerpo.to_string());
     *DESPIERTA.0.lock().unwrap() = true;
     DESPIERTA.1.notify_all();
+}
+
+/// Una orden para la ventana desde cualquier hilo.
+fn avisar(orden: &str) {
+    ORDENES.lock().unwrap().push(orden.into());
+    let h = *HWND_ISLA.lock().unwrap();
+    unsafe { let _ = PostMessageW(Some(HWND(h as *mut _)), WM_APP_ORDEN_ISLA, WPARAM(0), LPARAM(0)); }
 }
 
 /// Clave del icono de la app instalada para un aviso que no trae icono.
@@ -193,6 +206,7 @@ struct Datos {
     clips_lista: bool,
     fragmentos: Vec<(String, String)>,
     archivos: Vec<Archivo>,
+    wid: widgets::DatosW,
     movil: Movil,
     carpeta_movil: String, carpeta_estante: String,
     clips: Option<Vec<Clip>>, // solo con la pestaña del portapapeles abierta
@@ -575,6 +589,7 @@ fn leer_datos(v: &Valor) -> Datos {
         min_descanso: v.get("breakMin").num().unwrap_or(5.0),
         clips_lista: v.get("clipLayout").texto() == "lista",
         archivos: archivos::leer_archivos(v),
+        wid: widgets::leer(v),
         movil: archivos::leer_movil(v),
         carpeta_movil: v.get("received").texto().to_string(), carpeta_estante: v.get("shelf").texto().to_string(),
         fragmentos: v.get("clipSnippets").lista().iter().map(|x| (x.get("title").texto().to_string(), x.get("text").texto().to_string())).collect(),
@@ -975,12 +990,12 @@ fn pulgar(l: &Lienzo, e: Esc, texto: Color, y0: f32, alto: f32, tope: f32, desp:
 // ---- escribir dentro de la isla ----
 /// Casilla de texto de una línea. Solo hay una a la vez (la de la pestaña abierta).
 #[derive(Default)]
-struct Campo { texto: Vec<char>, pos: usize, activo: bool, alto: Option<u16> }
+struct Campo { texto: Vec<char>, pos: usize, activo: bool, alto: Option<u16>, multi: bool }
 impl Campo {
     fn valor(&self) -> String { self.texto.iter().collect() }
     fn mete(&mut self, t: &str) {
-        for c in t.chars().map(|c| if c == '\n' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()) {
-            if self.texto.len() >= 300 { break; }
+        for c in t.replace("\r\n", "\n").chars().map(|c| if (c == '\n' && !self.multi) || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control() || *c == '\n') {
+            if self.texto.len() >= if self.multi { 20000 } else { 300 } { break; }
             self.texto.insert(self.pos, c);
             self.pos += 1;
         }
@@ -1333,6 +1348,8 @@ struct Isla {
     filtro_clip: &'static str,
     copiado: Option<(usize, Instant)>,
     arch: EstadoArchivos,
+    wid: EstadoW,
+    lla: EstadoL,
     niveles: [Muelle; 2],   // brillo y volumen de la pestaña de controles
     nivel_mio: Instant,     // hasta cuándo manda lo que acaba de mover el usuario
     nivel_envio: Instant,
@@ -1622,6 +1639,7 @@ impl Isla {
     fn poner_pestana(&mut self, t: &'static str) {
         let puesto = |x: &str| TABS.iter().position(|k| *k == x).unwrap_or(0) as f32;
         self.viaje = if self.abierto && self.apertura.valor() > 0.5 { (puesto(t) - puesto(self.pestana)).signum() } else { 0.0 };
+        self.dejar_widget();
         self.pestana = t;
         self.desp.fijar(0.0);
         self.pest_fade.fijar(0.0);
@@ -1631,6 +1649,8 @@ impl Isla {
         self.copiado = None;
         self.arch.limpiar();
         if t == "phone" { archivos::pedir_qr(); }
+        if t == "calls" { self.abrir_llamadas(); } else { llamadas::cerrar(); }
+        if t == "widgets" { self.refrescar_widgets(true); }
         CLIPS_ABIERTO.store(t == "clip", std::sync::atomic::Ordering::Relaxed);
         if t == "clip" { *DESPIERTA.0.lock().unwrap() = true; DESPIERTA.1.notify_all(); }
         self.pest_fade.ir_a(1.0);
@@ -1779,6 +1799,8 @@ impl Isla {
     fn cerrar(&mut self, h: HWND) {
         if !self.abierto { return; }
         unsafe { let _ = KillTimer(Some(h), TEMPORIZADOR + 3); }
+        self.dejar_widget();
+        llamadas::cerrar();
         self.soltar_teclado();
         CLIPS_ABIERTO.store(false, std::sync::atomic::Ordering::Relaxed);
         self.abierto = false;
@@ -1934,7 +1956,7 @@ impl Isla {
         let forma_abierta = if self.datos.forma_abierta == "muesca" { Forma::Muesca } else { Forma::Flotante };
         let forma = if self.abierto { forma_abierta } else { forma_compacta };
         let (w, hh, r) = if self.abierto {
-            let alto = if self.pestana == "notifs" { alto_avisos(self.datos.avisos.len()) } else if self.pestana == "controls" { CO_ALTO } else if self.pestana == "launcher" { LA_ALTO } else if self.pestana == "activity" { alto_actividad(&self.datos) } else if self.pestana == "remind" { RE_ALTO } else if self.pestana == "clip" { CL_Y + CL_ALTO + 8.0 } else if self.pestana == "shelf" || self.pestana == "phone" { archivos::ALTO } else if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
+            let alto = if self.pestana == "notifs" { alto_avisos(self.datos.avisos.len()) } else if self.pestana == "controls" { CO_ALTO } else if self.pestana == "launcher" { LA_ALTO } else if self.pestana == "activity" { alto_actividad(&self.datos) } else if self.pestana == "remind" { RE_ALTO } else if self.pestana == "clip" { CL_Y + CL_ALTO + 8.0 } else if self.pestana == "shelf" || self.pestana == "phone" { archivos::ALTO } else if self.pestana == "calls" { llamadas::ALTO } else if self.pestana == "widgets" { widgets::alto(self.datos.wid.activos.len()) } else if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
             (W_ABIERTO, alto, 28.0 * self.datos.esquina)
         } else {
             let mut md = medidas(&m, &self.datos, forma_compacta);
@@ -2015,7 +2037,7 @@ impl Isla {
         !(self.ancho.quieto_en(ahora) && self.alto.quieto_en(ahora) && self.radio.quieto_en(ahora) && self.fundido.quieto_en(ahora)
             && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora) && self.solido.quieto_en(ahora) && self.velo.quieto_en(ahora)
             && self.apertura.quieto_en(ahora) && self.pest_fade.quieto_en(ahora) && self.desp.quieto_en(ahora)
-            && !self.arch.destella()
+            && !self.arch.destella() && !self.vinilo_gira()
             && self.copiado.map_or(true, |c| c.1.elapsed() > Duration::from_millis(1100))
             && self.niveles.iter().all(|m| m.quieto_en(ahora))
             && self.letra_fade.quieto_en(ahora) && self.letra_y.quieto_en(ahora) && self.desliz.quieto_en(ahora))
@@ -2025,7 +2047,7 @@ impl Isla {
 }
 
 /// Pestañas que dibuja Rust; las demás las abre Electron. La misma lista está en isla/main.js y web/island/island.js.
-const TABS_RUST: [&str; 9] = ["music", "notifs", "controls", "launcher", "activity", "remind", "clip", "shelf", "phone"];
+const TABS_RUST: [&str; 11] = ["music", "notifs", "controls", "launcher", "activity", "remind", "clip", "shelf", "phone", "widgets", "calls"];
 
 /// Pide a Electron la isla abierta en una pestaña (la lee de nuestra salida).
 /// Sin pestaña abre «música» (la dibuja la propia isla HTML si la pide ella).
@@ -2152,7 +2174,7 @@ fn pintar_abierta(
     can: Option<&Musica>, letras: Option<&Letras>, pos: f64,
     seek_vista: Option<f32>, vol_vista: Option<f32>,
     ox: f32, y0: f32, s: f32, raton: Option<(f32, f32)>,
-    pestana: &str, viaje: f32, desp: f32, entra: f32, ctl: &Controles, niveles: [f32; 2], extra: (&Campo, f64, &[Clip], &str, Option<usize>, &EstadoArchivos), tonos: &HashMap<String, (Color, Option<Color>)>,
+    pestana: &str, viaje: f32, desp: f32, entra: f32, ctl: &Controles, niveles: [f32; 2], extra: (&Campo, f64, &[Clip], &str, Option<usize>, &EstadoArchivos, &EstadoW, &EstadoL), tonos: &HashMap<String, (Color, Option<Color>)>,
 ) {
     let fuente = d.fuente.as_str();
     let texto = d.texto;
@@ -2190,6 +2212,8 @@ fn pintar_abierta(
     if pestana == "remind" { return pintar_recordatorios(l, d, extra.0, extra.1, e, rb, desp, entra); }
     if pestana == "clip" { return pintar_clips(l, d, extra.2, extra.0, extra.3, extra.4, e, rb, desp, entra); }
     if pestana == "shelf" || pestana == "phone" { return archivos::pintar(l, d, extra.5, pestana == "phone", e, rb, desp, entra); }
+    if pestana == "widgets" { return widgets::pintar(l, d, extra.6, extra.0, e, rb, entra); }
+    if pestana == "calls" { return llamadas::pintar(l, d, extra.7, e, rb); }
     if pestana == "launcher" { return pintar_lanzador(l, d, e, rb, entra); }
     if pestana == "activity" { return pintar_actividad(l, d, e, rb, desp, entra); }
     if pestana == "controls" { return pintar_controles(l, d, ctl, niveles, e, rb, entra); }
@@ -2440,7 +2464,7 @@ fn pintar(i: &mut Isla) {
     let franja_clara = fondo_franja == "acento" && { let c = i.datos.acento; c.0 * 0.3 + c.1 * 0.59 + c.2 * 0.11 > 0.6 };
     let ap = i.apertura.valor_en(ahora).clamp(0.0, 1.0);
     let tinte = i.tinte;
-    let extra = (&i.campo, i.minutos, i.clips.as_slice(), i.filtro_clip, i.copiado.filter(|c| c.1.elapsed() < Duration::from_millis(1000)).map(|c| c.0), &i.arch);
+    let extra = (&i.campo, i.minutos, i.clips.as_slice(), i.filtro_clip, i.copiado.filter(|c| c.1.elapsed() < Duration::from_millis(1000)).map(|c| c.0), &i.arch, &i.wid, &i.lla);
     let (ctl, niveles) = (&i.ctl, [i.niveles[0].valor_en(ahora), i.niveles[1].valor_en(ahora)]);
     let viaje = i.viaje;
     let (pestana, desp, entra) = (i.pestana, i.desp.valor_en(ahora), i.pest_fade.valor_en(ahora).clamp(0.0, 1.0));
@@ -2824,6 +2848,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 if hay_letra && i.pos_cancion() >= fin_letra && i.aviso.is_none() {
                     i.actualizar(h);
                 }
+                i.guardar_nota(false);
                 if i.aviso.as_ref().map(|(_, hasta)| Instant::now() >= *hasta).unwrap_or(false) { i.actualizar(h); }
                 if !i.animando() {
                     let _ = KillTimer(Some(h), TEMPORIZADOR);
@@ -2871,6 +2896,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     if i.arrastre.is_none() { i.seek_vista = None; i.vol_vista = None; }
                     let n = i.datos.movil.nombres.len();
                     i.arch.mirar_moviles(n);
+                    if i.abierto && i.pestana == "widgets" { i.refrescar_widgets(false); }
                     if i.abierto && i.pestana == "phone" && archivos::enseña_codigo(&i.datos, &i.arch)
                         && i.datos.movil.lan && !i.lienzo.as_ref().map_or(true, |l| l.tiene_imagen(&format!("icono:qr:{}", i.datos.movil.url))) { archivos::QUIERE_QR.store(true, std::sync::atomic::Ordering::Relaxed); }
                     i.sincronizar_cancion();
@@ -2913,11 +2939,12 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 let u = w.0 as u16;
                 match u {
                     22 => { let t = crate::panel::leer_portapapeles(); i.campo.mete(&t); } // Ctrl+V
-                    13 => if i.pestana == "remind" { i.poner_recordatorio(i.minutos, false); },
-                    27 => { i.campo.vacia(); i.soltar_teclado(); if !i.raton { i.cerrar(h); } }
+                    13 => if i.pestana == "remind" { i.poner_recordatorio(i.minutos, false); } else if i.pestana == "widgets" { i.intro_widget(); },
+                    27 => { if i.pestana == "widgets" { i.dejar_widget(); } i.campo.vacia(); i.soltar_teclado(); if !i.raton { i.cerrar(h); } }
                     u if u >= 32 && u != 127 => i.campo.letra(u),
                     _ => {}
                 }
+                if u != 27 { i.tecla_en_widget(); }
                 i.desp.fijar(i.desp.valor().min(i.tope()));
                 despertar(h);
                 Some(LRESULT(0))
@@ -2925,6 +2952,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
             WM_KEYDOWN if i.abierto && i.campo.activo => {
                 let ctrl = GetKeyState(0x11) < 0;
                 i.campo.tecla(w.0 as u16, ctrl);
+                if matches!(w.0, 0x08 | 0x2E) { i.tecla_en_widget(); }
                 i.desp.fijar(i.desp.valor().min(i.tope()));
                 despertar(h);
                 Some(LRESULT(0))
@@ -2932,6 +2960,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
             WM_KILLFOCUS => {
                 // el usuario se ha ido a otra ventana: no hay que devolverle el teclado a nadie
                 i.campo.activo = false;
+                i.dejar_widget();
                 i.foco_antes = 0;
                 if i.abierto && !i.raton { SetTimer(Some(h), TEMPORIZADOR + 3, 380, None); }
                 despertar(h);
@@ -3066,6 +3095,16 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     }
                     if i.pestana == "shelf" || i.pestana == "phone" {
                         i.clic_archivos(h, bx, by);
+                        i.actualizar(h);
+                        return Some(LRESULT(0));
+                    }
+                    if i.pestana == "widgets" {
+                        i.clic_widgets(h, bx, by);
+                        i.actualizar(h);
+                        return Some(LRESULT(0));
+                    }
+                    if i.pestana == "calls" {
+                        i.clic_llamadas(h, bx, by);
                         i.actualizar(h);
                         return Some(LRESULT(0));
                     }
@@ -3204,6 +3243,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                             if !i.raton { SetTimer(Some(h), TEMPORIZADOR + 3, 6000, None); }
                         }
                         "cerrar" => { i.cerrar(h); }
+                        "llamadas" | "llamadas mal" => { i.recoger_llamadas(o.ends_with("mal")); despertar(h); }
+                        "widgets" => { i.recoger_widgets(); despertar(h); }
                         "archivo si" | "archivo no" => { i.respuesta_archivo(o.ends_with("si")); despertar(h); }
                         o if o.starts_with("probar ") => {
                             // aviso de prueba sin pasar por el servidor: «isla probar Título|Cuerpo»
@@ -3279,6 +3320,7 @@ pub fn orden(t: &str) {
 
 /// Crea la isla en el hilo de ventanas (oculta hasta que llegan los primeros datos).
 pub fn crear(puerto: u16) {
+    widgets::PUERTO.store(puerto, std::sync::atomic::Ordering::Relaxed);
     unsafe {
         let inst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
         let wc = WNDCLASSW { lpfnWndProc: Some(proc_ventana), hInstance: inst, lpszClassName: w!("NegaIsla"), hCursor: LoadCursorW(None, IDC_HAND).unwrap_or_default(), ..Default::default() };
@@ -3312,7 +3354,7 @@ pub fn crear(puerto: u16) {
             arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, vivo_prueba: None,
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
             abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
-            tonos: HashMap::new(), arch: EstadoArchivos::default(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), viaje: 0.0, forma_cerrada: Forma::Flotante, desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
+            tonos: HashMap::new(), arch: EstadoArchivos::default(), wid: EstadoW::default(), lla: EstadoL::default(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), viaje: 0.0, forma_cerrada: Forma::Flotante, desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, aviso_de: None, silenciadas: HashMap::new(), ultimos: HashMap::new(), rafaga: 0, en_gota: false, velo: Muelle::new(1.0, 260.0, 1.0), bot_fade: Muelle::new(0.0, 160.0, 1.0), vistos: HashSet::new(), mic_antes: None, bat_antes: None, evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
@@ -3352,8 +3394,7 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
                     None if a.starts_with("{\"a\":\"fileaction\"") => {
                         let (c, cuerpo) = s.post_leer("/api/local/action", "Content-Type: application/json\r\n", a.as_bytes());
                         let bien = c == 200 && json::leer(&cuerpo).get("ok").bool_o(false);
-                        ORDENES.lock().unwrap().push(if bien { "archivo si" } else { "archivo no" }.into());
-                        unsafe { let _ = PostMessageW(Some(HWND(hh as *mut _)), WM_APP_ORDEN_ISLA, WPARAM(0), LPARAM(0)); }
+                        avisar(if bien { "archivo si" } else { "archivo no" });
                         c
                     }
                     None => s.post("/api/local/action", "Content-Type: application/json\r\n", a.as_bytes()),

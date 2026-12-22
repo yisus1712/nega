@@ -47,6 +47,8 @@ if (RUST_ISLA) {
   if (host.rustIsla) host.rustIsla("mostrar");
   // la ventana pudo quedarse escondida (pantalla completa, maximizada): se enseña antes de abrir
   window.__rustAbrir = (t) => {
+    // la cámara se ve aquí: el resto de «Llamadas» lo dibuja Rust
+    if (t === "calls camara") { t = "calls"; setTimeout(() => $("#call-cam-btn") && $("#call-cam-btn").click(), 250); }
     if (_islandHideTimer) { clearTimeout(_islandHideTimer); _islandHideTimer = null; }
     host.visible(true);
     const tt = t || undefined;
@@ -71,7 +73,7 @@ if (RUST_ISLA) {
     leaveTimer = setTimeout(() => { if (open && !island.matches(":hover")) setOpen(false); }, 6000);
   };
 }
-const RUST_TABS = ["music", "notifs", "controls", "launcher", "activity", "remind", "clip", "shelf", "phone"];
+const RUST_TABS = ["music", "notifs", "controls", "launcher", "activity", "remind", "clip", "shelf", "phone", "widgets", "calls"];
 /* Estas pestañas las dibuja Rust: se abre la suya, ya desplegada, y esta desaparece al momento. */
 function cederARust(t) {
   clearTimeout(rustRelevoT); clearTimeout(leaveTimer);
