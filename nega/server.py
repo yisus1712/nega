@@ -3411,6 +3411,7 @@ class Server:
 
     async def api_appicon(self, req):
         """Icono real de una app del PC (para la barra y para la app del móvil)."""
+        from .paths import DATA_DIR
         self.require_perm(req, "control")
         path = str(req.query.get("p", "") or "").strip()
         if not path or path.startswith("\\\\") or ".." in Path(path).parts:
@@ -3424,7 +3425,7 @@ class Server:
                     os.environ.get("ProgramFiles(x86)", ""),
                     os.environ.get("SystemRoot", ""),
                     os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs"),
-                    str(self.store.received.parent),   # iconos que genera el menú de Inicio
+                    str(DATA_DIR / "iconos-apps"),   # iconos que genera el menú de Inicio
                 ]
                 allowed = any(r and str(rp).lower().startswith(str(Path(r).resolve(strict=False)).lower() + "\\") for r in roots)
                 if allowed and rp.is_file() and rp.stat().st_size <= 2 * 1024 * 1024:

@@ -148,6 +148,20 @@ class ServerSecurityHttpTests(AioHTTPTestCase):
                 p.stop()
             self._tmp.cleanup()
 
+    async def test_api_appicon_da_el_icono_guardado_aunque_cambie_la_carpeta_de_recibidos(self):
+        """Los iconos de apps de la Tienda viven en datos/iconos-apps, no junto a los recibidos."""
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "iconos-apps"
+            d.mkdir()
+            (d / "a.png").write_bytes(b"icono-de-prueba")
+            with mock.patch("nega.paths.DATA_DIR", Path(t)):
+                r = await self.client.get("/api/appicon", params={"p": str(d / "a.png")})
+                self.assertEqual(r.status, 200)
+                self.assertEqual(await r.read(), b"icono-de-prueba")
+
     async def test_api_appicon_blocks_unc_and_traversal(self):
         r1 = await self.client.get(r"/api/appicon?p=\\evil\share\a.ico")
         self.assertEqual(r1.status, 404)

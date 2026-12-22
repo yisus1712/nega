@@ -683,7 +683,7 @@ struct Isla {
     tinte_clave: String,
     tonos: HashMap<String, (Color, Option<Color>)>,
     raton_en: Option<(f32, f32)>,
-    brillo: Muelle,   // reflejo que sigue al ratón (0 fuera, 1 encima)
+    brillo: Muelle, solido: Muelle,   // reflejo que sigue al ratón (0 fuera, 1 encima)
     aviso: Option<(Modo, Instant)>,
     vistos: HashSet<String>,
     evento_visto: Option<f64>,
@@ -749,10 +749,25 @@ fn forma_de(d: &Datos, aviso: bool) -> Forma {
 
 /// (ancho, alto, radio) de cada modo y forma, en píxeles lógicos antes de la escala de la isla.
 /// Son los tamaños de island.css («tamaños reales», medidos a 1920×1080).
+/// Texto de un aviso en una o dos líneas: la primera se corta por palabras y el resto va entero a la
+/// segunda (si no cabe, el dibujo le pone «…»). `cabe` dice si un texto entra en el ancho.
+fn parte_cuerpo(t: &str, cabe: impl Fn(&str) -> bool) -> Vec<String> {
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.is_empty() { return vec![]; }
+    if cabe(&t) { return vec![t]; }
+    let mut corte = 0;
+    for (p, _) in t.match_indices(' ') {
+        if !cabe(&t[..p]) { break; }
+        corte = p;
+    }
+    if corte == 0 { return vec![t]; }
+    vec![t[..corte].to_string(), t[corte + 1..].to_string()]
+}
+
 fn medidas(m: &Modo, d: &Datos, f: Forma) -> (f32, f32, f32) {
     let c = d.esquina;
     match (f, m) {
-        (_, Modo::Aviso { .. }) => if f == Forma::Muesca { (444.0, 68.0, 24.0 * c) } else { (456.0, 68.0, 26.0 * c) },
+        (_, Modo::Aviso { .. }) => if f == Forma::Muesca { (400.0, 68.0, 24.0 * c) } else { (410.0, 68.0, 26.0 * c) },
         (Forma::Fina, _) => (d.ancho_fino, 6.0, 3.0),
         // en reposo el ancho depende de lo que se enseña (targetBox de la isla HTML)
         (Forma::Flotante, Modo::Reposo(_)) => match d.idle.as_str() {
@@ -965,7 +980,13 @@ impl Isla {
             let alto = if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
             (W_ABIERTO, alto, 28.0 * self.datos.esquina)
         } else {
-            medidas(&m, &self.datos, forma_compacta)
+            let mut md = medidas(&m, &self.datos, forma_compacta);
+            if let (Modo::Aviso { titulo, cuerpo, app, .. }, Some(l)) = (&m, self.lienzo.as_ref()) {
+                let filas = parte_cuerpo(cuerpo, |t| l.medir_con(&self.datos.fuente, t, 13.0, 400) <= md.0 - 88.0).len();
+                let cab = if app != titulo && !app.is_empty() { 16.0 } else { 0.0 };
+                md.1 = (cab + 20.0 + 18.0 * filas as f32 + 26.0f32).max(68.0);
+            }
+            md
         };
         let s = if self.abierto { self.datos.escala_abierta } else { self.datos.escala };
         self.forma = forma;
@@ -990,6 +1011,7 @@ impl Isla {
             self.letra_y.ir_a(0.0);
             self.desliz.fijar(0.0);
         }
+        self.solido.ir_a(if matches!(m, Modo::Aviso { .. }) && !self.abierto { 1.0 } else { 0.0 });
         self.modo = m;
         self.ancho.ir_a(w * s);
         self.alto.ir_a(hh * s);
@@ -1010,7 +1032,7 @@ impl Isla {
     fn animando(&self) -> bool {
         let ahora = Instant::now();
         !(self.ancho.quieto_en(ahora) && self.alto.quieto_en(ahora) && self.radio.quieto_en(ahora) && self.fundido.quieto_en(ahora)
-            && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora)
+            && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora) && self.solido.quieto_en(ahora)
             && self.apertura.quieto_en(ahora)
             && self.letra_fade.quieto_en(ahora) && self.letra_y.quieto_en(ahora) && self.desliz.quieto_en(ahora))
             || matches!(&self.modo, Modo::Musica(m) if m.sonando)
@@ -1405,6 +1427,8 @@ fn pintar(i: &mut Isla) {
     let d = &i.datos;
     let (cristal, opac, inten, ccol, tema) = (d.cristal, d.opacidad, d.intensidad, d.color_cristal, d.tema);
     let brillo = i.brillo.valor_en(ahora).clamp(0.0, 1.0);
+    // mientras hay un aviso el fondo se vuelve casi opaco, para que se lea sobre cualquier ventana
+    let opac = opac + (1.0 - opac) * i.solido.valor_en(ahora).clamp(0.0, 1.0);
     let raton = i.raton_en;
     let ap = i.apertura.valor_en(ahora).clamp(0.0, 1.0);
     let tinte = i.tinte;
@@ -1548,36 +1572,46 @@ fn pintar(i: &mut Isla) {
                 }
             }
             Modo::Aviso { titulo, cuerpo, icono, app } => {
-                // colores de la app: los del catálogo de marcas o, si no, los del propio icono;
-                // dos resplandores como la isla HTML (uno arriba a la izquierda y otro abajo a la derecha)
-                let (c1, c2) = marca(app).or_else(|| tonos.get(icono).map(|(a, b)| (*a, b.unwrap_or(Color::rgb(0x3b, 0x6f, 0xd8)))))
-                    .unwrap_or((acento, acento));
-                // la silueta `g` ya lleva el hueco de arriba: se pinta sin desplazar (si no, se
-                // quedaba una franja oscura arriba sin teñir)
+                // color de la app (catálogo de marcas o el propio icono): solo asoma detrás del icono
+                let c1 = marca(app).map(|c| c.0).or_else(|| tonos.get(icono).map(|c| c.0)).unwrap_or(acento);
+                let lado = 42.0 * s;
+                let (icx, icy) = (izq + 15.0 * s + lado / 2.0, h / 2.0);
+                // la silueta `g` ya lleva el hueco de arriba: se pinta sin desplazar
                 l.desplazar(0.0, 0.0);
-                l.rellenar_radial(&g, izq + 30.0 * s, y0 + h * 0.42, (w * 0.62).max(190.0 * s), (w * 0.62).max(190.0 * s),
-                    &[(0.0, c1.alfa(0.42 * op)), (0.52, c1.alfa(0.14 * op)), (1.0, c1.alfa(0.0))]);
-                l.rellenar_radial(&g, izq + w - 40.0 * s, y0 + h * 0.95, (w * 0.6).max(200.0 * s), (w * 0.6).max(200.0 * s),
-                    &[(0.0, c2.alfa(0.34 * op)), (0.55, c2.alfa(0.10 * op)), (1.0, c2.alfa(0.0))]);
+                l.rellenar_radial(&g, icx, y0 + icy, 105.0 * s, 105.0 * s, &[(0.0, c1.alfa(0.26 * op)), (0.55, c1.alfa(0.08 * op)), (1.0, c1.alfa(0.0))]);
                 l.desplazar(0.0, y0);
-                let lado = 46.0 * s;
-                let x0 = izq + 14.0 * s;
-                let mut x = x0;
-                let caja = rect(x, (h - lado) / 2.0, lado, lado);
+                // el icono entra creciendo y el texto sube un poco después
+                let la = lado * (0.6 + 0.4 * op);
+                let caja = rect(icx - la / 2.0, icy - la / 2.0, la, la);
                 if let Some(b) = l.imagen_guardada(&format!("icono:{icono}")) {
                     l.capa(op);
                     l.imagen(&b, caja, 1.0);
                     l.fin_capa();
                 } else {
                     // sin icono: insignia con el color de la app y sus iniciales
-                    l.caja(caja, 13.0 * s, c1.alfa(0.22 * op));
+                    l.caja(caja, 12.0 * s, c1.alfa(0.22 * op));
                     let ini: String = app.chars().filter(|c| c.is_alphanumeric()).take(2).collect::<String>().to_uppercase();
-                    l.texto_con(&fuente, &ini, caja, 16.0 * s, 800, c1.alfa(op), Alinear::Centro);
+                    l.texto_con(&fuente, &ini, caja, 15.0 * s, 800, c1.alfa(op), Alinear::Centro);
                 }
-                x += lado + 12.0 * s;
-                let ancho_txt = (izq + w - 16.0 * s - x).max(0.0);
-                l.texto_con(&fuente, titulo, rect(x, h / 2.0 - 19.0 * s, ancho_txt, 20.0 * s), 14.5 * s, 700, texto.alfa(op), Alinear::Izq);
-                l.texto_con(&fuente, cuerpo, rect(x, h / 2.0 + 1.0 * s, ancho_txt, 18.0 * s), 12.8 * s, 400, suave.alfa(op), Alinear::Izq);
+                let ot = ((op - 0.25) / 0.75).clamp(0.0, 1.0);
+                let x = izq + (15.0 + 42.0 + 13.0) * s;
+                let ancho_txt = (izq + w - 18.0 * s - x).max(0.0);
+                let filas = parte_cuerpo(cuerpo, |t| l.medir_con(&fuente, t, 13.0 * s, 400) <= ancho_txt);
+                let cab = app != titulo && !app.is_empty();
+                let alto_txt = if cab { 16.0 } else { 0.0 } + 20.0 + 18.0 * filas.len() as f32;
+                let mut y = h / 2.0 - alto_txt * s / 2.0 + 8.0 * s * (1.0 - ot);
+                if cab {
+                    l.texto_con(&fuente, app, rect(x, y, (ancho_txt - 50.0 * s).max(0.0), 16.0 * s), 11.5 * s, 500, suave.alfa(ot), Alinear::Izq);
+                    let an = l.medir_con(&fuente, "ahora", 11.5 * s, 400) + 1.0;
+                    l.texto_con(&fuente, "ahora", rect(x + ancho_txt - an, y, an, 16.0 * s), 11.5 * s, 400, suave.alfa(0.8 * ot), Alinear::Izq);
+                    y += 16.0 * s;
+                }
+                l.texto_con(&fuente, titulo, rect(x, y, ancho_txt, 20.0 * s), 15.0 * s, 700, texto.alfa(ot), Alinear::Izq);
+                y += 20.0 * s;
+                for fila in &filas {
+                    l.texto_con(&fuente, fila, rect(x, y, ancho_txt, 18.0 * s), 13.0 * s, 400, texto.alfa(0.8 * ot), Alinear::Izq);
+                    y += 18.0 * s;
+                }
             }
         }
         l.fin_capa();
@@ -1868,6 +1902,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                             let app = a.split(" · ").next().unwrap_or("").to_string();
                             let (b, ic) = b.split_once('|').unwrap_or((b, ""));
                             let ic = if ic.is_empty() { PEDIR_ICONOS.lock().unwrap().push(app.clone()); clave_app(&app) } else { ic.to_string() };
+                            let a = a.split_once(" · ").map_or(a, |x| x.1); // «App · Nombre»
                             i.aviso = Some((Modo::Aviso { titulo: a.into(), cuerpo: b.into(), icono: ic, app }, Instant::now() + Duration::from_millis(5500)));
                             i.actualizar(h);
                         }
@@ -1963,7 +1998,7 @@ pub fn crear(puerto: u16) {
             arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, vivo_prueba: None,
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
             abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
-            tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0),
+            tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
@@ -2130,6 +2165,15 @@ mod pruebas {
         assert_eq!(letra_en(&l, 5.0), Some(("Segunda".into(), 4.5, 9.0)));
         assert_eq!(letra_en(&l, 10.0), Some((String::new(), 9.0, 12.0)));
         assert_eq!(letra_en(&l, 99.0), Some(("Última".into(), 12.0, 16.5)));
+    }
+
+    #[test]
+    fn aviso_en_una_o_dos_lineas() {
+        let cabe = |t: &str| t.chars().count() <= 10;
+        assert!(parte_cuerpo("  ", cabe).is_empty());
+        assert_eq!(parte_cuerpo("hola\nqué tal", cabe), vec!["hola qué", "tal"]);
+        assert_eq!(parte_cuerpo("corto", cabe), vec!["corto"]);
+        assert_eq!(parte_cuerpo("sinespaciosmuylargo", cabe).len(), 1);
     }
 
     #[test]
