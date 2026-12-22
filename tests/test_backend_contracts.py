@@ -462,6 +462,39 @@ class ServerContractsTests(AioHTTPTestCase):
         self.assertTrue(self.srv.pair_url().startswith("https://"))
         await self.srv.stop_lan_listeners()
 
+    async def test_letra_encima_de_los_juegos_enciende_la_letra(self):
+        async def estado():
+            return await (await self.client.get("/api/local/state?lite=1")).json()
+        self.srv.store.config["lyrics"] = False
+        self.assertIs((await estado())["gameLyrics"], False)
+        for v in (True, False):
+            r = await self.client.post("/api/local/action", json={"a": "set", "key": "game_lyrics", "value": v})
+            self.assertEqual(r.status, 200)
+            d = await estado()
+            self.assertIs(d["gameLyrics"], v)
+            self.assertIs(d["lyrics"], True)  # apagar el modo no apaga la letra
+
+    async def test_corazon_solo_con_spotify(self):
+        from nega import favoritos
+        async def pulsa(exe):
+            self.srv.state["media"] = {"title": "T", "exe": exe}
+            return (await (await self.client.post("/api/local/action", json={"a": "like"})).json())["ok"]
+        with patch.object(favoritos, "guardar", return_value=True) as g:
+            self.assertFalse(await pulsa(r"C:\\Brave\\brave.exe"))
+            self.assertEqual((g.call_count, self.srv.like["n"]), (0, 0))
+            self.assertTrue(await pulsa(r"C:\\Spotify\\Spotify.exe"))
+        self.assertEqual(self.srv.like, {"n": 1, "ok": True})
+        with patch.object(favoritos, "guardar", return_value=False):
+            self.assertFalse(await pulsa(r"C:\\Spotify\\Spotify.exe"))
+        self.assertEqual(self.srv.like, {"n": 2, "ok": False})
+
+    async def test_corazon_no_teclea_sin_la_app_delante(self):
+        from nega import favoritos
+        with patch.object(favoritos, "_ventana", return_value=1), patch.object(favoritos, "_delante", return_value=False), \
+             patch.object(favoritos.taskbar, "focus"), patch.object(favoritos.winput, "_send") as teclas:
+            self.assertFalse(favoritos.guardar())
+        teclas.assert_not_called()
+
     async def test_bootstrap_page_replaces_port_and_fingerprint(self):
         with patch.object(server.localca, "fingerprint", return_value="f" * 64):
             r = await self.srv.page_bootstrap(None)

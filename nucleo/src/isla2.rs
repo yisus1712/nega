@@ -87,6 +87,9 @@ fn avisar(orden: &str) {
     unsafe { let _ = PostMessageW(Some(HWND(h as *mut _)), WM_APP_ORDEN_ISLA, WPARAM(0), LPARAM(0)); }
 }
 
+/// Clave del icono de la app que suena: una por app, o la insignia se quedaba con el de la primera.
+fn clave_media_app(exe: &str) -> String { format!("mediaapp:{}", exe.to_lowercase()) }
+
 /// Clave del icono de la app instalada para un aviso que no trae icono.
 fn clave_app(app: &str) -> String { format!("app:{}", app.trim().to_lowercase()) }
 
@@ -188,6 +191,8 @@ struct Datos {
     forma_ventana: String,  // shapeWindowed
     forma_max: String,      // shapeMax: ventana maximizada («slim» = rayita)
     fg_grande: bool,
+    guardada: (i64, bool), // cuántas veces se ha pulsado el corazón y si la última llegó a la app
+    juego: bool,         // «letra encima de los juegos»: solo la canción, y los clics la atraviesan
     fg_ventana: bool,
     hueco: f32,             // topGap
     ancho_fino: f32,        // slimWidth
@@ -487,6 +492,19 @@ fn regla_de(v: &Valor) -> String {
         .map_or(String::new(), |r| r.get("mode").texto().to_string())
 }
 
+/// Apps en las que el corazón sabe guardar la canción (las que solo reproducen, como YouTube, no lo enseñan).
+fn con_favoritos(exe: &str) -> bool { exe.rsplit(['\\', '/']).next().map_or(false, |x| x.eq_ignore_ascii_case("spotify.exe")) }
+
+/// ¿Toca enseñar la canción encima de un juego? Con un vídeo a pantalla completa no: taparía lo que se está viendo.
+fn canta_en_juego(v: &Valor) -> bool {
+    const VIDEO: [&str; 14] = ["brave", "chrome", "msedge", "firefox", "opera", "vivaldi", "iexplore", "vlc", "mpc-hc", "mpc-hc64", "mpv", "wmplayer", "spotify", "microsoft.media.player"];
+    let exe = v.get("fgExe").texto().to_lowercase();
+    let m = v.get("media");
+    v.get("gameLyrics").bool_o(false) && v.get("fgFull").bool_o(false) && regla_de(v).is_empty()
+        && m.get("playing").bool_o(false) && !m.get("title").texto().is_empty()
+        && !VIDEO.contains(&exe.trim_end_matches(".exe"))
+}
+
 /// Las medidas elegidas en Ajustes para la franja de rendimiento.
 fn franja_de(v: &Valor) -> Vec<(&'static str, String, Option<f32>)> {
     let st = v.get("stats");
@@ -580,12 +598,14 @@ fn leer_datos(v: &Valor) -> Datos {
         titulo_cerrada: v.get("closedTitle").bool_o(true),
         musica_viva: v.get("liveMusic").bool_o(true),
         regla: regla_de(v),
-        oculta: !v.get("island").bool_o(true) || (v.get("hideInFullscreen").bool_o(true) && v.get("fgFull").bool_o(false) && regla_de(v) != "hud") || regla_de(v) == "hide",
+        oculta: !v.get("island").bool_o(true) || (v.get("hideInFullscreen").bool_o(true) && v.get("fgFull").bool_o(false) && regla_de(v) != "hud" && !canta_en_juego(v)) || regla_de(v) == "hide",
         retraso_abrir: v.get("openDelay").num().map(|x| x.clamp(0.0, 600.0) as u32).unwrap_or(140),
         forma_reposo: { let b = v.get("mode").texto(); let x = v.get("shapeIdle").texto(); (if x.is_empty() { if b.is_empty() { "flotante" } else { b } } else { x }).to_string() },
         forma_ventana: { let b = v.get("mode").texto(); let x = v.get("shapeWindowed").texto(); (if x.is_empty() { if b.is_empty() { "flotante" } else { b } } else { x }).to_string() },
         forma_max: { let x = v.get("shapeMax").texto(); if !x.is_empty() { x.to_string() } else if v.get("slimWhenMax").bool_o(true) { "slim".into() } else { v.get("mode").texto().to_string() } },
         fg_grande: v.get("fgBig").bool_o(false),
+        juego: canta_en_juego(v),
+        guardada: (v.get("like").get("n").num().unwrap_or(0.0) as i64, v.get("like").get("ok").bool_o(false)),
         fg_ventana: !v.get("fgExe").texto().is_empty(),
         hueco: v.get("topGap").num().unwrap_or(6.0) as f32,
         ancho_fino: v.get("slimWidth").num().unwrap_or(142.0) as f32,
@@ -711,7 +731,7 @@ struct LayoutAbierto {
     settings: R,
     aa: R, tinte: R,
     prev: R, play: R, next: R,
-    seek: R, vol_area: R, vol: R,
+    seek: R, vol_area: R, vol: R, cora: R,
     art: R, badge: R,
     lyr: R,
     seek_y: f32, bottom_y: f32,
@@ -775,8 +795,9 @@ fn layout_abierto(d: &Datos, info: InfoAbierta, letras: Option<&Letras>) -> Layo
     let seek = R { x: 14.0, y: seek_y, w: 436.0, h: 16.0 };
     let bottom_y = if info.has { seek_y + 16.0 + 8.0 } else { 0.0 };
     let vol = R { x: 187.5, y: bottom_y + 6.0, w: 112.0, h: 3.0 };
+    let cora = R { x: 314.0, y: bottom_y - 4.0, w: 26.0, h: 23.0 };
     let vol_area = R { x: 160.0, y: bottom_y - 3.0, w: 144.0, h: 22.0 };
-    LayoutAbierto { h, tabs, settings, aa, tinte, prev, play, next, seek, vol_area, vol, art, badge, lyr, seek_y, bottom_y, info }
+    LayoutAbierto { h, tabs, settings, aa, tinte, prev, play, next, seek, vol_area, vol, cora, art, badge, lyr, seek_y, bottom_y, info }
 }
 
 // ---- pestaña de avisos ----
@@ -786,15 +807,44 @@ const AV_VISTAS: usize = 4;  // filas a la vista; el resto, con la rueda
 const AV_NOMOLESTAR: R = R { x: 401.0, y: 42.0, w: 24.0, h: 24.0 };
 const AV_VACIAR: R = R { x: 428.0, y: 42.0, w: 24.0, h: 24.0 };
 
-fn alto_avisos(n: usize) -> f32 { if n == 0 { 244.0 } else { AV_Y + n.min(AV_VISTAS) as f32 * AV_PASO + 8.0 } }
-fn tope_avisos(n: usize) -> f32 { n.saturating_sub(AV_VISTAS) as f32 * AV_PASO }
-/// Fila que hay bajo el ratón con la lista desplazada `desp`.
-fn aviso_en(x: f32, y: f32, desp: f32, n: usize) -> Option<usize> {
-    let alto = n.min(AV_VISTAS) as f32 * AV_PASO;
-    if !(14.0..=450.0).contains(&x) || y < AV_Y || y >= AV_Y + alto { return None; }
+const AV_MENSAJE: f32 = 24.0; // alto de cada mensaje de un grupo abierto
+
+/// Avisos del mismo chat (o de la misma app con el mismo título), juntos como en el móvil.
+/// `y` y `alto` son de la tarjeta dentro de la lista; `ab` = 0 plegado, 1 abierto.
+struct Grupo { clave: String, cuales: Vec<usize>, y: f32, alto: f32, ab: f32 }
+fn clave_grupo(a: &Aviso) -> String { format!("{}|{}|{}", a.app, a.aumid, if a.titulo.is_empty() { a.id.as_str() } else { a.titulo.trim() }) }
+
+/// Los grupos en orden: primero el del aviso más reciente.
+fn grupos_de(avisos: &[Aviso], abierto: impl Fn(&str) -> f32) -> Vec<Grupo> {
+    let mut v: Vec<Grupo> = Vec::new();
+    let mut donde: HashMap<String, usize> = HashMap::new();
+    for (k, a) in avisos.iter().enumerate() {
+        let c = clave_grupo(a);
+        let n = *donde.entry(c.clone()).or_insert_with(|| { v.push(Grupo { clave: c, cuales: Vec::new(), y: 0.0, alto: 0.0, ab: 0.0 }); v.len() - 1 });
+        v[n].cuales.push(k);
+    }
+    let mut y = 0.0;
+    for g in &mut v {
+        g.y = y;
+        g.ab = if g.cuales.len() > 1 { abierto(&g.clave).clamp(0.0, 1.0) } else { 0.0 };
+        // abierto, los mensajes empiezan donde estaba el último
+        g.alto = AV_PASO - 6.0 + g.ab * ((g.cuales.len() - 1) as f32 * AV_MENSAJE + 4.0);
+        y += g.alto + 6.0;
+    }
+    v
+}
+fn largo_avisos(g: &[Grupo]) -> f32 { g.last().map_or(0.0, |x| x.y + x.alto + 6.0) }
+fn alto_avisos(largo: f32) -> f32 { if largo <= 0.0 { 244.0 } else { AV_Y + largo.min(AV_VISTAS as f32 * AV_PASO) + 8.0 } }
+fn tope_avisos(largo: f32) -> f32 { (largo - AV_VISTAS as f32 * AV_PASO).max(0.0) }
+
+/// Lo que hay bajo el ratón con la lista desplazada `desp`: el grupo y, si está abierto, cuál de sus mensajes.
+fn aviso_en(x: f32, y: f32, desp: f32, g: &[Grupo]) -> Option<(usize, Option<usize>)> {
+    if !(14.0..=450.0).contains(&x) || y < AV_Y || y >= AV_Y + AV_VISTAS as f32 * AV_PASO { return None; }
     let q = y - AV_Y + desp;
-    let k = (q / AV_PASO) as usize;
-    (k < n && q - k as f32 * AV_PASO <= AV_PASO - 6.0).then_some(k)
+    let n = g.iter().position(|a| q >= a.y && q <= a.y + a.alto)?;
+    let dentro = q - g[n].y - 25.0;
+    let k = (g[n].ab > 0.5 && dentro >= 0.0).then(|| ((dentro / AV_MENSAJE) as usize).min(g[n].cuales.len() - 1));
+    Some((n, k))
 }
 /// «ahora», «5 min», «3 h», «2 d», o la hora exacta si así está en Ajustes.
 fn hace(hora: f64, exacta: bool, reloj24: &str) -> String {
@@ -810,7 +860,7 @@ fn hace(hora: f64, exacta: bool, reloj24: &str) -> String {
 }
 
 /// Dibuja la lista de avisos de la isla abierta. `entra` (0 a 1) es el fundido al cambiar de pestaña.
-fn pintar_avisos(l: &Lienzo, d: &Datos, tonos: &HashMap<String, (Color, Option<Color>)>, e: Esc, rb: Option<(f32, f32)>, desp: f32, entra: f32) {
+fn pintar_avisos(l: &Lienzo, d: &Datos, tonos: &HashMap<String, (Color, Option<Color>)>, grupos: &HashMap<String, Muelle>, e: Esc, rb: Option<(f32, f32)>, desp: f32, entra: f32) {
     let (fuente, s, texto, apagado) = (d.fuente.as_str(), e.s, d.texto, d.apagado);
     let n = d.avisos.len();
     let sobre = |r: R| rb.map_or(false, |(x, y)| r.contiene(x, y));
@@ -833,16 +883,21 @@ fn pintar_avisos(l: &Lienzo, d: &Datos, tonos: &HashMap<String, (Color, Option<C
         l.texto_con(fuente, b, rect(e.x(14.0), e.y(159.0), e.l(436.0), e.l(18.0)), 11.0 * s, 400, apagado, Alinear::Centro);
         return;
     }
-    let alto = n.min(AV_VISTAS) as f32 * AV_PASO;
-    let bajo = rb.and_then(|(x, y)| aviso_en(x, y, desp, n));
+    let ahora = crate::reloj::ahora();
+    let gs = grupos_de(&d.avisos, |c| grupos.get(c).map_or(0.0, |m| m.valor_en(ahora)));
+    let largo = largo_avisos(&gs);
+    let alto = largo.min(AV_VISTAS as f32 * AV_PASO);
+    let bajo = rb.and_then(|(x, y)| aviso_en(x, y, desp, &gs));
     l.recortar(rect(e.x(10.0), e.y(AV_Y), e.l(444.0), e.l(alto)));
-    let primera = (desp / AV_PASO).max(0.0) as usize;
-    for (k, a) in d.avisos.iter().enumerate().skip(primera).take(AV_VISTAS + 1) {
-        // cada fila entra un poco después que la de encima
-        let q = ((entra * 1.6 - (k - primera) as f32 * 0.15) / 1.0).clamp(0.0, 1.0);
-        let y = AV_Y + k as f32 * AV_PASO - desp + 8.0 * (1.0 - q);
+    for (orden, (n, g)) in gs.iter().enumerate().skip_while(|(_, g)| g.y + g.alto < desp).take_while(|(_, g)| g.y < desp + alto).enumerate() {
+        let a = &d.avisos[g.cuales[0]];
+        let varios = g.cuales.len() > 1;
+        // cada tarjeta entra un poco después que la de encima
+        let q = (entra * 1.6 - orden as f32 * 0.15).clamp(0.0, 1.0);
+        let y = AV_Y + g.y - desp + 8.0 * (1.0 - q);
         let c = marca(&a.app).map(|c| c.0).or_else(|| tonos.get(&a.icono).map(|c| c.0)).unwrap_or(d.acento);
-        l.caja(e.r(R { x: 14.0, y, w: 436.0, h: AV_PASO - 6.0 }), 14.0 * s, texto.alfa(if bajo == Some(k) { 0.10 } else { 0.05 } * q));
+        let encima = matches!(bajo, Some((b, None)) if b == n);
+        l.caja(e.r(R { x: 14.0, y, w: 436.0, h: g.alto }), 14.0 * s, texto.alfa(if encima { 0.10 } else { 0.05 } * q));
         let caja = e.r(R { x: 24.0, y: y + 10.0, w: 32.0, h: 32.0 });
         if let Some(b) = l.imagen_guardada(&format!("icono:{}", a.icono)) { l.imagen(&b, caja, q); }
         else {
@@ -852,15 +907,39 @@ fn pintar_avisos(l: &Lienzo, d: &Datos, tonos: &HashMap<String, (Color, Option<C
         }
         let t = hace(a.hora, d.hora_exacta, &d.reloj24);
         let dcha = if a.app.is_empty() || a.app == a.titulo { t } else { format!("{} · {t}", a.app) };
+        // cuántos hay y la flecha que se da la vuelta al abrir
+        let hueco = if varios {
+            let cuantos = g.cuales.len().to_string();
+            let an = (l.medir_con(fuente, &cuantos, 11.0 * s, 700) / s + 12.0).max(18.0);
+            let p = R { x: 422.0 - an, y: y + 8.5, w: an, h: 18.0 };
+            l.caja(e.r(p), 9.0 * s, c.alfa(0.24 * q));
+            l.texto_con(fuente, &cuantos, e.r(p), 11.0 * s, 700, texto.alfa(q), Alinear::Centro);
+            let (fx, fy, m) = (433.0, y + 17.5, 2.2 * (1.0 - 2.0 * g.ab));
+            for lado in [-1.0, 1.0] { l.linea(e.x(fx + 4.0 * lado), e.y(fy - m), e.x(fx), e.y(fy + m), texto.alfa(0.6 * q), 1.5 * s); }
+            an + 24.0
+        } else { 0.0 };
         let an = (l.medir_con(fuente, &dcha, 11.0 * s, 400) / s + 2.0).min(170.0);
-        l.texto_con(fuente, &dcha, rect(e.x(440.0 - an), e.y(y + 9.0), e.l(an), e.l(17.0)), 11.0 * s, 400, apagado.alfa(q), Alinear::Der);
+        l.texto_con(fuente, &dcha, rect(e.x(440.0 - hueco - an), e.y(y + 9.0), e.l(an), e.l(17.0)), 11.0 * s, 400, apagado.alfa(q), Alinear::Der);
         let titulo = if a.titulo.is_empty() { &a.app } else { &a.titulo };
-        l.texto_con(fuente, titulo, rect(e.x(68.0), e.y(y + 8.0), e.l(362.0 - an), e.l(18.0)), 13.5 * s, 650, texto.alfa(q), Alinear::Izq);
-        let cuerpo = a.cuerpo.split_whitespace().collect::<Vec<_>>().join(" ");
-        l.texto_con(fuente, &cuerpo, rect(e.x(68.0), e.y(y + 26.0), e.l(372.0), e.l(17.0)), 12.5 * s, 400, texto.alfa(0.72 * q), Alinear::Izq);
+        l.texto_con(fuente, titulo, rect(e.x(68.0), e.y(y + 8.0), e.l(362.0 - hueco - an), e.l(18.0)), 13.5 * s, 650, texto.alfa(q), Alinear::Izq);
+        let una = |k: usize| d.avisos[k].cuerpo.split_whitespace().collect::<Vec<_>>().join(" ");
+        if g.ab > 0.0 { l.recortar(e.r(R { x: 14.0, y, w: 436.0, h: g.alto })); }
+        for (m, k) in g.cuales.iter().enumerate() {
+            // plegado solo se ve el último; al abrir los demás bajan desde él
+            let op = if m == 0 { 1.0 } else { ((g.ab - 0.25) / 0.75).clamp(0.0, 1.0) };
+            if op <= 0.0 { break; }
+            let my = y + 26.0 + m as f32 * AV_MENSAJE * g.ab + if g.ab > 0.0 { 2.0 * g.ab } else { 0.0 };
+            if my > AV_Y + alto || my + AV_MENSAJE < AV_Y { continue; }
+            if bajo == Some((n, Some(m))) { l.caja(e.r(R { x: 62.0, y: my - 3.0, w: 382.0, h: AV_MENSAJE - 1.0 }), 8.0 * s, texto.alfa(0.09 * op * q)); }
+            let cuando = hace(d.avisos[*k].hora, d.hora_exacta, &d.reloj24);
+            let ah = if g.ab > 0.0 { l.medir_con(fuente, &cuando, 10.5 * s, 400) / s + 8.0 } else { 0.0 };
+            if g.ab > 0.0 { l.texto_con(fuente, &cuando, rect(e.x(438.0 - ah), e.y(my), e.l(ah), e.l(17.0)), 10.5 * s, 400, apagado.alfa(0.8 * g.ab * op * q), Alinear::Der); }
+            l.texto_con(fuente, &una(*k), rect(e.x(68.0), e.y(my), e.l(372.0 - ah * g.ab), e.l(17.0)), 12.5 * s, 400, texto.alfa(0.72 * op * q), Alinear::Izq);
+        }
+        if g.ab > 0.0 { l.fin_recorte(); }
     }
     l.fin_recorte();
-    pulgar(l, e, texto, AV_Y, alto, tope_avisos(n), desp);
+    pulgar(l, e, texto, AV_Y, alto, tope_avisos(largo), desp);
 }
 
 // ---- pestaña del lanzador ----
@@ -1396,11 +1475,13 @@ struct Isla {
     niveles: [Muelle; 2],   // brillo y volumen de la pestaña de controles
     nivel_mio: Instant,     // hasta cuándo manda lo que acaba de mover el usuario
     nivel_envio: Instant,
+    pintado: Instant,
     vol_mio: Instant,       // lo mismo para el volumen de la app que suena
     play_mio: Option<(bool, Instant)>, // sonando o en pausa, recién pulsado y sin confirmar
     pest_fade: Muelle,
     forma_cerrada: Forma,
     viaje: f32, // de qué lado entra la pestaña nueva: 1 = derecha, -1 = izquierda, 0 = recién abierta
+    grupos: HashMap<String, Muelle>, // grupos de avisos abiertos (1) o cerrándose
     desp: Muelle,           // desplazamiento de la lista de avisos
     apertura: Muelle,     // 0 = compacta, 1 = isla abierta (pestaña de música)
     arrastre: Option<Arrastre>,
@@ -1485,6 +1566,7 @@ fn ancho_medida(l: &Lienzo, d: &Datos, (rotulo, valor, barra): &(&'static str, S
 /// La forma según lo que hay delante, como `resolveIslandShape` de la isla HTML.
 fn forma_de(d: &Datos, aviso: bool) -> Forma {
     let f = |x: &str| if x == "muesca" { Forma::Muesca } else { Forma::Flotante };
+    if d.juego { return f(&d.forma_reposo); }
     if d.regla == "slim" { return if aviso { Forma::Flotante } else { Forma::Fina }; }
     if d.fg_grande && d.regla != "hud" {
         if aviso { return if d.forma_max == "muesca" { Forma::Muesca } else { Forma::Flotante }; }
@@ -1874,10 +1956,24 @@ impl Isla {
         self.copiado = Some((k, Instant::now()));
     }
 
+    /// Lo que va a ocupar la lista de avisos con los grupos que están abiertos.
+    fn largo_avisos(&self) -> f32 { largo_avisos(&grupos_de(&self.datos.avisos, |c| self.grupos.get(c).map_or(0.0, |m| m.objetivo()))) }
+
+    /// Abre o pliega un grupo de avisos.
+    fn plegar_grupo(&mut self, clave: &str) {
+        let k = self.datos.ritmo;
+        self.grupos.retain(|_, m| !(m.quieto() && m.objetivo() == 0.0));
+        let m = self.grupos.entry(clave.to_string()).or_insert_with(|| Muelle::new(0.0, 230.0, 1.0));
+        if k <= 0.0 { m.ritmo(9000.0, 1.0); } else { m.ritmo(230.0 * k, 1.0); }
+        m.ir_a(if m.objetivo() > 0.5 { 0.0 } else { 1.0 });
+        let tope = self.tope();
+        if self.desp.objetivo() > tope { self.desp.ir_a(tope); }
+    }
+
     /// Cuánto se puede desplazar la lista de la pestaña abierta.
     fn tope(&self) -> f32 {
         match self.pestana {
-            "notifs" => tope_avisos(self.datos.avisos.len()),
+            "notifs" => tope_avisos(self.largo_avisos()),
             "activity" => self.datos.tareas.len().saturating_sub(ac_lista(&self.datos).1) as f32 * AV_PASO,
             "remind" => self.datos.recordatorios.len().saturating_sub(RE_VISTAS) as f32 * RE_PASO,
             "shelf" => archivos::tope(self.datos.archivos.len()),
@@ -1955,6 +2051,15 @@ impl Isla {
     }
 
     fn modo_deseado(&mut self) -> Modo {
+        if let (true, Some(mut m)) = (self.datos.juego, self.datos.musica.clone()) {
+            // jugando, solo la canción: ni avisos ni temporizadores encima de la partida
+            self.aviso = None;
+            self.aviso_de = None;
+            self.rafaga = 0;
+            let pos = self.pos_cancion();
+            if let Some(l) = self.datos.letras.as_ref().filter(|l| l.clave == format!("{}|{}", m.titulo, m.artista)) { poner_frase(&mut m, l, pos); }
+            return Modo::Musica(m);
+        }
         if let Some((m, hasta)) = &self.aviso {
             // con el ratón encima no se va (hasta 20 s más, por si el ratón se quedó ahí olvidado)
             let tope = *hasta + if self.con_botones() && self.raton { Duration::from_secs(20) } else { Duration::ZERO };
@@ -2067,7 +2172,7 @@ impl Isla {
         let forma_abierta = if self.datos.forma_abierta == "muesca" { Forma::Muesca } else { Forma::Flotante };
         let forma = if self.abierto { forma_abierta } else { forma_compacta };
         let (w, hh, r) = if self.abierto {
-            let alto = if self.pestana == "notifs" { alto_avisos(self.datos.avisos.len()) } else if self.pestana == "controls" { CO_ALTO } else if self.pestana == "launcher" { LA_ALTO } else if self.pestana == "activity" { alto_actividad(&self.datos) } else if self.pestana == "remind" { RE_ALTO } else if self.pestana == "clip" { CL_Y + CL_ALTO + 8.0 } else if self.pestana == "shelf" || self.pestana == "phone" { archivos::ALTO } else if self.pestana == "calls" { llamadas::ALTO } else if self.pestana == "widgets" { widgets::alto(self.datos.wid.activos.len()) } else if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
+            let alto = if self.pestana == "notifs" { alto_avisos(self.largo_avisos()) } else if self.pestana == "controls" { CO_ALTO } else if self.pestana == "launcher" { LA_ALTO } else if self.pestana == "activity" { alto_actividad(&self.datos) } else if self.pestana == "remind" { RE_ALTO } else if self.pestana == "clip" { CL_Y + CL_ALTO + 8.0 } else if self.pestana == "shelf" || self.pestana == "phone" { archivos::ALTO } else if self.pestana == "calls" { llamadas::ALTO } else if self.pestana == "widgets" { widgets::alto(self.datos.wid.activos.len()) } else if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
             (W_ABIERTO, alto, 28.0 * self.datos.esquina)
         } else {
             let mut md = medidas(&m, &self.datos, forma_compacta);
@@ -2092,7 +2197,7 @@ impl Isla {
         self.poner_ritmo(self.abierto || w * s >= self.ancho.valor());
         if !self.abierto { self.cerrada = (w * s, hh * s); }
         if let Some(l) = &self.lienzo { l.aumento.set(self.datos.texto_grande); }
-        self.velo.ir_a(if self.datos.esconder && !self.raton && !self.abierto && self.aviso.is_none() { 0.0 } else { 1.0 });
+        self.velo.ir_a(if self.datos.esconder && !self.datos.juego && !self.raton && !self.abierto && self.aviso.is_none() { 0.0 } else { 1.0 });
         self.apertura.ir_a(if self.abierto { 1.0 } else { 0.0 });
         self.arriba.ir_a(if forma == Forma::Flotante { self.datos.hueco } else { 0.0 });
         self.orejas.ir_a(if forma == Forma::Muesca { 1.0 } else { 0.0 });
@@ -2142,6 +2247,13 @@ impl Isla {
         unsafe {
             let visible = IsWindowVisible(h).as_bool();
             let oculta = self.datos.oculta || self.cedida;
+            // encima de un juego el ratón la atraviesa: ni le quita clics ni se abre al pasar por arriba
+            const ATRAVIESA: isize = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
+            let antes = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            let toca = if self.datos.juego { antes | ATRAVIESA } else { antes & !ATRAVIESA };
+            if toca != antes { SetWindowLongPtrW(h, GWL_EXSTYLE, toca); }
+            // algunos juegos se ponen por encima de todo al coger el foco
+            if self.datos.juego && !oculta { let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
             if oculta && visible { let _ = ShowWindow(h, SW_HIDE); }
             if !oculta && !visible { let _ = ShowWindow(h, SW_SHOWNOACTIVATE); }
         }
@@ -2151,7 +2263,7 @@ impl Isla {
         let ahora = crate::reloj::ahora();
         !(self.ancho.quieto_en(ahora) && self.alto.quieto_en(ahora) && self.radio.quieto_en(ahora) && self.fundido.quieto_en(ahora)
             && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora) && self.solido.quieto_en(ahora) && self.velo.quieto_en(ahora)
-            && self.apertura.quieto_en(ahora) && self.pest_fade.quieto_en(ahora) && self.desp.quieto_en(ahora)
+            && self.grupos.values().all(|m| m.quieto_en(ahora)) && self.apertura.quieto_en(ahora) && self.pest_fade.quieto_en(ahora) && self.desp.quieto_en(ahora)
             && !self.arch.destella() && !self.vinilo_gira()
             && self.copiado.map_or(true, |c| c.1.elapsed() > Duration::from_millis(1100))
             && self.niveles.iter().all(|m| m.quieto_en(ahora))
@@ -2263,7 +2375,7 @@ fn pintar_abierta(
     can: Option<&Musica>, letras: Option<&Letras>, pos: f64,
     seek_vista: Option<f32>, vol_vista: Option<f32>,
     ox: f32, y0: f32, s: f32, raton: Option<(f32, f32)>,
-    pestana: &str, viaje: f32, desp: f32, entra: f32, ctl: &Controles, niveles: [f32; 2], extra: (&Campo, f64, &[Clip], &str, Option<usize>, &EstadoArchivos, &EstadoW, &EstadoL), tonos: &HashMap<String, (Color, Option<Color>)>, esc: &Escena,
+    pestana: &str, viaje: f32, desp: f32, entra: f32, ctl: &Controles, niveles: [f32; 2], extra: (&Campo, f64, &[Clip], &str, Option<usize>, &EstadoArchivos, &EstadoW, &EstadoL), tonos: &HashMap<String, (Color, Option<Color>)>, grupos: &HashMap<String, Muelle>, esc: &Escena,
 ) {
     let fuente = d.fuente.as_str();
     let texto = d.texto;
@@ -2306,7 +2418,7 @@ fn pintar_abierta(
     if pestana == "launcher" { return pintar_lanzador(l, d, e, rb, entra); }
     if pestana == "activity" { return pintar_actividad(l, d, e, rb, desp, entra); }
     if pestana == "controls" { return pintar_controles(l, d, ctl, niveles, e, rb, entra); }
-    if pestana == "notifs" { return pintar_avisos(l, d, tonos, e, rb, desp, entra); }
+    if pestana == "notifs" { return pintar_avisos(l, d, tonos, grupos, e, rb, desp, entra); }
 
     let Some(m) = can.filter(|_| lay.info.has) else {
         // ---- estado vacío ----
@@ -2322,11 +2434,11 @@ fn pintar_abierta(
     let pz = esc.piezas();
     let baja = pz.seek_y - lay.seek_y;
     (lay.art, lay.badge, lay.prev, lay.play, lay.next, lay.seek_y) = (pz.art, pz.badge, pz.prev, pz.play, pz.next, pz.seek_y);
-    lay.bottom_y += baja; lay.vol.y += baja; lay.vol_area.y += baja;
+    lay.bottom_y += baja; lay.vol.y += baja; lay.vol_area.y += baja; lay.cora.y += baja;
 
     // ---- carátula e insignia ----
     esc.pintar_arte(l, e.r(lay.art), pz.radio * s, 1.0, Some(texto));
-    let icono_app = l.imagen_guardada("icono:mediaapp");
+    let icono_app = l.imagen_guardada(&format!("icono:{}", clave_media_app(&m.exe)));
     dibujar_insignia(l, e, lay.badge, icono_app.as_ref());
 
     // ---- título y artista ----
@@ -2424,6 +2536,15 @@ fn pintar_abierta(
     if vf > 0.0 {
         l.caja(e.r(R { x: lay.vol.x, y: vy - 1.5, w: lay.vol.w * vf, h: 3.0 }), 1.5 * s, if claro { base_lyr } else { Color::rgb(0xf2, 0xf3, 0xf5) });
     }
+    if con_favoritos(&m.exe) {
+        // al guardar se llena de verde con un latido; después vuelve a su sitio, porque Spotify no dice si ya lo estaba
+        let (lleno, late, dx) = esc.corazon();
+        let sitio = e.r(R { x: lay.cora.x + dx, ..lay.cora });
+        let encima = sobre(lay.cora);
+        if encima { l.caja(e.r(lay.cora), 8.0 * s, base_lyr.alfa(0.10)); }
+        if lleno < 1.0 { l.simbolo('\u{EB51}', sitio, 13.0 * s, base_lyr.alfa((1.0 - lleno) * if encima { 1.0 } else { 0.7 })); }
+        if lleno > 0.0 { l.simbolo('\u{EB52}', sitio, 13.0 * s * late, Color::rgb(0x1e, 0xd7, 0x60).alfa(lleno)); }
+    }
     if sobre(lay.vol_area) {
         l.circulo(e.x(lay.vol.x + lay.vol.w * vf), e.y(vy), 4.0 * s, if claro { base_lyr } else { Color::rgb(255, 255, 255) });
     }
@@ -2483,6 +2604,7 @@ fn pintar(i: &mut Isla) {
     let seek_vista = i.seek_vista;
     let vol_vista = i.vol_vista;
     let tonos = &i.tonos;
+    let grupos = &i.grupos;
     // la rayita fina no lleva contenido: aparece y se va según el sitio que haya
     let op = if ap > 0.001 && i.forma_cerrada == Forma::Fina { 0.0 } else { op * ((h / s - 12.0) / 12.0).clamp(0.0, 1.0) };
     let cerrada = i.cerrada;
@@ -2790,7 +2912,7 @@ fn pintar(i: &mut Isla) {
             // el contenido crece y encoge con la caja, agarrado arriba: nada sale cortado por los lados
             l.agrandar(((der0 - izq0) / (W_ABIERTO * s_ab)).clamp(0.5, 1.0), cx, y0);
             l.desplazar(0.0, y0);
-            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton, pestana, viaje, desp, entra, ctl, niveles, extra, tonos, esc);
+            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton, pestana, viaje, desp, entra, ctl, niveles, extra, tonos, grupos, esc);
             l.fin_capa();
             l.agrandar(1.0, 0.0, 0.0);
         }
@@ -2905,6 +3027,9 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 Some(LRESULT(0))
             }
             WM_TIMER | WM_FOTOGRAMA => {
+                // jugando, con unos 70 fotogramas por segundo sobra: la gráfica es para el juego
+                if i.datos.juego && m == WM_FOTOGRAMA && i.pintado.elapsed() < Duration::from_millis(11) { return Some(LRESULT(0)); }
+                i.pintado = Instant::now();
                 pintar(i);
                 ajustar_region(h, i);
                 // con música sonando, la frase de la letra cambia en su momento exacto sin esperar al sondeo
@@ -2958,10 +3083,12 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         i.ctl = Controles { brillo, ..c.clone() };
                         if let Some(b) = brillo { i.niveles[0].ir_a(b); }
                     }
+                    if d.guardada.0 > i.datos.guardada.0 && i.datos.guardada.0 >= 0 { i.esc.guardado = Some((crate::reloj::ahora(), d.guardada.1)); }
                     let vol = if mio { i.datos.volumen } else { d.volumen };
                     i.niveles[1].ir_a(vol);
                     i.datos = Datos { controles: None, volumen: vol, arte: None, fondo: None, iconos: Vec::new(), colores_icono: Vec::new(), fuente_datos: None, monitor: None, ..d };
                     if i.arrastre.is_none() { i.seek_vista = None; i.vol_vista = None; }
+                    if i.datos.juego { i.raton = false; i.raton_en = None; if i.abierto { i.cerrar(h); } }
                     let n = i.datos.movil.nombres.len();
                     i.arch.mirar_moviles(n);
                     if i.abierto && i.pestana == "widgets" { i.refrescar_widgets(false); }
@@ -3228,7 +3355,17 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                             i.desp.fijar(0.0);
                             accion("DELETE /api/notifs");
                             i.actualizar(h);
-                        } else if let Some(a) = aviso_en(bx, by, i.desp.valor(), n).and_then(|k| i.datos.avisos.get(k)).cloned() {
+                        } else {
+                            let gs = grupos_de(&i.datos.avisos, |c| i.grupos.get(c).map_or(0.0, |m| m.valor()));
+                            let Some((g, cual)) = aviso_en(bx, by, i.desp.valor(), &gs) else { return Some(LRESULT(0)) };
+                            // varios del mismo chat: la cabecera los abre y los pliega, y cada mensaje lleva al chat
+                            if gs[g].cuales.len() > 1 && cual.is_none() {
+                                let clave = gs[g].clave.clone();
+                                i.plegar_grupo(&clave);
+                                i.actualizar(h);
+                                return Some(LRESULT(0));
+                            }
+                            let a = i.datos.avisos[gs[g].cuales[cual.unwrap_or(0)]].clone();
                             // los de la propia Nega no tienen app que abrir
                             if abrible(&a) {
                                 abrir_aviso(&a);
@@ -3269,6 +3406,10 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         if lay.play.contiene(bx, by) {
                             i.play_pausa();
                             despertar(h);
+                            return Some(LRESULT(0));
+                        }
+                        if lay.cora.contiene(bx, by) && i.datos.musica.as_ref().map_or(false, |m| con_favoritos(&m.exe)) {
+                            accion("{\"a\":\"like\"}");
                             return Some(LRESULT(0));
                         }
                         if lay.next.contiene(bx, by) {
@@ -3469,7 +3610,7 @@ pub fn crear(puerto: u16) {
             cerrada: (0.0, 0.0), esc: Escena::default(), frase_vieja: Default::default(),
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
             giro: 0, abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
-            tonos: HashMap::new(), arch: EstadoArchivos::default(), wid: EstadoW::default(), lla: EstadoL::default(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), vol_mio: Instant::now(), play_mio: None, pest_fade: Muelle::new(1.0, 120.0, 1.0), viaje: 0.0, forma_cerrada: Forma::Flotante, desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
+            tonos: HashMap::new(), grupos: HashMap::new(), arch: EstadoArchivos::default(), wid: EstadoW::default(), lla: EstadoL::default(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pintado: Instant::now(), vol_mio: Instant::now(), play_mio: None, pest_fade: Muelle::new(1.0, 120.0, 1.0), viaje: 0.0, forma_cerrada: Forma::Flotante, desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, aviso_de: None, silenciadas: HashMap::new(), ultimos: HashMap::new(), rafaga: 0, en_gota: false, velo: Muelle::new(1.0, 260.0, 1.0), bot_fade: Muelle::new(0.0, 160.0, 1.0), vistos: HashSet::new(), mic_antes: None, bat_antes: None, evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
@@ -3482,7 +3623,8 @@ pub fn crear(puerto: u16) {
 fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
     let mut ses: Option<crate::http::Sesion> = None;
     let mut arte_visto = String::new();
-    let mut media_icono_exe = String::new();
+    // de cada app que suena, si su icono ya está bajado o cuándo se intentó por última vez
+    let mut media_iconos: HashMap<String, Option<Instant>> = HashMap::new();
     let mut letras_intento = String::new();
     let mut iconos_vistos: HashSet<String> = HashSet::new();
     let mut fuente_pedida = String::new();
@@ -3547,10 +3689,10 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
                         if c2 == 200 { arte_visto = m.arte.clone(); d.fondo = crate::d2d::fondo_arte(&b); d.arte = Some((m.arte.clone(), b)); }
                     }
                     // icono de la app que suena para la insignia de la carátula
-                    if !m.exe.is_empty() && m.exe != media_icono_exe {
+                    if !m.exe.is_empty() && media_iconos.get(&m.exe).map_or(true, |t| t.map_or(false, |t| t.elapsed() > Duration::from_secs(20))) {
                         let (c2, b) = s.get_bytes(&format!("/api/appicon?p={}", codificar_url(&m.exe)));
-                        media_icono_exe = m.exe.clone();
-                        if c2 == 200 { d.iconos.push(("mediaapp".into(), b)); }
+                        media_iconos.insert(m.exe.clone(), (c2 != 200).then(Instant::now));
+                        if c2 == 200 { d.iconos.push((clave_media_app(&m.exe), b)); }
                     }
                     // la letra se pide al servidor igual que hace la isla HTML (solo con música sonando)
                     if d.lyrics_on {
@@ -3779,13 +3921,26 @@ mod pruebas {
 
     #[test]
     fn lista_de_avisos_filas_y_tiempos() {
-        assert_eq!(alto_avisos(0), 244.0);
-        assert_eq!(alto_avisos(9), alto_avisos(AV_VISTAS));
-        assert_eq!(tope_avisos(3), 0.0);
-        assert_eq!(aviso_en(100.0, AV_Y + 1.0, 0.0, 9), Some(0));
-        assert_eq!(aviso_en(100.0, AV_Y + 1.0, AV_PASO * 2.0, 9), Some(2));
-        assert_eq!(aviso_en(100.0, AV_Y + AV_PASO - 2.0, 0.0, 9), None); // el hueco entre filas
-        assert_eq!(aviso_en(100.0, AV_Y + AV_PASO * 1.5, 0.0, 1), None);
+        assert_eq!(alto_avisos(0.0), 244.0);
+        let av = |id: &str, t: &str| Aviso { id: id.into(), app: "WhatsApp".into(), aumid: "w".into(), titulo: t.into(), cuerpo: id.into(), icono: String::new(), hora: 0.0 };
+        // tres chats mezclados: cada uno en su tarjeta, por orden del último mensaje
+        let v = [av("1", "Fluidos"), av("2", "Noe"), av("3", "Noe"), av("4", "Fluidos"), av("5", "Noe"), av("6", "Marta")];
+        let g = grupos_de(&v, |_| 0.0);
+        assert_eq!(g.iter().map(|x| x.cuales.clone()).collect::<Vec<_>>(), vec![vec![0, 3], vec![1, 2, 4], vec![5]]);
+        assert_eq!(largo_avisos(&g), 3.0 * AV_PASO);
+        assert_eq!(tope_avisos(largo_avisos(&g)), 0.0);
+        assert_eq!(aviso_en(100.0, AV_Y + 1.0, 0.0, &g), Some((0, None)));
+        assert_eq!(aviso_en(100.0, AV_Y + 40.0, AV_PASO, &g), Some((1, None))); // plegado: toda la tarjeta es la cabecera
+        assert_eq!(aviso_en(100.0, AV_Y + AV_PASO - 2.0, 0.0, &g), None); // el hueco entre tarjetas
+        // «Noe» abierto: la cabecera pliega, los mensajes van uno a uno y «Marta» baja
+        let c = g[1].clave.clone();
+        let g = grupos_de(&v, |x| if x == c { 1.0 } else { 0.0 });
+        assert_eq!(aviso_en(100.0, AV_Y + AV_PASO + 10.0, 0.0, &g), Some((1, None)));
+        for m in 0..3 { assert_eq!(aviso_en(100.0, AV_Y + AV_PASO + 28.0 + 8.0 + m as f32 * AV_MENSAJE, 0.0, &g), Some((1, Some(m)))); }
+        assert!(g[2].y > 2.0 * AV_PASO + 2.0 * AV_MENSAJE);
+        // sin título no se juntan, y dos apps con el mismo título tampoco
+        let mut otro = av("9", "Noe"); otro.app = "Discord".into();
+        assert_eq!(grupos_de(&[av("7", ""), av("8", ""), av("3", "Noe"), otro], |_| 0.0).len(), 4);
         let t = ahora_unix();
         assert_eq!(hace(t - 5.0, false, "24"), "ahora");
         assert_eq!(hace(t - 310.0, false, "24"), "5 min");
@@ -3926,8 +4081,20 @@ mod pruebas {
     }
 
     #[test]
+    fn la_letra_encima_de_los_juegos() {
+        let con = |exe: &str, suena: bool, on: bool, extra: &str| leer_datos(&json::leer(&format!(
+            r#"{{"gameLyrics":{on},"fgFull":true,"fgBig":true,"shapeMax":"slim","fgExe":"{exe}","media":{{"title":"T","artist":"A","playing":{suena}}}{extra}}}"#)));
+        let d = con("FC26.exe", true, true, "");
+        assert!(d.juego && !d.oculta && forma_de(&d, false) != Forma::Fina);
+        // apagada, en pausa, con un vídeo o con «ocultar» para ese juego: escondida como siempre
+        for d in [con("FC26.exe", true, false, ""), con("FC26.exe", false, true, ""), con("chrome.exe", true, true, ""), con("FC26.exe", true, true, r#","appRules":[{"exe":"fc26","mode":"hide"}]"#)] { assert!(!d.juego && d.oculta); }
+        // fuera del juego no cambia nada
+        assert!(!leer_datos(&json::leer(r#"{"gameLyrics":true,"media":{"title":"T","playing":true}}"#)).juego);
+    }
+
+    #[test]
     fn el_panel_mas_grande_cabe_en_la_ventana() {
-        let alto = [alto_avisos(99), CO_ALTO, LA_ALTO, RE_ALTO, CL_Y + CL_ALTO + 8.0, 336.0].into_iter().fold(0.0, f32::max);
+        let alto = [alto_avisos(9999.0), CO_ALTO, LA_ALTO, RE_ALTO, CL_Y + CL_ALTO + 8.0, 336.0].into_iter().fold(0.0, f32::max);
         assert!(W_ABIERTO * 1.6 + 2.0 * 15.0 <= VENT_W && alto * 1.6 + 60.0 <= VENT_H, "{alto}");
     }
 

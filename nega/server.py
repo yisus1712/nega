@@ -262,6 +262,7 @@ class Server:
             "media": None, "stats": system.stats(), "audio": {}, "line": "", "timers": [],
             "obs": {}, "controls": {}, "nightlightWarn": "", "fgExe": "", "fgFull": False,
         }
+        self.like = {"n": 0, "ok": False}  # última vez que se pulsó el corazón de la isla
         self.lyrics = None
         now = time.time()
         saved_timers = [t for t in (cfg.get("timers") or []) if _recordatorio_vale(t, now)]
@@ -2171,6 +2172,8 @@ class Server:
             "hudBars": bool(cfg.get("hud_bars", False)),
             "hudBg": cfg.get("hud_bg", True),
             "hideInFullscreen": cfg.get("hide_in_fullscreen", True),
+            "like": self.like,
+            "gameLyrics": bool(cfg.get("game_lyrics", False)),
             "appRules": cfg.get("app_rules", []),
             "obsOn": cfg.get("obs_on", True),
             "obsUrl": cfg.get("obs_url", ""),
@@ -2270,6 +2273,18 @@ class Server:
                 self.store.config["island_pos"] = d["pos"]
             self.store.save_config()
             self._notify_cfg()
+        elif a == "like":
+            m = self.state.get("media") or {}
+            if Path(str(m.get("exe") or "")).name.lower() != "spotify.exe" or getattr(self, "_guardando", False):
+                return web.json_response({"ok": False})
+            from . import favoritos
+            self._guardando = True
+            try:
+                ok = await asyncio.get_running_loop().run_in_executor(None, favoritos.guardar)
+            finally:
+                self._guardando = False
+            self.like = {"n": self.like["n"] + 1, "ok": bool(ok)}
+            return web.json_response({"ok": bool(ok)})
         elif a == "media":
             cfg = self.store.config
             fm, fa = cfg.get("media_filter", "any"), cfg.get("media_apps", "")
@@ -2338,6 +2353,11 @@ class Server:
             elif k == "lyrics":
                 self.store.config["lyrics"] = bool(v)
                 self.lyrics = None
+            elif k == "game_lyrics":
+                self.store.config[k] = bool(v)
+                if v and not self.lyrics_on():  # sin letra no serviría de nada
+                    self.store.config["lyrics"] = True
+                    self.lyrics = None
             elif k == "weather_city" and (v is None or isinstance(v, dict)):
                 self.store.config["weather_city"] = v
             elif k == "start_menu" and v in ("nega", "windows"):

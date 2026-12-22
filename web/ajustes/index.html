@@ -495,6 +495,7 @@
       <div class="kicker">Configuración</div><h1>Juegos y rendimiento</h1>
       <p style="color:var(--muted);margin:8px 0 2px;line-height:1.45">Para que la isla no moleste al jugar y puedas ver el rendimiento de un vistazo.</p>
       <div class="row"><div><b>Ocultar en pantalla completa</b><p>Esconde automáticamente la isla en juegos o vídeos a pantalla completa.</p></div><button class="sw" data-k="hide_in_fullscreen"></button></div>
+      <div class="row"><div><b>Letra de las canciones encima del juego</b><p>Mientras suena música, la isla se ve sobre los juegos en ventana sin bordes con la letra. Los clics la atraviesan y no salen avisos. En pantalla completa exclusiva no se puede ver.</p></div><button class="sw" data-k="game_lyrics"></button></div>
       <div class="row"><div><b>Franja de rendimiento en vivo (HUD)</b><p>Muestra CPU, GPU, RAM y red continuamente en la isla cerrada.</p></div><button class="sw" data-k="hud_strip_on"></button></div>
       <div class="row"><div><b>Métricas en la franja HUD</b><p>Qué contadores aparecen en vivo.</p></div><div style="display:flex;gap:12px;flex-wrap:wrap"><label><input type="checkbox" id="h_cpu"> CPU</label><label><input type="checkbox" id="h_gpu"> GPU</label><label><input type="checkbox" id="h_ram"> RAM</label><label><input type="checkbox" id="h_net"> Red ↓</label><label><input type="checkbox" id="h_up"> Subida ↑</label><label><input type="checkbox" id="h_clk"> Reloj</label><label><input type="checkbox" id="h_bars"> Barras</label></div></div>
       <div class="row"><div><b>Fondo de la franja HUD</b><p>Estilo visual del HUD en juegos y escritorio.</p></div><div class="seg" data-k="hud_bg_style"><button data-v="ninguno">Ninguno</button><button data-v="oscuro">Oscuro</button><button data-v="cristal">Cristal</button><button data-v="acento">Acento</button></div></div>
@@ -1053,7 +1054,7 @@ async function load() {
     closed_title: !!S.closedTitle, call_timer: S.callTimer !== false, mic_hud: S.micHud !== false,
     hud_cpu: !!S.hudCpu, temp_unit: S.tempUnit || "C", timer_sound: S.timerSound || "una_vez", net_unit: S.netUnit || "MB/s",
     clip_layout: S.clipLayout || "tarjetas", clip_persist: !!S.clipPersist,
-    obs_on: S.obsOn !== false, hide_in_fullscreen: S.hideInFullscreen !== false, hud_strip_on: !!S.hudStripOn,
+    obs_on: S.obsOn !== false, hide_in_fullscreen: S.hideInFullscreen !== false, game_lyrics: !!S.gameLyrics, hud_strip_on: !!S.hudStripOn,
     cam_out: (S.camOpts && S.camOpts.out) || "auto", cam_fps: String((S.camOpts && S.camOpts.fps) || 30),
     cam_mirror: !!(S.camOpts && S.camOpts.mirror), cam_autostart: !(S.camOpts && S.camOpts.autostart === false),
     agent_notify: S.agentNotify !== false, nightlight_warn: S.nightlightWarn !== false,

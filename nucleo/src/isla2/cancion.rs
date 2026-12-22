@@ -8,6 +8,8 @@
 use super::*;
 
 const SACUDIDA: f32 = 0.46;
+/// Segundos que el corazón se queda lleno tras guardar.
+const CORAZON: f32 = 1.9;
 /// Mientras se busca la letra de la canción nueva se deja la disposición que había, hasta este tiempo.
 const ESPERA_LETRA: Duration = Duration::from_millis(2500);
 
@@ -74,6 +76,8 @@ pub(super) struct Escena {
     aa: Muelle,
     sacude: Option<Instant>,
     pub aa_pedido: Option<Instant>,
+    /// Cuándo contestó la app al corazón y si se pudo guardar.
+    pub guardado: Option<(Instant, bool)>,
     pub plano_desde: usize,    // primera línea a la vista de una letra sin tiempos (rueda)
     empuje: Muelle,            // empujoncito del botón pulsado
     pub info: InfoAbierta,     // última disposición con la letra ya resuelta
@@ -86,7 +90,7 @@ impl Default for Escena {
             m: None, sale: None, linea: Default::default(), linea_sale: Default::default(), dir: 1.0, dir_en: None, cambio: uno(95.0), cambio_en: None, arte: String::new(), arte_sale: String::new(),
             arte_m: Muelle::new(1.0, 95.0, 0.86), clave_lay: None, lay_a: None, lay_de: None, lay_m: Muelle::new(1.0, 230.0, 0.9), letra: None, letra_sale: None,
             letra_in: uno(60.0), letra_out: Muelle::new(0.0, 200.0, 1.0), frac: 0.0, salto: Muelle::new(0.0, 60.0, 1.0), arrastre_en: None,
-            tinte_de: TINTE_DEFECTO, tinte_m: uno(28.0), fondo_m: Muelle::new(0.0, 90.0, 1.0), aa: Muelle::new(0.0, 220.0, 1.0), sacude: None, aa_pedido: None, plano_desde: 0,
+            tinte_de: TINTE_DEFECTO, tinte_m: uno(28.0), fondo_m: Muelle::new(0.0, 90.0, 1.0), aa: Muelle::new(0.0, 220.0, 1.0), sacude: None, aa_pedido: None, guardado: None, plano_desde: 0,
             empuje: Muelle::new(0.0, 320.0, 0.5), info: InfoAbierta::default(),
         }
     }
@@ -107,6 +111,15 @@ impl Escena {
     /// «No hay letra»: el botón intenta encenderse y se sacude.
     pub fn sacudir(&mut self) { self.sacude = Some(crate::reloj::ahora()); self.aa_pedido = None; }
 
+    /// El corazón tras pulsarlo: (cuánto está lleno, escala del latido, sacudida si no se pudo).
+    pub fn corazon(&self) -> (f32, f32, f32) {
+        let Some((en, ok)) = self.guardado else { return (0.0, 1.0, 0.0) };
+        let t = crate::reloj::ahora().saturating_duration_since(en).as_secs_f32();
+        if !ok { return (0.0, 1.0, if t < SACUDIDA { (t * 42.0).sin() * 3.0 * (1.0 - t / SACUDIDA) } else { 0.0 }); }
+        let lleno = (t / 0.12).min(1.0) * ((CORAZON - t) / 0.35).clamp(0.0, 1.0);
+        (lleno, 1.0 + 0.38 * (-6.0 * t).exp() * (t * 11.0).sin().max(0.0), 0.0)
+    }
+
     /// Mientras se busca la letra: seguir como estaba en vez de encoger y volver a crecer.
     /// `m` acaba de llegar y aún no se ha pintado: también cuenta como espera.
     pub fn espera_letra(&self, m: &Musica) -> bool { self.esperando() || self.m.as_ref().map_or(false, |v| !misma(v, m)) }
@@ -123,6 +136,7 @@ impl Escena {
     pub fn quieta(&self) -> bool {
         [&self.cambio, &self.arte_m, &self.lay_m, &self.letra_in, &self.letra_out, &self.salto, &self.tinte_m, &self.fondo_m, &self.aa, &self.empuje].iter().all(|m| m.quieto())
             && self.sacude.map_or(true, |t| t.elapsed().as_secs_f32() > SACUDIDA)
+            && self.guardado.map_or(true, |(t, _)| t.elapsed().as_secs_f32() > CORAZON)
             && !(self.falta_arte() && self.esperando())
             && self.letra.as_ref().map_or(true, |x| x.quieta())
     }

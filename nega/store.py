@@ -209,6 +209,7 @@ DEFAULTS = {
     "obs_url": "",
     "obs_pw": "",
     "hide_in_fullscreen": True,
+    "game_lyrics": False,  # la canción y su letra encima de los juegos sin bordes
     "hud_strip_on": False,
     "hud_gpu": True,
     "hud_up": False,
