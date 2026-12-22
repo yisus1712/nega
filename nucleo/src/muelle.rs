@@ -60,10 +60,10 @@ impl Muelle {
         self.estado_en(ahora.saturating_duration_since(self.desde).as_secs_f32()).0
     }
 
-    pub fn valor(&self) -> f32 { self.valor_en(Instant::now()) }
+    pub fn valor(&self) -> f32 { self.valor_en(crate::reloj::ahora()) }
 
     /// Cambia el objetivo sin saltos: sale desde donde está y con la velocidad que lleva.
-    pub fn ir_a(&mut self, objetivo: f32) { self.ir_a_en(objetivo, Instant::now()) }
+    pub fn ir_a(&mut self, objetivo: f32) { self.ir_a_en(objetivo, crate::reloj::ahora()) }
 
     pub fn ir_a_en(&mut self, objetivo: f32, ahora: Instant) {
         if (objetivo - self.objetivo).abs() < f32::EPSILON { return; }
@@ -77,7 +77,7 @@ impl Muelle {
     /// Cambia la rapidez y el rebote sin que se note un salto en lo que ya se está moviendo.
     pub fn ritmo(&mut self, rigidez: f32, amortiguacion: f32) {
         if self.rigidez == rigidez && self.amortiguacion == amortiguacion { return; }
-        let ahora = Instant::now();
+        let ahora = crate::reloj::ahora();
         let (x, v) = self.estado_en(ahora.saturating_duration_since(self.desde).as_secs_f32());
         self.origen = x;
         self.vel0 = v;
@@ -91,16 +91,18 @@ impl Muelle {
         self.origen = valor;
         self.vel0 = 0.0;
         self.objetivo = valor;
-        self.desde = Instant::now();
+        self.desde = crate::reloj::ahora();
     }
 
-    /// Ya está quieto en el objetivo (a menos de medio píxel y casi sin velocidad).
+    /// Ya está quieto en el objetivo: a menos de una décima de píxel, o de tres milésimas en los que van
+    /// de 0 a 1 (con el margen de los píxeles, los fundidos se paraban al 85 % y daban un salto después).
     pub fn quieto_en(&self, ahora: Instant) -> bool {
         let (x, v) = self.estado_en(ahora.saturating_duration_since(self.desde).as_secs_f32());
-        (x - self.objetivo).abs() < 0.3 && v.abs() < 2.0
+        let (dx, dv) = if self.origen.abs() <= 1.5 && self.objetivo.abs() <= 1.0 { (0.003, 0.04) } else { (0.1, 1.0) };
+        (x - self.objetivo).abs() < dx && v.abs() < dv
     }
 
-    pub fn quieto(&self) -> bool { self.quieto_en(Instant::now()) }
+    pub fn quieto(&self) -> bool { self.quieto_en(crate::reloj::ahora()) }
 }
 
 #[cfg(test)]

@@ -14,6 +14,7 @@
 //!   isla silenciar              (prueba: lo mismo que el clic en la alarma, manda timer_ack)
 //!   proteger 1|0   (que las ventanas no salgan en capturas ni grabaciones)
 //!   barra crear [una]   barra quitar   (la barra de tareas, en todos los monitores o en el principal)
+//!   medir empezar   medir acabar   (apunta los fotogramas de cada ventana; ver reloj.rs)
 //!   cerrar                      (termina todo)
 //! Una orden sin pieza conocida va al menú, para seguir entendiendo el protocolo de `--menu-vivo`.
 //! Lo que una pieza pide a Electron sale por stdout, también una línea por petición.
@@ -32,6 +33,7 @@ pub fn repartir(linea: &str) {
         "menu" => menu2::orden(resto),
         "isla" => isla2::orden(resto),
         "barra" => dock2::orden(resto),
+        "medir" => crate::reloj::orden(resto),
         "proteger" => proteger(resto == "1"),
         "cerrar" => menu2::orden("cerrar"),
         _ => menu2::orden(linea),

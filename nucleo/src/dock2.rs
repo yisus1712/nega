@@ -27,7 +27,7 @@ use crate::muelle::Muelle;
 const WM_LLEGA: u32 = WM_APP + 41;
 const WM_ORDEN: u32 = WM_APP + 42;
 /// Fotogramas mientras algo se mueve.
-const T_ANIMA: usize = 1;
+use crate::reloj::WM_FOTOGRAMA;
 /// Pulso lento: borde de la pantalla, cierre de paneles, reloj.
 const T_PULSO: usize = 2;
 /// Pulsación larga sobre un icono para moverlo.
@@ -189,7 +189,7 @@ impl Barra {
     fn s(&self) -> f32 { if self.integrada() { 1.0 } else { (self.d.get("dockSize").num().unwrap_or(100.0) / 100.0).clamp(0.5, 2.0) as f32 } }
     fn pide(&self, p: Pide) { let _ = self.tx.send(p); }
     fn acc(&self, pares: &str) { self.pide(Pide::Accion(accion(pares))); }
-    fn despierta(&self) { unsafe { SetTimer(Some(self.h), T_ANIMA, 8, None); } }
+    fn despierta(&self) { crate::reloj::pedir(self.h); }
 
     fn imagen(&mut self, clave: &str, ruta: impl FnOnce() -> String) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1> {
         if let Some(b) = self.l.imagen_guardada(clave) { return Some(b); }
@@ -325,8 +325,9 @@ impl Barra {
 
     /// Avanza lupa y onda. Devuelve si sigue moviéndose.
     fn avanza(&mut self) -> bool {
-        let dt = self.ultimo.elapsed().as_secs_f32().min(0.05);
-        self.ultimo = Instant::now();
+        let hora = crate::reloj::ahora();
+        let dt = hora.saturating_duration_since(self.ultimo).as_secs_f32().min(0.05);
+        self.ultimo = hora;
         let k = |v: f32| 1.0 - (-dt * v).exp();
         let sobre_apps = self.arrastre.is_none() && matches!(self.encima, Some(Z::App(_)));
         let quiere = if sobre_apps { 1.0 } else { 0.0 };
@@ -1110,13 +1111,14 @@ fn dibuja_bandeja(l: &Lienzo, fu: &str, r: D2D_RECT_F, a: Option<&Valor>, im: Op
 }
 
 unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let _turno = (m == WM_FOTOGRAMA).then(|| crate::reloj::Turno::nuevo(h));
     let hecho = B.with(|c| {
         // ShowWindow y SetWindowRgn mandan mensajes que vuelven a entrar aquí: van a DefWindowProc
         let Ok(mut mapa) = c.try_borrow_mut() else { return None };
         let b = mapa.get_mut(&(h.0 as isize))?;
         let (x, y) = (((l.0 & 0xffff) as i16) as f32 / b.esc, (((l.0 >> 16) & 0xffff) as i16) as f32 / b.esc);
         match m {
-            WM_TIMER if w.0 == T_ANIMA => { let vivo = b.avanza(); if b.visible { b.pinta(); } if vivo && b.visible { SetTimer(Some(h), T_ANIMA, 8, None); } else { let _ = KillTimer(Some(h), T_ANIMA); } }
+            WM_FOTOGRAMA => { let vivo = b.avanza(); if b.visible { b.pinta(); } if !(vivo && b.visible) { crate::reloj::parar(h); } }
             WM_TIMER if w.0 == T_PULSO => b.pulso(),
             WM_TIMER if w.0 == T_LARGA => {
                 let _ = KillTimer(Some(h), T_LARGA);

@@ -1,0 +1,178 @@
+"""Banco de fluidez de la interfaz en Rust: graba la pantalla de verdad y cuenta lo que se ve.
+
+    python scripts/banco_fluidez.py [--exe ruta] [--salida carpeta] [--monitor 0] [--solo abrir,letra]
+
+Arranca un núcleo aparte sobre un fondo liso (la isla de siempre no se toca), repite cada animación
+y saca, por escena:
+  * fps reales en pantalla y el hueco más largo entre dos fotogramas distintos (vídeo a la
+    frecuencia del monitor, con Desktop Duplication);
+  * milisegundos de trabajo por fotograma y refrescos perdidos (los apunta el propio núcleo);
+  * la curva de ancho y alto de la isla, para ver saltos, y una tira de imágenes.
+Necesita ffmpeg con ddagrab y Pillow. No mueve el ratón ni cambia ajustes: el servidor es fingido.
+"""
+import argparse, ctypes, json, os, subprocess, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.request import urlopen
+
+RAIZ = Path(__file__).resolve().parent.parent
+W, H, Y0 = 760, 420, 330           # zona grabada, centrada en el monitor
+FONDO = (0, 90, 160)
+CANTO = "isla canto Prueba|Nadie|Una frase corta para empezar|Esta frase es bastante mas larga y no cabe entera en la isla cerrada|Otra frase normal|Y la ultima del todo"
+# nombre, órdenes [(segundo, orden)], duración, órdenes para dejarlo como estaba
+ESCENAS = [
+    ("abrir_muesca", [(0.25, "isla abrir")], 1.3, ["isla cerrar"], "muesca"),
+    ("cerrar_muesca", [(0.25, "isla cerrar")], 1.2, [], "muesca"),
+    ("abrir_linea", [(0.25, "isla abrir")], 1.3, ["isla cerrar"], "slim"),
+    ("cerrar_linea", [(0.25, "isla cerrar")], 1.2, [], "slim"),
+    ("abrir_flotante", [(0.25, "isla abrir")], 1.3, ["isla cerrar"], "flotante"),
+    ("pestanas", [(0.2, "isla abrir notifs"), (0.8, "isla abrir controls"), (1.4, "isla abrir widgets")], 2.1, ["isla cerrar"], "flotante"),
+    ("aviso", [(0.25, "isla probar Marta|Llego en cinco minutos|")], 1.4, [], "flotante"),
+    ("letra_cerrada", [(0.1, CANTO)], 5.0, [], "flotante"),
+    ("letra_abierta", [(0.1, "isla abrir")], 5.0, ["isla cerrar", "isla canto off"], "flotante"),
+]
+
+
+class Fingido(BaseHTTPRequestHandler):
+    real = 8765
+    puesto = {"islandMonitor": "", "timers": [], "activities": [], "agents": [], "fgBig": False, "fgWin": False, "fgFull": False,
+              "hideInFullscreen": False, "obs": {}, "appRules": [], "autoHide": False, "islandPos": "centro", "reduceMotion": False, "media": {}}
+
+    def log_message(self, *a): pass
+
+    def responde(self, codigo, cuerpo, tipo="application/json"):
+        try:
+            self.send_response(codigo); self.send_header("Content-Type", tipo); self.send_header("Content-Length", str(len(cuerpo)))
+            self.end_headers(); self.wfile.write(cuerpo)
+        except OSError: pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0)); self.responde(200, b'{"ok":true}')
+
+    def do_GET(self):
+        try:
+            with urlopen(f"http://127.0.0.1:{self.real}{self.path}", timeout=5) as r: b, tipo = r.read(), r.headers.get("Content-Type", "")
+        except Exception: return self.responde(502, b"{}")
+        if "/state" in self.path:
+            d = json.loads(b); d.update(self.puesto); b = json.dumps(d).encode()
+        self.responde(200, b, tipo)
+
+
+def nombre_monitor(x, y):
+    from ctypes import wintypes as wt
+    class MI(ctypes.Structure): _fields_ = [("n", wt.DWORD), ("a", wt.RECT), ("b", wt.RECT), ("f", wt.DWORD), ("nombre", ctypes.c_wchar * 32)]
+    u = ctypes.windll.user32; u.MonitorFromPoint.restype = wt.HMONITOR; u.MonitorFromPoint.argtypes = (wt.POINT, wt.DWORD); u.GetMonitorInfoW.argtypes = (wt.HMONITOR, ctypes.c_void_p)
+    m = MI(); m.n = ctypes.sizeof(MI); u.GetMonitorInfoW(u.MonitorFromPoint(wt.POINT(x + 1, y + 1), 2), ctypes.byref(m)); return m.nombre
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument("--exe", default=str(RAIZ / "nucleo/target/release/nega-nucleo.exe")); a.add_argument("--salida", default=str(RAIZ / "dist/banco"))
+    a.add_argument("--solo", default=""); a.add_argument("--monitor", type=int, default=1, help="0 principal, 1 segundo (si no hay, el principal)"); a.add_argument("--hz", type=int, default=0)
+    o = a.parse_args(); sal = Path(o.salida); sal.mkdir(parents=True, exist_ok=True)
+    u = ctypes.windll.user32; u.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    from ctypes import wintypes as wt
+    mons = []
+    CB = ctypes.WINFUNCTYPE(wt.BOOL, wt.HMONITOR, wt.HDC, ctypes.POINTER(wt.RECT), wt.LPARAM)
+    def cada(m, _d, rc, _l):
+        dx, dy = ctypes.c_uint(96), ctypes.c_uint(96); ctypes.windll.shcore.GetDpiForMonitor(m, 0, ctypes.byref(dx), ctypes.byref(dy))
+        mons.append((rc[0].left, rc[0].top, rc[0].right - rc[0].left, dx.value / 96)); return True
+    u.EnumDisplayMonitors(0, None, CB(cada), 0); mons.sort(key=lambda m: (m[0], m[1]) != (0, 0))
+    k = min(o.monitor, len(mons) - 1); mx, my, mw, esc = mons[k]
+    global W, H, Y0; W, H, Y0 = int(W * esc) // 2 * 2, int(H * esc) // 2 * 2, Y0
+    Fingido.puesto["islandMonitor"] = f"disp:{k}"
+    if not o.hz:
+        # la frecuencia de ESE monitor
+        dc = ctypes.windll.gdi32.CreateDCW(None, nombre_monitor(mx, my), None, None); o.hz = ctypes.windll.gdi32.GetDeviceCaps(dc, 116)
+    hz = o.hz
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Fingido); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    import tkinter as tk
+    v = tk.Tk(); v.overrideredirect(True); v.configure(bg="#%02x%02x%02x" % FONDO)
+    x0 = (mw - W) // 2; v.geometry(f"{W}x{H}+{mx + x0}+{my + Y0}"); v.attributes("-topmost", True); v.update()
+    env = dict(os.environ, NEGA_ISLA_RUST="1", NEGA_ISLA_Y=str(Y0), NEGA_MENU_PRUEBA="1")
+    p = subprocess.Popen([str(Path(o.exe).resolve()), "--ui", "--port", str(srv.server_port)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, creationflags=0x08000000)
+    lineas = []
+    threading.Thread(target=lambda: [lineas.append(l.decode("utf-8", "replace").strip()) for l in p.stdout], daemon=True).start()
+    def di(t): p.stdin.write((t + "\n").encode()); p.stdin.flush()
+    def espera(s):
+        fin = time.perf_counter() + s
+        while (q := fin - time.perf_counter()) > 0: v.update(); time.sleep(min(q, 0.01))
+    def debajo():
+        """El fondo, justo debajo de la isla de prueba (y las dos por encima de lo demás)."""
+        isla = []
+        @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+        def una(h, _l):
+            pid = wt.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(pid)); q = wt.RECT(); u.GetWindowRect(h, ctypes.byref(q))
+            if pid.value == p.pid and u.IsWindowVisible(h) and q.top == my + Y0: isla.append(h)
+            return True
+        u.EnumWindows(una, 0)
+        if isla:
+            u.SetWindowPos(isla[0], wt.HWND(-1), 0, 0, 0, 0, 0x13)
+            u.SetWindowPos(wt.HWND(u.GetAncestor(v.winfo_id(), 2)), isla[0], 0, 0, 0, 0, 0x13)
+        return bool(isla)
+    res = []; solo = [s for s in o.solo.split(",") if s]
+    try:
+        espera(3.5); forma = None
+        for nom, ords, dur, luego, f in ESCENAS:
+            if solo and nom not in solo: continue
+            if f != forma: di(f"isla forma {f}"); forma = f; espera(0.8)
+            if nom.startswith("cerrar"): di("isla abrir"); espera(1.0)
+            if not debajo(): print(f"{nom}: la isla de prueba no está a la vista")
+            vid = sal / f"{nom}.nut"
+            ff = subprocess.Popen(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-stats", "-f", "lavfi", "-i",
+                f"ddagrab=output_idx={k}:framerate={hz}:offset_x={x0}:offset_y={Y0}:video_size={W}x{H}:draw_mouse=0,hwdownload,format=bgra",
+                "-t", str(dur + 0.8), "-fps_mode", "passthrough", "-c:v", "libx264rgb", "-preset", "ultrafast", "-qp", "0", str(vid)], stdin=subprocess.DEVNULL, stderr=open(sal / "ffmpeg.log", "ab"), creationflags=0x08000000)
+            espera(0.7); n0 = len(lineas); di("medir empezar"); t0 = time.perf_counter()
+            for t, orden in ords: espera(t - (time.perf_counter() - t0)); di(orden)
+            espera(dur - (time.perf_counter() - t0)); di("medir acabar"); espera(0.2)
+            while ff.poll() is None: espera(0.05)
+            med = [json.loads(l) for l in lineas[n0:] if l.startswith('{"t":"medida"')]
+            res.append((nom, vid, max(med, key=lambda m: len(m["pasos"]), default=None)))
+            for t in luego: di(t)
+            espera(0.9 if luego else 0.3)
+    finally:
+        try: di("cerrar"); p.wait(2)
+        except Exception: p.kill()
+        v.destroy(); srv.shutdown()
+    informe(res, sal, hz)
+
+
+def informe(res, sal, hz):
+    from PIL import Image, ImageChops, ImageDraw
+    print(f"{'escena':15} {'fps':>5} {'hueco máx':>9} {'p95':>6} | {'trabajo ms med/p95/máx':>24} {'perdidos':>9}   (pantalla a {hz} Hz)")
+    todo = {}
+    for nom, vid, med in res:
+        t = [float(x) for x in subprocess.run(["ffprobe", "-v", "error", "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(vid)], capture_output=True, text=True).stdout.replace(",", " ").split()]
+        t.sort()
+        crudo = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(vid), "-f", "rawvideo", "-pix_fmt", "rgb24", "-fps_mode", "passthrough", "-"], capture_output=True).stdout
+        n = min(len(crudo) // (W * H * 3), len(t)); curva = []; antes = None; ims = []
+        liso = Image.new("RGB", (W, H), FONDO)
+        for k in range(n):
+            im = Image.frombytes("RGB", (W, H), crudo[k * W * H * 3:(k + 1) * W * H * 3])
+            if antes is not None and im.tobytes() == antes.tobytes(): continue
+            b = ImageChops.difference(im, liso).convert("L").point(lambda q: 255 if q > 24 else 0).getbbox() or (0, 0, 0, 0)
+            curva.append((t[k], b[2] - b[0], b[3])); ims.append(im); antes = im
+        # solo mientras se mueve: los huecos de más de 120 ms son estar quieto
+        d = [(b[0] - a[0]) * 1000 for a, b in zip(curva, curva[1:])]; d = [x for x in d if x < 120]
+        s = sorted(d) or [0]; fps = 1000 * len(d) / max(sum(d), 1) if d else 0
+        q = lambda z, f: sorted(z)[min(len(z) - 1, int(len(z) * f))] if z else 0
+        tr = med["trabajo"] if med else []; pa = [x for x in med["pasos"] if x < 120] if med else []
+        per = sum(round(x * hz / 1000) - 1 for x in pa if x * hz / 1000 > 1.5)
+        print(f"{nom:15} {fps:5.0f} {s[-1]:9.1f} {q(d, .95):6.1f} | {q(tr, .5):8.2f}{q(tr, .95):8.2f}{max(tr, default=0):8.2f} {per:5}/{len(pa)}")
+        todo[nom] = {"fps": round(fps), "hueco_max": round(s[-1], 1), "curva": curva, "trabajo": tr, "pasos": pa}
+        if ims:
+            # doce momentos repartidos por el movimiento
+            mov = [k for k in range(1, len(curva)) if curva[k][1:] != curva[k - 1][1:]] or list(range(len(curva)))
+            # el tramo se cuenta desde el primer cambio grande de tamaño
+            grande = [k for k in mov if abs(curva[k][1] - curva[mov[0] - 1 if mov[0] else 0][1]) + abs(curva[k][2] - curva[mov[0] - 1 if mov[0] else 0][2]) > 3]
+            ini, fin = max((grande or mov)[0] - 1, 0), min(mov[-1] + 1, len(ims) - 1)
+            tira = Image.new("RGB", (4 * 384, 3 * 226), (20, 20, 20)); g = ImageDraw.Draw(tira)
+            for k in range(12):
+                j = min(range(ini, fin + 1), key=lambda z: abs(curva[z][0] - (curva[ini][0] + (curva[fin][0] - curva[ini][0]) * (k / 11) ** (1.6 if nom != "letra_abierta" else 1))))
+                tira.paste(ims[j].resize((380, 210)), (k % 4 * 384, k // 4 * 226 + 14)); g.text((k % 4 * 384 + 4, k // 4 * 226 + 1), f"{(curva[j][0] - curva[ini][0]) * 1000:.0f} ms  {curva[j][1]}x{curva[j][2]}", fill="white")
+            tira.save(sal / f"{nom}.png")
+    (sal / "medidas.json").write_text(json.dumps(todo), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

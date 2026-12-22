@@ -91,6 +91,7 @@ pub struct Motor {
     pincel: ID2D1SolidColorBrush,
     formatos: RefCell<HashMap<(u32, u32, u8), IDWriteTextFormat>>,
     imagenes: RefCell<HashMap<String, Option<ID2D1Bitmap1>>>,
+    medidos: RefCell<HashMap<u64, f32>>,
     /// Iconos de línea ya convertidos en geometría, por su nombre.
     trazos: RefCell<HashMap<&'static str, Option<(ID2D1PathGeometry, ID2D1StrokeStyle)>>>,
     /// Fuentes que no están instaladas en Windows (la Nunito de la isla), por nombre.
@@ -131,7 +132,7 @@ impl Motor {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let pincel = ctx.CreateSolidColorBrush(&Color(1.0, 1.0, 1.0, 1.0).d2d(), None)?;
-            Ok(Motor { d3d, fabrica_dxgi, ctx, dcomp, dwrite, wic, pincel, formatos: RefCell::new(HashMap::new()), imagenes: RefCell::new(HashMap::new()), trazos: RefCell::new(HashMap::new()), fuentes: RefCell::new(HashMap::new()) })
+            Ok(Motor { d3d, fabrica_dxgi, ctx, dcomp, dwrite, wic, pincel, formatos: RefCell::new(HashMap::new()), imagenes: RefCell::new(HashMap::new()), medidos: RefCell::new(HashMap::new()), trazos: RefCell::new(HashMap::new()), fuentes: RefCell::new(HashMap::new()) })
         }
     }
 }
@@ -148,6 +149,9 @@ pub struct Lienzo {
     pub escala: std::cell::Cell<f32>,
     /// «Tamaño del texto» de Ajustes: se aplica a las letras, no a los iconos.
     pub aumento: std::cell::Cell<f32>,
+    /// Texto en movimiento: sin ajustar a píxeles enteros, que en marcha se ve como un temblor.
+    pub suelto: std::cell::Cell<bool>,
+    zoom: std::cell::Cell<Matrix3x2>,
     #[allow(dead_code)]
     pub ancho: u32,
     #[allow(dead_code)]
@@ -191,7 +195,7 @@ impl Lienzo {
             visual.SetContent(&cadena)?;
             destino.SetRoot(&visual)?;
             m.dcomp.Commit()?;
-            let l = Lienzo { m, cadena, _destino: destino, _visual: visual, objetivo: RefCell::new(None), escala: std::cell::Cell::new(1.0), aumento: std::cell::Cell::new(1.0), ancho, alto };
+            let l = Lienzo { m, cadena, _destino: destino, _visual: visual, objetivo: RefCell::new(None), escala: std::cell::Cell::new(1.0), aumento: std::cell::Cell::new(1.0), suelto: std::cell::Cell::new(false), zoom: std::cell::Cell::new(Matrix3x2::identity()), ancho, alto };
             l.atar()?;
             Ok(l)
         }
@@ -236,7 +240,7 @@ impl Lienzo {
             self.m.ctx.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
             f(self);
             let fin = self.m.ctx.EndDraw(None, None);
-            let pres = self.cadena.Present(1, DXGI_PRESENT(0)).ok();
+            let pres = self.cadena.Present(*PRESENTAR, DXGI_PRESENT(0)).ok();
             vigilar_grafica(fin.err().or(pres.err()).map(|e| e.code()));
             let _ = self.m.dcomp.Commit();
         }
@@ -248,7 +252,13 @@ impl Lienzo {
     }
 
     pub fn desplazar(&self, dx: f32, dy: f32) {
-        unsafe { self.m.ctx.SetTransform(&Matrix3x2::translation(dx, dy)); }
+        unsafe { self.m.ctx.SetTransform(&(Matrix3x2::translation(dx, dy) * self.zoom.get())); }
+    }
+
+    /// Todo lo que venga después sale a escala `k` desde el punto (cx, cy) de la ventana; 1.0 lo quita.
+    /// Hay que llamar a `desplazar` a continuación para que se aplique.
+    pub fn agrandar(&self, k: f32, cx: f32, cy: f32) {
+        self.zoom.set(Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: cx * (1.0 - k), M32: cy * (1.0 - k) });
     }
 
     pub fn recortar(&self, r: D2D_RECT_F) { unsafe { self.m.ctx.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED); } }
@@ -417,7 +427,23 @@ impl Lienzo {
         if s.is_empty() || color.3 <= 0.0 { return; }
         let Some(f) = self.formato(fuente, tam, peso, alinear) else { return };
         let u: Vec<u16> = s.encode_utf16().collect();
-        unsafe { self.m.ctx.DrawText(&u, &f, &r, self.pincel(color), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL); }
+        unsafe { self.m.ctx.DrawText(&u, &f, &r, self.pincel(color), self.modo_texto(), DWRITE_MEASURING_MODE_NATURAL); }
+    }
+
+    fn modo_texto(&self) -> D2D1_DRAW_TEXT_OPTIONS {
+        if self.suelto.get() { D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_NO_SNAP } else { D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT }
+    }
+
+    /// Texto de karaoke: encendido hasta `corte` y apagado después, con un borde suave de `suave` píxeles.
+    pub fn texto_barrido(&self, fuente: &str, s: &str, r: D2D_RECT_F, tam: f32, peso: u32, color: Color, apagado: f32, corte: f32, suave: f32) {
+        if s.is_empty() || color.3 <= 0.0 { return; }
+        let Some(f) = self.formato(fuente, self.tam(fuente, tam), peso, Alinear::Izq) else { return };
+        let u: Vec<u16> = s.encode_utf16().collect();
+        unsafe {
+            let Some(col) = self.paradas(&[(0.0, color), (1.0, color.alfa(apagado))]) else { return };
+            let p = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: corte - suave, Y: 0.0 }, endPoint: Vector2 { X: corte, Y: 0.0 } };
+            if let Ok(b) = self.m.ctx.CreateLinearGradientBrush(&p, None, &col) { self.m.ctx.DrawText(&u, &f, &r, &b, self.modo_texto(), DWRITE_MEASURING_MODE_NATURAL); }
+        }
     }
 
     /// Ancho que ocupa un texto (para el cursor del buscador).
@@ -561,13 +587,25 @@ impl Lienzo {
     fn tam(&self, fuente: &str, tam: f32) -> f32 { if fuente.starts_with("Segoe Fluent") { tam } else { tam * self.aumento.get() } }
 
     pub fn medir_con(&self, fuente: &str, s: &str, tam: f32, peso: u32) -> f32 {
+        // se pregunta lo mismo en cada fotograma: medir de verdad una sola vez
+        let clave = {
+            use std::hash::{Hash, Hasher};
+            let mut q = std::collections::hash_map::DefaultHasher::new();
+            (fuente, s, self.tam(fuente, tam).to_bits(), peso).hash(&mut q);
+            q.finish()
+        };
+        if let Some(v) = self.m.medidos.borrow().get(&clave) { return *v; }
         let Some(f) = self.formato(fuente, self.tam(fuente, tam), peso, Alinear::Izq) else { return 0.0 };
         let u: Vec<u16> = s.encode_utf16().collect();
-        unsafe {
+        let v = unsafe {
             let Ok(lay) = self.m.dwrite.CreateTextLayout(&u, &f, 4000.0, 100.0) else { return 0.0 };
             let mut m = DWRITE_TEXT_METRICS::default();
-            if lay.GetMetrics(&mut m).is_ok() { holgura(m.widthIncludingTrailingWhitespace) } else { 0.0 }
-        }
+            if lay.GetMetrics(&mut m).is_ok() { holgura(m.widthIncludingTrailingWhitespace) } else { return 0.0 }
+        };
+        let mut mapa = self.m.medidos.borrow_mut();
+        if mapa.len() > 3000 { mapa.clear(); }
+        mapa.insert(clave, v);
+        v
     }
 
     /// Imagen desde bytes en memoria (carátulas e iconos que da el servidor), guardada con su clave.
@@ -590,6 +628,7 @@ impl Lienzo {
     /// No hace falta instalarla en Windows. Devuelve si se pudo.
     pub fn cargar_fuente(&self, nombre: &str, datos: &[u8]) -> bool {
         if self.m.fuentes.borrow().contains_key(nombre) { return true; }
+        self.m.medidos.borrow_mut().clear();
         let r = unsafe {
             (|| -> Result<IDWriteFontCollection> {
                 let f5: IDWriteFactory5 = self.m.dwrite.cast()?;
@@ -852,3 +891,6 @@ pub fn colores_icono(datos: &[u8]) -> Option<(Color, Option<Color>)> {
         Some((color(k1), k2.map(color)))
     }
 }
+
+/// 0 = no esperar al refresco al presentar (el compás ya lo pone `reloj`); NEGA_PRESENTA=1 para comparar.
+static PRESENTAR: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| std::env::var("NEGA_PRESENTA").ok().and_then(|v| v.parse().ok()).unwrap_or(0));

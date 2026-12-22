@@ -27,6 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::d2d::{rect, Alinear, Color, Lienzo};
 use crate::json::{self, Valor};
 use crate::muelle::Muelle;
+use crate::reloj::WM_FOTOGRAMA;
 
 #[path = "isla2/archivos.rs"]
 mod archivos;
@@ -268,6 +269,11 @@ struct Letras { clave: String, filas: Vec<(f64, String)>, plano: Vec<String>, si
 
 impl Letras {
     /// Última frase que ha empezado en `pos` (-1 si aún no ha empezado ninguna).
+    /// La canción empieza con un rato sin letra: se enseñan tres puntos antes de la primera frase.
+    fn con_intro(&self) -> bool { self.filas.first().map_or(false, |(t, _)| *t > 3.0) }
+    /// Fila que va arriba en la isla abierta (-1 son los puntos del principio).
+    fn fila(&self, pos: f64) -> isize { self.indice(pos).max(if self.con_intro() { -1 } else { 0 }) }
+
     fn indice(&self, pos: f64) -> isize {
         let mut i: isize = -1;
         for (k, (t, _)) in self.filas.iter().enumerate() {
@@ -1326,6 +1332,8 @@ struct Isla {
     alto: Muelle,
     radio: Muelle,
     fundido: Muelle,
+    cerrada: (f32, f32), // tamaño de la isla cerrada: su contenido se coloca con él mientras se abre o se cierra
+    letra_ab: Muelle, // fila de la letra que manda en la isla abierta (con decimales mientras se desliza)
     arriba: Muelle,   // hueco con el borde de arriba (flotante)
     orejas: Muelle,   // 1 = muesca con orejas, 0 = píldora
     forma: Forma,
@@ -1978,7 +1986,8 @@ impl Isla {
         let s = if self.abierto { self.datos.escala_abierta } else { self.datos.escala };
         self.forma = forma;
         self.forma_cerrada = forma_compacta;
-        self.poner_ritmo();
+        self.poner_ritmo(self.abierto || w * s >= self.ancho.valor());
+        if !self.abierto { self.cerrada = (w * s, hh * s); }
         if let Some(l) = &self.lienzo { l.aumento.set(self.datos.texto_grande); }
         self.velo.ir_a(if self.datos.esconder && !self.raton && !self.abierto && self.aviso.is_none() { 0.0 } else { 1.0 });
         self.apertura.ir_a(if self.abierto { 1.0 } else { 0.0 });
@@ -2015,9 +2024,12 @@ impl Isla {
     }
 
     /// Velocidad de animación y «reducir movimiento» de Ajustes, para todos los muelles.
-    fn poner_ritmo(&mut self) {
+    /// Al crecer, un rebote mínimo; al encoger, directo y sin pasarse. La esquina va por delante de la
+    /// caja: si no, a mitad de camino se veía un rectángulo de esquinas casi rectas.
+    fn poner_ritmo(&mut self, crece: bool) {
         let k = self.datos.ritmo;
-        let base: [(&mut Muelle, f32, f32); 12] = [(&mut self.ancho, 170.0, 0.78), (&mut self.alto, 170.0, 0.78), (&mut self.radio, 170.0, 0.78), (&mut self.arriba, 170.0, 0.78),
+        let (rr, ra) = if crece { (230.0, 0.84) } else { (300.0, 1.0) };
+        let base: [(&mut Muelle, f32, f32); 12] = [(&mut self.ancho, rr, ra), (&mut self.alto, rr, ra), (&mut self.radio, if crece { 700.0 } else { 160.0 }, 1.0), (&mut self.arriba, rr, ra),
             (&mut self.orejas, 220.0, 1.0), (&mut self.apertura, 260.0, 1.0), (&mut self.pest_fade, 240.0, 1.0), (&mut self.fundido, 260.0, 1.0), (&mut self.velo, 260.0, 1.0),
             (&mut self.letra_y, 260.0, 1.0), (&mut self.letra_fade, 220.0, 1.0), (&mut self.bot_fade, 160.0, 1.0)];
         for (m, r, a) in base { if k <= 0.0 { m.ritmo(9000.0, 1.0); } else { m.ritmo(r * k, a); } }
@@ -2033,14 +2045,14 @@ impl Isla {
     }
 
     fn animando(&self) -> bool {
-        let ahora = Instant::now();
+        let ahora = crate::reloj::ahora();
         !(self.ancho.quieto_en(ahora) && self.alto.quieto_en(ahora) && self.radio.quieto_en(ahora) && self.fundido.quieto_en(ahora)
             && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora) && self.solido.quieto_en(ahora) && self.velo.quieto_en(ahora)
             && self.apertura.quieto_en(ahora) && self.pest_fade.quieto_en(ahora) && self.desp.quieto_en(ahora)
             && !self.arch.destella() && !self.vinilo_gira()
             && self.copiado.map_or(true, |c| c.1.elapsed() > Duration::from_millis(1100))
             && self.niveles.iter().all(|m| m.quieto_en(ahora))
-            && self.letra_fade.quieto_en(ahora) && self.letra_y.quieto_en(ahora) && self.desliz.quieto_en(ahora))
+            && self.letra_fade.quieto_en(ahora) && self.letra_y.quieto_en(ahora) && self.desliz.quieto_en(ahora) && self.letra_ab.quieto_en(ahora))
             || matches!(&self.modo, Modo::Musica(m) if m.sonando)
             || self.aviso.is_some()
     }
@@ -2062,7 +2074,7 @@ fn pedir_abrir_tab(tab: &str) {
     let _ = o.flush();
 }
 
-fn despertar(h: HWND) { unsafe { SetTimer(Some(h), TEMPORIZADOR, 8, None); } }
+fn despertar(h: HWND) { crate::reloj::pedir(h); }
 
 /// Silueta de la isla: cuerpo de `w`×`h` centrado en `cx` y bajado `y0`. Con `orejas` = 1 es la
 /// muesca (esquinas de abajo de radio `r` y dos orejas cóncavas que la funden con el borde de la
@@ -2174,7 +2186,7 @@ fn pintar_abierta(
     can: Option<&Musica>, letras: Option<&Letras>, pos: f64,
     seek_vista: Option<f32>, vol_vista: Option<f32>,
     ox: f32, y0: f32, s: f32, raton: Option<(f32, f32)>,
-    pestana: &str, viaje: f32, desp: f32, entra: f32, ctl: &Controles, niveles: [f32; 2], extra: (&Campo, f64, &[Clip], &str, Option<usize>, &EstadoArchivos, &EstadoW, &EstadoL), tonos: &HashMap<String, (Color, Option<Color>)>,
+    pestana: &str, viaje: f32, desp: f32, entra: f32, ctl: &Controles, niveles: [f32; 2], extra: (&Campo, f64, &[Clip], &str, Option<usize>, &EstadoArchivos, &EstadoW, &EstadoL), tonos: &HashMap<String, (Color, Option<Color>)>, fila_ab: f32,
 ) {
     let fuente = d.fuente.as_str();
     let texto = d.texto;
@@ -2265,77 +2277,69 @@ fn pintar_abierta(
             let fondo = top + lay.lyr.h;
             let x_txt = 158.0;
             let ancho_txt = 286.0;
-            let alto_fila = 23.6;
-            let paso_fila = alto_fila + 12.0;
+            let alto_fila = 22.5;
             let fade = |yc: f32| -> f32 {
                 let a = ((yc - top) / 18.0).clamp(0.0, 1.0);
                 let b = ((fondo - yc) / 30.0).clamp(0.0, 1.0);
                 a.min(b)
             };
-            let i0 = lt.indice(pos);
-            let con_intro = i0 < 0 && lt.filas.first().map_or(false, |(t, _)| *t > 3.0);
-            let mut y = if i0 >= 0 || con_intro { top + (22.0f32).min(lay.lyr.h * 0.08) } else { top + 4.0 };
+            let suelto = l.suelto.replace(true);
             l.recortar(e.r(lay.lyr));
-            let mut k: isize = if i0 >= 0 { i0 } else if con_intro { -1 } else { 0 };
+            let arriba = top + (22.0f32).min(lay.lyr.h * 0.08);
             let fin_k = lt.filas.len() as isize;
-            while k < fin_k && y < fondo + 12.0 {
-                let activo = k == i0 || (con_intro && k == -1);
-                if k == -1 {
-                    // pausa inicial: tres puntos que laten
-                    let t0 = 0.0;
-                    let t1 = lt.filas.first().map(|(t, _)| *t).unwrap_or(4.5);
+            // desde la fila que se está yendo hasta la última que cabe; `cerca` es 1 en la que se canta
+            let mut k = (fila_ab.floor() as isize).max(if lt.con_intro() { -1 } else { 0 });
+            // todas al mismo tamaño: la frase larga se parte en renglones en vez de encogerse
+            let tam = 18.0f32;
+            let renglones = |k: isize| -> Vec<String> {
+                let raw = if k < 0 { "" } else { lt.filas[k as usize].1.trim() };
+                if raw.is_empty() || raw == "♪" { return Vec::new(); }
+                parte_renglones(raw, |x| l.medir_con(fuente, x, tam * s, 800) <= ancho_txt * s)
+            };
+            let mut y_sig = f32::NAN;
+            while k < fin_k {
+                let filas_k = renglones(k);
+                let alto_k = filas_k.len().max(1) as f32 * alto_fila + 11.0;
+                let y = if y_sig.is_nan() { arriba - (fila_ab - k as f32) * alto_k } else { y_sig };
+                y_sig = y + alto_k;
+                if y >= fondo + 12.0 { break; }
+                let dist = k as f32 - fila_ab;
+                let cerca = (1.0 - dist.abs()).clamp(0.0, 1.0);
+                let yc = y + alto_fila / 2.0;
+                let ve = if dist < 0.0 { cerca } else { cerca + (1.0 - cerca) * fade(yc) };
+                let (t0, raw) = if k < 0 { (0.0, "") } else { (lt.filas[k as usize].0, lt.filas[k as usize].1.trim()) };
+                let t1 = lt.filas.get((k + 1) as usize).map(|(t, _)| *t).unwrap_or(t0 + 4.5);
+                let lejos = 1.0 - dist.max(1.0).min(5.0) * 0.1;
+                if raw.is_empty() || raw == "♪" {
+                    // pausa: tres puntos que se van llenando
                     let frac = ((pos - t0) / (t1 - t0).max(0.5)).clamp(0.0, 1.0) as f32;
                     for j in 0..3 {
-                        let p = ((frac * 3.0 - j as f32).clamp(0.0, 1.0)).max(0.32);
-                        let r = 4.5 * (0.75 + 0.27 * p);
-                        l.circulo(e.x(x_txt + 6.5 + j as f32 * 16.0), e.y(y + 11.8 - 2.0 * p), r * s, base_lyr.alfa(0.32 + 0.68 * p));
+                        let p = (frac * 3.0 - j as f32).clamp(0.0, 1.0) * cerca;
+                        let r = 3.2 + (0.2 + 1.2 * p) * cerca;
+                        l.circulo(e.x(x_txt + 6.5 + j as f32 * 16.0), e.y(y + 11.8 - 2.0 * p), r * s, base_lyr.alfa((0.22 * lejos + (0.1 + 0.68 * p) * cerca) * ve));
                     }
                 } else {
-                    let (t0, raw) = &lt.filas[k as usize];
-                    let raw = raw.trim();
-                    let t1 = lt.filas.get(k as usize + 1).map(|(t, _)| *t).unwrap_or(t0 + 4.5);
-                    let yc = y + alto_fila / 2.0;
-                    if raw.is_empty() || raw == "♪" {
-                        if activo {
-                            let frac = ((pos - t0) / (t1 - t0).max(0.5)).clamp(0.0, 1.0) as f32;
-                            for j in 0..3 {
-                                let p = (frac * 3.0 - j as f32).clamp(0.0, 1.0);
-                                let r = 4.5 * (0.75 + 0.27 * p);
-                                l.circulo(e.x(x_txt + 6.5 + j as f32 * 16.0), e.y(y + 11.8 - 2.0 * p), r * s, base_lyr.alfa(0.32 + 0.68 * p));
-                            }
+                    let palabras = raw.split_whitespace().count().max(1) as f64;
+                    let sing = (t1 - t0).max(0.45).min((palabras * 0.48).max(2.6));
+                    let frac = ((pos - t0) / (sing * 0.9)).clamp(0.0, 1.0) as f32;
+                    let suave = 18.0 * s;
+                    let anchos: Vec<f32> = filas_k.iter().map(|x| l.medir_con(fuente, x, tam * s, 800)).collect();
+                    // lo cantado, repartido por los renglones según lo que mide cada uno
+                    let mut va = frac * (anchos.iter().sum::<f32>() + suave);
+                    for (n, x) in filas_k.iter().enumerate() {
+                        let rr = rect(e.x(x_txt), e.y(y + n as f32 * alto_fila), e.l(ancho_txt), e.l(alto_fila));
+                        if cerca > 0.001 {
+                            // la que se va se apaga entera; la que llega ya empieza a encenderse
+                            l.texto_barrido(fuente, x, rr, tam * s, 800, base_lyr.alfa(ve), 0.34, e.x(x_txt) + va, suave);
                         } else {
-                            let d = (k - i0).max(1) as f32;
-                            let a = 0.22 * (1.0 - d.min(5.0) * 0.1) * fade(yc);
-                            for j in 0..3 {
-                                l.circulo(e.x(x_txt + 6.5 + j as f32 * 16.0), e.y(y + 11.8), 3.2 * s, base_lyr.alfa(a));
-                            }
+                            l.texto_con(fuente, x, rr, tam * s, 800, base_lyr.alfa(0.34 * lejos * ve), Alinear::Izq);
                         }
-                    } else if activo {
-                        let palabras = raw.split_whitespace().count().max(1) as f64;
-                        let sing = (t1 - t0).max(0.45).min((palabras * 0.48).max(2.6));
-                        let frac = ((pos - t0) / (sing * 0.9)).clamp(0.0, 1.0) as f32;
-                        let mut tam = 20.0f32;
-                        while tam > 11.0 && l.medir_con(fuente, raw, tam * s, 800) > ancho_txt * s { tam -= 0.5; }
-                        let rr = rect(e.x(x_txt), e.y(y), e.l(ancho_txt), e.l(alto_fila));
-                        l.texto_con(fuente, raw, rr, tam * s, 800, base_lyr.alfa(0.34), Alinear::Izq);
-                        let wq = (frac * 1.12 - 0.12).clamp(0.0, 1.0);
-                        let tw = l.medir_con(fuente, raw, tam * s, 800);
-                        if wq > 0.004 {
-                            l.recortar(rect(e.x(x_txt), e.y(y - 2.0), (wq * tw).max(0.0), e.l(28.0)));
-                            l.texto_con(fuente, raw, rr, tam * s, 800, base_lyr.alfa(1.0), Alinear::Izq);
-                            l.fin_recorte();
-                        }
-                    } else {
-                        let d = (k - i0).max(1) as f32;
-                        let a = 0.34 * (1.0 - d.min(5.0) * 0.1) * fade(yc);
-                        let mut tam = 19.0f32;
-                        while tam > 10.5 && l.medir_con(fuente, raw, tam * s, 800) > ancho_txt * s { tam -= 0.5; }
-                        l.texto_con(fuente, raw, rect(e.x(x_txt), e.y(y), e.l(ancho_txt), e.l(alto_fila)), tam * s, 800, base_lyr.alfa(a), Alinear::Izq);
+                        va -= anchos[n];
                     }
                 }
-                y += paso_fila;
                 k += 1;
             }
+            l.suelto.set(suelto);
             l.fin_recorte();
         }
     } else if lay.info.panel {
@@ -2430,7 +2434,7 @@ fn pintar(i: &mut Isla) {
     let (can_ab, let_ab, pos_ab) = i.cancion_abierta(pos_musica);
     let mut desliz_m = i.desliz;
     let Some(l) = i.lienzo.as_ref() else { return };
-    let ahora = Instant::now();
+    let ahora = crate::reloj::ahora();
     let (w, h, r) = (i.ancho.valor_en(ahora), i.alto.valor_en(ahora), i.radio.valor_en(ahora));
     let op = i.fundido.valor_en(ahora).clamp(0.0, 1.0);
     let cx = VENT_W / 2.0;
@@ -2471,10 +2475,22 @@ fn pintar(i: &mut Isla) {
     let seek_vista = i.seek_vista;
     let vol_vista = i.vol_vista;
     let tonos = &i.tonos;
-    // la rayita fina no lleva contenido
-    let op = if i.forma == Forma::Fina { 0.0 } else { op };
+    // la rayita fina no lleva contenido: aparece y se va según el sitio que haya
+    let op = if ap > 0.001 && i.forma_cerrada == Forma::Fina { 0.0 } else { op * ((h / s - 12.0) / 12.0).clamp(0.0, 1.0) };
+    let cerrada = i.cerrada;
+    let moviendo = !(i.ancho.quieto_en(ahora) && i.alto.quieto_en(ahora) && i.apertura.quieto_en(ahora));
+    // la letra de la isla abierta se desliza a la fila que toca; a la primera o tras un salto, directa
+    let mut letra_ab = i.letra_ab;
+    if let Some(lt) = let_ab.as_ref() {
+        let fila = lt.fila(pos_ab) as f32;
+        if (fila - letra_ab.objetivo()).abs() > 2.5 || ap < 0.05 { letra_ab.fijar(fila); } else { letra_ab.ir_a(fila); }
+    }
+    let fila_ab = letra_ab.valor_en(ahora);
     l.fotograma(|l| {
+        l.suelto.set(moviendo);
         if velo < 0.01 { return; } // escondida: la ventana sigue ahí para notar el ratón
+        // las orejas salen según se pega al borde: antes, la píldora se quedaba con la frente recta en el aire
+        let orejas = orejas * (1.0 - y0 / d.hueco.max(1.0)).clamp(0.0, 1.0);
         let Some(g) = silueta(l, cx, y0, w, h, r, orejas) else { return };
         if velo < 0.999 { l.capa(velo); }
         let (izq0, der0) = (cx - w / 2.0, cx + w / 2.0);
@@ -2509,14 +2525,19 @@ fn pintar(i: &mut Isla) {
             l.contorno(&g, borde, 1.0);
         }
         let (w, h) = (wf, hf);
-        let izq = cx - w / 2.0;
         l.capa_forma(&g, 1.0);
         l.desplazar(0.0, y0);
         let flotante = orejas < 0.5;
         if ap < 0.999 {
         // lo de la isla cerrada se va en el primer tramo y sin bajar con el panel: se cruzaba con él
-        l.capa((1.0 - ap * 2.4).clamp(0.0, 1.0));
-        let h = if ap > 0.001 && !matches!(modo, Modo::Aviso { .. }) { h.min(medidas(&modo, d, i.forma_cerrada).1 * s) } else { h };
+        l.capa((1.0 - ap * 3.0).clamp(0.0, 1.0));
+        // y colocado como cuando está cerrada: así no se estira ni resbala con los bordes
+        let (w, h) = if ap > 0.001 && cerrada.0 > 0.0 { (w.min(cerrada.0), h.min(cerrada.1)) } else { (w, h) };
+        let izq = cx - w / 2.0;
+        // al crecer (un aviso que entra), lo de dentro crece con la caja en vez de asomar cortado
+        let zoom = if w > 1.0 { ((der0 - izq0) / w).clamp(0.5, 1.0) } else { 1.0 };
+        l.agrandar(zoom, cx, y0);
+        l.desplazar(0.0, y0);
         match &modo {
             Modo::Reposo(txt) => {
                 let cuerpo_txt = 12.0 * s;
@@ -2635,18 +2656,10 @@ fn pintar(i: &mut Isla) {
                         if sigue { l.recortar(rect(x, 0.0, ancho, h)); }
                         let bx = x - off;
                         let w_txt = if sigue { tw + 16.0 * s } else { ancho };
-                        l.texto_con(&fuente, &m.letra, rect(bx, letra_dy, w_txt, h), 12.0 * s, 700, texto.alfa(op * letra_fade * 0.42), Alinear::Izq);
-                        let wq = ((frac as f32) * 1.1 - 0.1).clamp(0.0, 1.0);
-                        if wq > 0.004 {
-                            let cantado = wq * tw;
-                            let vi = bx.max(x);
-                            let vd = (bx + cantado).min(x + ancho);
-                            if vd > vi + 0.3 {
-                                l.recortar(rect(vi, 0.0, vd - vi, h));
-                                l.texto_con(&fuente, &m.letra, rect(bx, letra_dy, w_txt, h), 12.0 * s, 700, texto.alfa(op * letra_fade), Alinear::Izq);
-                                l.fin_recorte();
-                            }
-                        }
+                        let suave = 12.0 * s;
+                        l.suelto.set(true);
+                        l.texto_barrido(&fuente, &m.letra, rect(bx, letra_dy, w_txt, h), 12.0 * s, 700, texto.alfa(op * letra_fade), 0.42, bx + frac as f32 * (tw + suave), suave);
+                        l.suelto.set(moviendo);
                         if sigue { l.fin_recorte(); }
                     } else {
                         let txt = if m.artista.is_empty() { m.titulo.clone() } else { format!("{} · {}", m.titulo, m.artista) };
@@ -2659,8 +2672,10 @@ fn pintar(i: &mut Isla) {
                 let c1 = marca(app).map(|c| c.0).or_else(|| tonos.get(icono).map(|c| c.0)).unwrap_or(acento);
                 let lado = 26.0 * s * (0.6 + 0.4 * op);
                 let (icx, icy) = (izq + 25.0 * s, h / 2.0);
+                l.agrandar(1.0, 0.0, 0.0);
                 l.desplazar(0.0, 0.0);
                 l.rellenar_radial(&g, icx, y0 + icy, 70.0 * s, 70.0 * s, &[(0.0, c1.alfa(0.22 * op)), (1.0, c1.alfa(0.0))]);
+                l.agrandar(zoom, cx, y0);
                 l.desplazar(0.0, y0);
                 let caja = rect(icx - lado / 2.0, icy - lado / 2.0, lado, lado);
                 if let Some(b) = l.imagen_guardada(&format!("icono:{icono}")) {
@@ -2691,8 +2706,10 @@ fn pintar(i: &mut Isla) {
                 let h = if botones { h - AV_BOTONES * s } else { h };
                 let (icx, icy) = (izq + 15.0 * s + lado / 2.0, h / 2.0);
                 // la silueta `g` ya lleva el hueco de arriba: se pinta sin desplazar
+                l.agrandar(1.0, 0.0, 0.0);
                 l.desplazar(0.0, 0.0);
                 l.rellenar_radial(&g, icx, y0 + icy, 105.0 * s, 105.0 * s, &[(0.0, c1.alfa(0.26 * op)), (0.55, c1.alfa(0.08 * op)), (1.0, c1.alfa(0.0))]);
+                l.agrandar(zoom, cx, y0);
                 l.desplazar(0.0, y0);
                 // el icono entra creciendo y el texto sube un poco después
                 let la = lado * (0.6 + 0.4 * op);
@@ -2742,19 +2759,25 @@ fn pintar(i: &mut Isla) {
             }
         }
         l.fin_capa();
+        l.agrandar(1.0, 0.0, 0.0);
         }
         if ap > 0.001 {
-            l.capa(((ap - 0.12) / 0.88).clamp(0.0, 1.0));
+            l.capa(((ap - 0.3) / 0.7).clamp(0.0, 1.0));
             let s_ab = i.datos.escala_abierta;
             let ox_ab = cx - W_ABIERTO * s_ab / 2.0;
-            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton, pestana, viaje, desp, entra, ctl, niveles, extra, tonos);
+            // el contenido crece y encoge con la caja, agarrado arriba: nada sale cortado por los lados
+            l.agrandar(((der0 - izq0) / (W_ABIERTO * s_ab)).clamp(0.5, 1.0), cx, y0);
+            l.desplazar(0.0, y0);
+            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton, pestana, viaje, desp, entra, ctl, niveles, extra, tonos, fila_ab);
             l.fin_capa();
+            l.agrandar(1.0, 0.0, 0.0);
         }
         l.desplazar(0.0, 0.0);
         l.fin_capa();
         if velo < 0.999 { l.fin_capa(); }
     });
     i.desliz = desliz_m;
+    i.letra_ab = letra_ab;
 }
 
 pub(crate) fn escala_en(x: i32, y: i32) -> f32 {
@@ -2800,16 +2823,35 @@ fn colocar_ventana(h: HWND, i: &mut Isla, md: &MonitorDestino) {
 fn ajustar_region(h: HWND, i: &mut Isla) {
     let sp = i.escala_pantalla;
     // margen de 15 px lógicos: las orejas de la muesca (14) quedan dentro de la región
-    let w = ((i.ancho.valor() + 2.0 * OREJA.max(15.0)) * sp).round() as i32;
+    // Mientras se mueve, la región ya mide lo que va a ocupar (con sitio para el rebote): cambiarla
+    // en cada fotograma no va acompasado con el dibujo y cortaba el borde al abrir. Al parar se ajusta.
+    let quieta = i.ancho.quieto() && i.alto.quieto() && i.arriba.quieto();
+    let hasta = |m: &Muelle, minimo: i32| {
+        if quieta { m.valor() } else { m.valor().max(m.objetivo() * 1.06 + 4.0).max(minimo as f32 / sp) }
+    };
+    let (ya_w, ya_h) = if quieta { (0, 0) } else { ((i.region.0 as f32 - 2.0 * OREJA.max(15.0) * sp) as i32, (i.region.1 as f32 - (i.arriba.valor() + 2.0) * sp) as i32) };
+    let w = ((hasta(&i.ancho, ya_w) + 2.0 * OREJA.max(15.0)) * sp).round() as i32;
     // la región incluye el hueco de arriba (flotante): sin él se cortaba el borde de abajo
-    let hh = ((i.alto.valor() + i.arriba.valor() + 2.0) * sp).round() as i32;
+    let hh = ((hasta(&i.alto, ya_h) + i.arriba.valor() + 2.0) * sp).round() as i32;
     if (w - i.region.0).abs() <= 1 && (hh - i.region.1).abs() <= 1 { return; }
     i.region = (w, hh);
     let x0 = ((VENT_W * sp).round() as i32 - w) / 2;
     unsafe {
         let rg = CreateRectRgn(x0, 0, x0 + w, hh.max(1));
-        let _ = SetWindowRgn(h, Some(rg), true);
+        let _ = SetWindowRgn(h, Some(rg), false);
     }
+}
+
+/// Una frase en los renglones que haga falta, sin cortar palabras (salvo que una sola no quepa).
+fn parte_renglones(t: &str, cabe: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for p in t.split_whitespace() {
+        match v.last_mut() {
+            Some(u) if cabe(&format!("{u} {p}")) => { u.push(' '); u.push_str(p); }
+            _ => v.push(p.to_string()),
+        }
+    }
+    v
 }
 
 /// Origen y escala de la isla abierta (para pasar el ratón a sus coordenadas lógicas).
@@ -2821,6 +2863,7 @@ fn geometria_abierta(i: &Isla) -> Esc {
 }
 
 unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let _turno = (m == WM_FOTOGRAMA).then(|| crate::reloj::Turno::nuevo(h));
     // arrastrar fuera no vuelve hasta que se suelta: fuera del préstamo, para que la isla siga viva
     if m == crate::soltar::WM_APP_SACAR { crate::soltar::sacar(h); return LRESULT(0); }
     let r = I.with(|c| {
@@ -2840,7 +2883,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 if !i.raton && i.abierto && i.arrastre.is_none() && !i.campo.activo && !i.arch.encima { i.cerrar(h); }
                 Some(LRESULT(0))
             }
-            WM_TIMER => {
+            WM_TIMER | WM_FOTOGRAMA => {
                 pintar(i);
                 ajustar_region(h, i);
                 // con música sonando, la frase de la letra cambia en su momento exacto sin esperar al sondeo
@@ -2851,7 +2894,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 i.guardar_nota(false);
                 if i.aviso.as_ref().map(|(_, hasta)| Instant::now() >= *hasta).unwrap_or(false) { i.actualizar(h); }
                 if !i.animando() {
-                    let _ = KillTimer(Some(h), TEMPORIZADOR);
+                    crate::reloj::parar(h);
                     // la hora cambia cada minuto: se repinta cada segundo, sin gastar
                     SetTimer(Some(h), TEMPORIZADOR + 1, 1000, None);
                 }
@@ -2988,6 +3031,12 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 }
                 Some(LRESULT(0))
             }
+            // a medio cerrar, la zona sensible aún mide como la isla abierta: ahí ya no hay nada
+            WM_MOUSEMOVE if !i.raton && !i.abierto && !i.ancho.quieto() && {
+                let sp = i.escala_pantalla;
+                let (x, y) = ((l.0 & 0xFFFF) as i16 as f32 / sp, ((l.0 >> 16) & 0xFFFF) as i16 as f32 / sp);
+                (x - VENT_W / 2.0).abs() > i.cerrada.0 / 2.0 + 15.0 || y > i.arriba.objetivo() + i.cerrada.1 + 2.0
+            } => Some(LRESULT(0)),
             WM_MOUSEMOVE => {
                 // el reflejo del borde sigue al ratón, como en la isla HTML
                 let sp = i.escala_pantalla;
@@ -3354,6 +3403,7 @@ pub fn crear(puerto: u16) {
             lienzo, escala_pantalla: sp, datos, modo,
             ancho: Muelle::suave(w0 * 0.9), alto: Muelle::suave(h0 * 0.9), radio: Muelle::suave(r0 * 0.9), fundido: Muelle::new(1.0, 260.0, 1.0),
             arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, vivo_prueba: None,
+            cerrada: (0.0, 0.0), letra_ab: Muelle::new(0.0, 120.0, 1.0),
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
             abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
             tonos: HashMap::new(), arch: EstadoArchivos::default(), wid: EstadoW::default(), lla: EstadoL::default(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), viaje: 0.0, forma_cerrada: Forma::Flotante, desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),

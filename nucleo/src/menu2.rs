@@ -32,7 +32,7 @@ const FILA: f32 = 40.0;
 const DOBLE_CLIC_MS: u64 = 450;
 const WM_APP_ORDEN: u32 = WM_APP + 1;
 const WM_APP_REPINTAR: u32 = WM_APP + 2;
-const TEMPORIZADOR: usize = 7;
+use crate::reloj::WM_FOTOGRAMA;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Vista { Inicio, Todas }
@@ -57,6 +57,7 @@ struct Estado {
     foco_busca: bool, // se ha pulsado el buscador: borde de color y cursor, para que no parezca colgado
     // animación de apertura/cierre
     abierto_en: Option<Instant>,
+    avance: Option<Instant>,
     cerrando_desde: Option<Instant>,
     y_final: i32,
     x_final: i32,
@@ -67,7 +68,7 @@ thread_local! {
     static E: RefCell<Estado> = RefCell::new(Estado {
         lienzo: None, vista: Vista::Inicio, busqueda: String::new(), sel: 0, teclado: false,
         scroll: 0.0, scroll_obj: 0.0, contenido: 0.0, planas: vec![], zonas: vec![], raton: None,
-        brillo: vec![], apagado_abierto: false, foco_busca: false, abierto_en: None, cerrando_desde: None,
+        brillo: vec![], apagado_abierto: false, foco_busca: false, abierto_en: None, avance: None, cerrando_desde: None,
         y_final: 0, x_final: 0, visible: false,
     });
 }
@@ -127,17 +128,21 @@ fn color_letra(nombre: &str) -> Color { let (r, g, b) = menu::color_de_pub(nombr
 // ---------- animación ----------
 
 fn sale(t: f32) -> f32 { 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3) } // ease-out cúbica
+/// Milisegundos desde un momento hasta el fotograma que se pinta.
+trait Desde { fn desde_fotograma(&self) -> f32; }
+impl Desde for Instant { fn desde_fotograma(&self) -> f32 { crate::reloj::ahora().saturating_duration_since(*self).as_secs_f32() * 1000.0 } }
+
 const ABRIR_MS: f32 = 220.0;
 const CERRAR_MS: f32 = 120.0;
 
 /// Progreso de la animación de apertura (0..1) teniendo en cuenta el cierre.
 fn presencia(e: &Estado) -> f32 {
-    if let Some(c) = e.cerrando_desde { return 1.0 - sale(c.elapsed().as_secs_f32() * 1000.0 / CERRAR_MS); }
-    match e.abierto_en { Some(a) => sale(a.elapsed().as_secs_f32() * 1000.0 / ABRIR_MS), None => 1.0 }
+    if let Some(c) = e.cerrando_desde { return 1.0 - sale(c.desde_fotograma() / CERRAR_MS); }
+    match e.abierto_en { Some(a) => sale(a.desde_fotograma() / ABRIR_MS), None => 1.0 }
 }
 
 fn animando(e: &Estado) -> bool {
-    let abre = e.abierto_en.map(|a| a.elapsed().as_secs_f32() * 1000.0 < ABRIR_MS).unwrap_or(false);
+    let abre = e.abierto_en.map(|a| a.desde_fotograma() < ABRIR_MS).unwrap_or(false);
     let cierra = e.cerrando_desde.is_some();
     let desliza = (e.scroll - e.scroll_obj).abs() > 0.5;
     let brillos = e.brillo.iter().any(|(z, v)| { let obj = if objetivo_brillo(e, z) { 1.0 } else { 0.0 }; (v - obj).abs() > 0.01 })
@@ -157,14 +162,19 @@ fn brillo_de(e: &Estado, z: &Zona) -> f32 { e.brillo.iter().find(|(zz, _)| zz ==
 
 /// Avanza los resaltados y el desplazamiento un fotograma (~16 ms).
 fn avanzar(e: &mut Estado) {
-    e.scroll += (e.scroll_obj - e.scroll) * 0.28;
+    // por tiempo y no por fotograma: igual de rápido a 60 que a 144 Hz (los valores eran por cada 15,6 ms)
+    let hora = crate::reloj::ahora();
+    let pasos = e.avance.map_or(1.0, |u| hora.saturating_duration_since(u).as_secs_f32() / 0.0156).clamp(0.0, 3.0);
+    e.avance = Some(hora);
+    let k = |v: f32| 1.0 - (1.0 - v).powf(pasos);
+    e.scroll += (e.scroll_obj - e.scroll) * k(0.28);
     if (e.scroll - e.scroll_obj).abs() < 0.5 { e.scroll = e.scroll_obj; }
     let objetivos: Vec<(Zona, bool)> = e.zonas.iter().map(|(_, z)| (z.clone(), objetivo_brillo(e, z))).collect();
     for (z, on) in objetivos {
         if !e.brillo.iter().any(|(zz, _)| *zz == z) && on { e.brillo.push((z.clone(), 0.0)); }
         if let Some(b) = e.brillo.iter_mut().find(|(zz, _)| *zz == z) {
             let obj = if on { 1.0 } else { 0.0 };
-            b.1 += (obj - b.1) * if on { 0.45 } else { 0.25 };
+            b.1 += (obj - b.1) * k(if on { 0.45 } else { 0.25 });
             if (b.1 - obj).abs() < 0.02 { b.1 = obj; }
         }
     }
@@ -558,7 +568,7 @@ fn mostrar(h: HWND, e: &mut Estado, x: i32, y: i32) {
             let _ = SetFocus(Some(h));
             if unido { let _ = AttachThreadInput(hilo_mio, hilo_delante, false); }
         }
-        SetTimer(Some(h), TEMPORIZADOR, 15, None);
+        crate::reloj::pedir(h);
     }
     let mut g = GANCHO.lock().unwrap();
     if *g == 0 && !modo_prueba() {
@@ -579,7 +589,7 @@ fn empezar_cierre(h: HWND, e: &mut Estado) {
     e.cerrando_desde = Some(Instant::now());
     *OCULTO_EN.lock().unwrap() = Some(Instant::now());
     quitar_gancho();
-    unsafe { SetTimer(Some(h), TEMPORIZADOR, 15, None); }
+    crate::reloj::pedir(h);
 }
 
 fn ocultar_ya(h: HWND, e: &mut Estado) {
@@ -588,7 +598,7 @@ fn ocultar_ya(h: HWND, e: &mut Estado) {
     unsafe {
         let _ = ShowWindow(h, SW_HIDE);
         crate::d2d::acento_acrilico(h, None);
-        let _ = KillTimer(Some(h), TEMPORIZADOR);
+        crate::reloj::parar(h);
     }
     *OCULTO_EN.lock().unwrap() = Some(Instant::now());
     quitar_gancho();
@@ -666,17 +676,18 @@ fn xy(l: LPARAM) -> (f32, f32) {
 }
 
 unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let _turno = (m == WM_FOTOGRAMA).then(|| crate::reloj::Turno::nuevo(h));
     let r = E.with(|c| {
         let Ok(mut e) = c.try_borrow_mut() else { return None };
         let e = &mut *e;
         match m {
-            WM_TIMER if w.0 == TEMPORIZADOR => {
+            WM_FOTOGRAMA => {
                 if let Some(c) = e.cerrando_desde {
-                    if c.elapsed().as_secs_f32() * 1000.0 >= CERRAR_MS { ocultar_ya(h, e); return Some(LRESULT(0)); }
+                    if c.desde_fotograma() >= CERRAR_MS { ocultar_ya(h, e); return Some(LRESULT(0)); }
                 }
                 avanzar(e);
                 pintar(e);
-                if !animando(e) { let _ = KillTimer(Some(h), TEMPORIZADOR); }
+                if !animando(e) { crate::reloj::parar(h); }
                 Some(LRESULT(0))
             }
             WM_PAINT => {
@@ -721,7 +732,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                             }
                             pintar(e);
                             asegurar_visible(e);
-                            let _ = SetTimer(Some(h), TEMPORIZADOR, 15, None);
+                            crate::reloj::pedir(h);
                         }
                     }
                     _ => {}
@@ -732,17 +743,17 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 let delta = ((w.0 >> 16) & 0xFFFF) as u16 as i16 as f32;
                 e.scroll_obj -= delta / 120.0 * 96.0;
                 limitar_scroll(e);
-                let _ = SetTimer(Some(h), TEMPORIZADOR, 15, None);
+                crate::reloj::pedir(h);
                 Some(LRESULT(0))
             }
             WM_MOUSEMOVE => {
                 e.raton = Some(xy(l));
                 let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
                 let _ = TrackMouseEvent(&mut t);
-                if animando(e) { let _ = SetTimer(Some(h), TEMPORIZADOR, 15, None); }
+                if animando(e) { crate::reloj::pedir(h); }
                 Some(LRESULT(0))
             }
-            0x02A3 /* WM_MOUSELEAVE */ => { e.raton = None; let _ = SetTimer(Some(h), TEMPORIZADOR, 15, None); Some(LRESULT(0)) }
+            0x02A3 /* WM_MOUSELEAVE */ => { e.raton = None; crate::reloj::pedir(h); Some(LRESULT(0)) }
             WM_LBUTTONUP => {
                 let (x, y) = xy(l);
                 match zona_en(e, x, y) {
