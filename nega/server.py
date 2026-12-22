@@ -825,7 +825,7 @@ class Server:
             self.store.save_config()
             self._notify_cfg()
         else:
-            changed = False
+            changed = self._refresh_moved_pins(pins)
             for p in pins:
                 if not p.get("exe") and "explor" in (p.get("name") or "").lower():
                     p["exe"] = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "explorer.exe")
@@ -834,6 +834,27 @@ class Server:
                 self.store.save_config()
                 self._notify_cfg()
         return pins
+
+    def _refresh_moved_pins(self, pins):
+        """Pone al día los anclados cuya app cambió de carpeta al actualizarse (ver taskbar.current_exe)."""
+        now = time.time()
+        if now - getattr(self, "_pins_checked", 0) < 20:
+            return False
+        self._pins_checked = now
+        changed = False
+        for p in pins:
+            path, exe = str(p.get("path") or ""), str(p.get("exe") or "")
+            if path.lower().endswith(".lnk") and os.path.basename(exe).lower() == "update.exe":
+                new_exe = taskbar._lnk_target(path) or exe
+            else:
+                new_exe = taskbar.current_exe(exe)
+            new_path = taskbar.current_exe(path)
+            if new_path != path:
+                p["was"] = path   # la barra guarda el orden por ruta: así conserva su sitio
+            if (new_path, new_exe) != (path, exe):
+                p["path"], p["exe"] = new_path, new_exe
+                changed = True
+        return changed
 
     def _dock_hide_mode(self, cfg=None):
         c = self.store.config if cfg is None else cfg

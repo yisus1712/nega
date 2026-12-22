@@ -2,6 +2,7 @@
 import ctypes
 import ctypes.wintypes as wt
 import os
+import re
 from pathlib import Path
 
 import psutil
@@ -775,6 +776,76 @@ def window_thumb(hwnd, max_w=260):
 PINNED_DIR = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Internet Explorer" / "Quick Launch" / "User Pinned" / "TaskBar"
 
 
+_VERSION_DIR = re.compile(r"^(app-)?\d+(\.\d+)+[\w.-]*$", re.I)
+_PACKAGE_DIR = re.compile(r"^(?P<name>[^_]+)_\d[\d.]*_[^_]*_[^_]*_(?P<pub>[a-z0-9]{13})$", re.I)
+
+
+def _version_key(name):
+    return [int(x) for x in re.findall(r"\d+", name)]
+
+
+def _package_dir(family):
+    """Carpeta actual de una app empaquetada (Store) a partir de su familia, o ""."""
+    try:
+        n, size = wt.UINT(0), wt.UINT(0)
+        k32.GetPackagesByPackageFamily(family, ctypes.byref(n), None, ctypes.byref(size), None)
+        if not n.value or not size.value:
+            return ""
+        names, buf = (wt.LPWSTR * n.value)(), ctypes.create_unicode_buffer(size.value)
+        if k32.GetPackagesByPackageFamily(family, ctypes.byref(n), names, ctypes.byref(size), buf):
+            return ""
+        ln = wt.UINT(1024)
+        out = ctypes.create_unicode_buffer(ln.value)
+        return "" if k32.GetPackagePathByFullName(names[0], ctypes.byref(ln), out) else out.value
+    except Exception:
+        return ""
+
+
+def current_exe(path):
+    """Ruta actual de un programa que se ha actualizado y ha cambiado de carpeta.
+
+    Discord, Medal, Slack y otras viven en «app-1.0.9271» y borran esa carpeta al pasar a la
+    siguiente versión; las de la Store hacen lo mismo con el nombre del paquete. Un anclado con
+    la ruta vieja se quedaba sin icono (salía la inicial) y no abría nada. Si la ruta existe, o
+    no se encuentra otra mejor, se devuelve tal cual."""
+    if not path or path.startswith("\\\\") or os.path.exists(path):
+        return path
+    p = Path(path)
+    for d in p.parents:
+        rel = p.relative_to(d)
+        m = _PACKAGE_DIR.match(d.name)
+        if m:
+            base = _package_dir(f"{m['name']}_{m['pub']}")
+            return str(Path(base) / rel) if base and (Path(base) / rel).is_file() else path
+        if _VERSION_DIR.match(d.name):
+            try:
+                hermanas = [x for x in d.parent.iterdir() if x.is_dir() and _VERSION_DIR.match(x.name)]
+            except OSError:
+                return path
+            hermanas.sort(key=lambda x: _version_key(x.name), reverse=True)
+            for h in hermanas + [d.parent]:
+                if (h / rel).is_file():
+                    return str(h / rel)
+            return path
+    return path
+
+
+def _squirrel_exe(target, args):
+    """Los accesos de Discord y similares apuntan a «Update.exe --processStart Discord.exe»: la
+    app de verdad es la segunda. Sin esto el anclado no se juntaba con su ventana."""
+    if Path(target).name.lower() != "update.exe":
+        return target
+    m = re.search(r"--processStart[= ]+(?:\"([^\"]+)\"|(\S+))", args or "", re.I)
+    if not m:
+        return target
+    name, root = Path(m.group(1) or m.group(2)).name, Path(target).parent
+    real = root / name
+    if real.is_file():
+        return str(real)
+    real = current_exe(str(root / "app-0.0" / name))
+    return real if os.path.isfile(real) else target
+
+
 def _lnk_target(lnk):
     inited = False
     try:
@@ -783,7 +854,8 @@ def _lnk_target(lnk):
         comtypes.CoInitialize()
         inited = True
         sh = comtypes.client.CreateObject("WScript.Shell", dynamic=True)
-        return sh.CreateShortcut(str(lnk)).TargetPath or ""
+        sc = sh.CreateShortcut(str(lnk))
+        return _squirrel_exe(sc.TargetPath or "", sc.Arguments or "")
     except Exception:
         return ""
     finally:
@@ -1380,7 +1452,7 @@ def icon_png(path, size=64):
     key = (path, size)
     if key in _icon_cache:
         return _icon_cache[key]
-    data = _icon_png_uncached(path, size)
+    data = _icon_png_uncached(current_exe(path), size)
     if data:
         if len(_icon_cache) > 256:
             _icon_cache.clear()

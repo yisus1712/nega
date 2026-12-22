@@ -938,7 +938,27 @@ function setDockTitle(t) {
 }
 
 /* ---------- emparejamiento de apps fijadas y abiertas ---------- */
-async function iconFor(p) { return p ? "/api/appicon?v=3&p=" + encodeURIComponent(p) : null; }
+/* Pone el icono real en lugar de la inicial. Si falla (la app se está actualizando, o no se pudo
+   leer su .exe) prueba con el acceso directo y lo reintenta: antes la letra se quedaba para siempre. */
+function loadIcon(b, it, intento = 0) {
+  const rutas = [...new Set([it.iconPath, it.pinned, ...it.wins.map((w) => w.exe)].filter(Boolean))];
+  const prueba = (n) => {
+    if (n >= rutas.length) {
+      if (intento < 6) setTimeout(() => { if (b.isConnected) loadIcon(b, itemData.get(b) || it, intento + 1); }, 2000 * 2 ** intento);
+      return;
+    }
+    const u = "/api/appicon?v=3&p=" + encodeURIComponent(rutas[n]) + (intento ? "&r=" + intento : "");
+    const im = new Image();
+    im.onload = () => {
+      iconCache.set(it.iconPath, u);
+      const letra = b.querySelector(".ph");
+      if (letra) letra.replaceWith(im);
+    };
+    im.onerror = () => prueba(n + 1);
+    im.src = u;
+  };
+  prueba(0);
+}
 const norm = (p) => (p || "").toLowerCase();
 const exeBase = (p) => { const s = norm(p).replace(/\//g, "\\").split("\\").pop(); return s && s.endsWith(".exe") ? s : ""; };
 const cleanTok = (s) => (s || "").toLowerCase().replace(/\.exe$|\.root$/g, "").replace(/[^a-z0-9]/g, "");
@@ -963,7 +983,7 @@ function items() {
       return false;
     });
     ws.forEach((w) => used.add(w.hwnd));
-    list.push({ name: p.name, iconPath: p.exe || exe || p.path, exe: p.exe || exe, pinned: p.path, launch: p.path, wins: ws });
+    list.push({ name: p.name, iconPath: p.exe || exe || p.path, exe: p.exe || exe, pinned: p.path, was: p.was, launch: p.path, wins: ws });
   }
   const groups = new Map();
   for (const w of wins) {
@@ -979,7 +999,8 @@ function items() {
   const all = list.concat([...groups.values()].sort((a, b) => a._ord - b._ord));
   // orden elegido arrastrando (anclados y abiertos mezclados); lo que no esté va al final
   const pos = new Map(dockOrder.map((k, i) => [k, i]));
-  return all.map((it, i) => [pos.has(appKey(it)) ? pos.get(appKey(it)) : 1e6 + i, it]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  const sitio = (it, i) => pos.get(appKey(it)) ?? (it.was ? pos.get("P:" + it.was) : undefined) ?? 1e6 + i;
+  return all.map((it, i) => [sitio(it, i), it]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
 }
 /* Orden de la barra que el usuario fija arrastrando iconos. Se guarda en este equipo y se comparte
    entre las barras de cada pantalla. Una app cerrada conserva su sitio para cuando se vuelva a abrir. */
@@ -1177,12 +1198,7 @@ async function render() {
         const im = new Image(); im.src = cached;
         b.replaceChild(im, b.firstChild);
       } else {
-        iconFor(it.iconPath).then((u) => {
-          if (!u) return;
-          const im = new Image();
-          im.onload = () => { iconCache.set(it.iconPath, u); if (b.firstChild) b.replaceChild(im, b.firstChild); };
-          im.src = u;
-        });
+        loadIcon(b, it);
       }
       b.onpointerdown = (e) => {
         const cur = itemData.get(b);

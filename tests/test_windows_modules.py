@@ -221,6 +221,31 @@ class WindowsModulesTests(unittest.TestCase):
             got_fb = tray_native.list_tray_items(show_all=False, hidden=["securityhealthsystray.exe"])
         self.assertEqual([x["bn"] for x in got_fb], ["radeonsoftware.exe"])
 
+    def test_pinned_app_survives_versioned_folder_update(self):
+        """Discord borra app-1.0.X al actualizarse: el anclado viejo salía como una «D»."""
+        import tempfile
+        from pathlib import Path
+        from nega import taskbar
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "Discord"
+            for v in ("app-1.0.9275", "app-1.0.10001"):
+                (root / v).mkdir(parents=True)
+                (root / v / "Discord.exe").write_bytes(b"x")
+            vieja = str(root / "app-1.0.9271" / "Discord.exe")
+            self.assertEqual(taskbar.current_exe(vieja), str(root / "app-1.0.10001" / "Discord.exe"))
+            viva = str(root / "app-1.0.9275" / "Discord.exe")
+            self.assertEqual(taskbar.current_exe(viva), viva)
+            otra = str(root / "app-1.0.9271" / "Otra.exe")
+            self.assertEqual(taskbar.current_exe(otra), otra)
+            # acceso de Squirrel: Update.exe --processStart Discord.exe
+            upd = str(root / "Update.exe")
+            self.assertEqual(taskbar._squirrel_exe(upd, "--processStart Discord.exe"),
+                             str(root / "app-1.0.10001" / "Discord.exe"))
+            self.assertEqual(taskbar._squirrel_exe(upd, ""), upd)
+            (root / "Discord.exe").write_bytes(b"x")
+            self.assertEqual(taskbar._squirrel_exe(upd, '--processStart "Discord.exe"'), str(root / "Discord.exe"))
+        self.assertEqual(taskbar.current_exe(r"\\srv\x\app-1.0\a.exe"), r"\\srv\x\app-1.0\a.exe")
+
     def test_periph_battery_parsing_dedup_and_mv_curve(self):
         from unittest.mock import patch
         from nega import periph_battery
