@@ -86,7 +86,7 @@ struct Barra {
     zonas: Vec<(R, Z)>, caja: R, filas: Vec<(R, Hace)>, panel: Option<(Panel, f32, f32)>, caja_panel: Option<R>,
     encima: Option<Z>, fila_encima: Option<usize>, raton: Option<(f32, f32)>, dentro: bool, fuera_desde: Instant,
     pesos: HashMap<String, f32>, posic: HashMap<String, Muelle>, mezcla: f32, mx: f32, ultimo: Instant,
-    oculta: Muelle, fundido: Muelle, globo: Muelle, texto_globo: (String, f32), previa_en: Option<Instant>,
+    oculta: Muelle, fundido: Muelle, globo: Muelle, /* flechita: media vuelta al abrir y saltito al pasar */ giro: Muelle, salto: Muelle, texto_globo: (String, f32), previa_en: Option<Instant>,
     gracia: Instant, borde_pedido: Instant, visible: bool, region: Vec<[i32; 4]>,
     pulsada: Option<(Z, f32, f32)>, activa_al_pulsar: bool, cancelado: bool, arrastre: Option<Arrastre>, deslizando: Option<(Desliza, R)>, vol_enviado: Instant,
     boton_antes: bool, minuto: String, arriba_en: Instant, mini_en: Instant, lista: bool, soltar: Option<(String, Instant, bool)>,
@@ -346,7 +346,11 @@ impl Barra {
             *p += (meta - *p) * k(16.4);
             if (meta - *p).abs() < 0.003 { *p = meta } else { vivo = true }
         }
-        let fino = [&mut self.oculta, &mut self.fundido, &mut self.globo].into_iter().fold(false, |v, m| !llega_fino(m) || v);
+        let (abierta, encima) = (matches!(self.panel, Some((Panel::Bandeja, ..))), self.encima == Some(Z::Flecha));
+        self.giro.ir_a(if abierta { 1.0 } else { 0.0 });
+        self.salto.ir_a(if encima && !abierta { 1.0 } else { 0.0 });
+        if self.d.get("reduceMotion").verdad() { self.giro.fijar(self.giro.objetivo()); self.salto.fijar(0.0); }
+        let fino = [&mut self.oculta, &mut self.fundido, &mut self.globo, &mut self.giro, &mut self.salto].into_iter().fold(false, |v, m| !llega_fino(m) || v);
         vivo || fino || self.posic.values().any(|m| !m.quieto())
             || (self.oculta.valor() < 0.9 && self.d.get("media").get("playing").verdad() && self.d.get("dockMedia").bool_o(true) && self.d.get("dockMediaStyle").texto() != "portada" && !self.d.get("reduceMotion").verdad())
     }
@@ -497,7 +501,7 @@ impl Barra {
                             l.texto_con(&fu, &txt, rect(xi, rp.top, rp.right - xi - 5.0 * s, 28.0 * s), 11.5 * s, 600, c, Alinear::Izq);
                         }
                         Z::Mic => simb('\u{F781}', r, 17.0, Color::rgb(0xff, 0x6b, 0x6b)),
-                        Z::Flecha => simb(if matches!(self.panel, Some((Panel::Bandeja, ..))) { '\u{E70D}' } else { '\u{E70E}' }, r, 13.0, tx.alfa(0.88)),
+                        Z::Flecha => { let mut c = r.d(); let dy = -2.5 * s * self.salto.valor(); c.top += dy; c.bottom += dy; l.simbolo_girado('\u{E70E}', c, 13.0 * s, tx.alfa(0.88), 180.0 * self.giro.valor()); }
                         Z::Fija(id) => {
                             let ri = rect((r.cx() - 8.0 * s).round(), (r.y + r.h / 2.0 - 8.0 * s).round(), 16.0 * s, 16.0 * s);
                             let a = fijas.iter().find(|a| a.get("id").texto() == id);
@@ -1301,7 +1305,7 @@ fn rehacer(poner: bool) {
             let hh = h.0 as isize;
             let b = Barra { h, l, esc, mon: RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h - sube }, tx, d: Valor::Nulo, apps: vec![], orden: vec![], bandeja: vec![], pedidas: HashSet::new(), reintento: HashMap::new(),
                 zonas: vec![], caja: R { x: 0.0, y: VENT_H, w: 0.0, h: 0.0 }, filas: vec![], panel: None, caja_panel: None, encima: None, fila_encima: None, raton: None, dentro: false, fuera_desde: ya,
-                pesos: HashMap::new(), posic: HashMap::new(), mezcla: 0.0, mx: -1.0, ultimo: ya, oculta: Muelle::new(1.0, 300.0, 1.0), fundido: Muelle::new(0.0, 420.0, 1.0), globo: Muelle::new(0.0, 420.0, 1.0), texto_globo: (String::new(), 0.0), previa_en: None,
+                pesos: HashMap::new(), posic: HashMap::new(), mezcla: 0.0, mx: -1.0, ultimo: ya, oculta: Muelle::new(1.0, 300.0, 1.0), fundido: Muelle::new(0.0, 420.0, 1.0), globo: Muelle::new(0.0, 420.0, 1.0), giro: Muelle::new(0.0, 230.0, 0.62), salto: Muelle::new(0.0, 420.0, 0.5), texto_globo: (String::new(), 0.0), previa_en: None,
                 gracia: ya, borde_pedido: ya, visible: false, region: vec![], pulsada: None, activa_al_pulsar: false, cancelado: false, arrastre: None, deslizando: None, vol_enviado: ya, boton_antes: false, minuto: String::new(), arriba_en: ya, mini_en: ya, lista: false, soltar: None };
             B.with(|c| c.borrow_mut().insert(hh, b));
             VENTANAS.lock().unwrap().push(hh);

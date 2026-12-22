@@ -331,6 +331,18 @@ impl Lienzo {
     }
 
     /// Un símbolo de la fuente de iconos de Windows 11 (Segoe Fluent Icons).
+    /// Un símbolo girado `grados` sobre su centro.
+    pub fn simbolo_girado(&self, glifo: char, r: D2D_RECT_F, tam: f32, color: Color, grados: f32) {
+        let (cx, cy) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
+        let (sn, cs) = grados.to_radians().sin_cos();
+        let mut antes = Matrix3x2::identity();
+        unsafe { self.m.ctx.GetTransform(&mut antes); }
+        let giro = Matrix3x2 { M11: cs, M12: sn, M21: -sn, M22: cs, M31: cx - cx * cs + cy * sn, M32: cy - cx * sn - cy * cs };
+        unsafe { self.m.ctx.SetTransform(&(giro * antes)); }
+        self.simbolo(glifo, r, tam, color);
+        unsafe { self.m.ctx.SetTransform(&antes); }
+    }
+
     pub fn simbolo(&self, glifo: char, r: D2D_RECT_F, tam: f32, color: Color) {
         self.texto_fuente("Segoe Fluent Icons", &glifo.to_string(), r, tam, 400, color, Alinear::Centro);
     }
