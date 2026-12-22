@@ -26,6 +26,7 @@ mod muelle;
 mod trazos;
 mod json;
 mod isla2;
+mod soltar;
 mod d2d;
 mod png;
 mod win;

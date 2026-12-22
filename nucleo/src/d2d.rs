@@ -664,6 +664,49 @@ impl Trazo<'_> {
     }
 }
 
+/// Miniatura de una foto del disco como BMP, con su giro (`giro` lo lee de la cabecera) y como mucho
+/// `lado` px de lado: una foto del móvil entera ocuparía 48 MB de memoria de vídeo. Sirve en cualquier hilo.
+pub fn miniatura(ruta: &str, lado: u32, giro: impl Fn(&[u8]) -> u16) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut cab = Vec::new();
+    std::fs::File::open(ruta).ok()?.take(65536).read_to_end(&mut cab).ok()?;
+    let g = giro(&cab);
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let dec = wic.CreateDecoderFromFilename(&windows::core::HSTRING::from(ruta), None, windows::Win32::Foundation::GENERIC_READ, WICDecodeMetadataCacheOnDemand).ok()?;
+        let fr = dec.GetFrame(0).ok()?;
+        let (mut w, mut h) = (0, 0);
+        fr.GetSize(&mut w, &mut h).ok()?;
+        if w == 0 || h == 0 { return None; }
+        let k = (lado as f32 / w.max(h) as f32).min(1.0);
+        let (w, h) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
+        let esc = wic.CreateBitmapScaler().ok()?;
+        esc.Initialize(&fr, w, h, WICBitmapInterpolationModeFant).ok()?;
+        let conv = wic.CreateFormatConverter().ok()?;
+        conv.Initialize(&esc, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        conv.CopyPixels(std::ptr::null(), w * 4, &mut px).ok()?;
+        let (w, h) = (w as usize, h as usize);
+        let (nw, nh) = if g >= 5 { (h, w) } else { (w, h) };
+        // BMP de 24 bits, de abajo arriba y con filas de múltiplo de 4; lo transparente, sobre gris oscuro
+        let paso = (nw * 3 + 3) & !3;
+        let mut b = Vec::with_capacity(54 + paso * nh);
+        b.extend(b"BM");
+        for v in [(54 + paso * nh) as u32, 0, 54, 40, nw as u32, nh as u32, 1 | 24 << 16, 0, (paso * nh) as u32, 2835, 2835, 0, 0] { b.extend(v.to_le_bytes()); }
+        for y in (0..nh).rev() {
+            for x in 0..nw {
+                let (sx, sy) = match g { 2 => (w - 1 - x, y), 3 => (w - 1 - x, h - 1 - y), 4 => (x, h - 1 - y), 5 => (y, x), 6 => (y, h - 1 - x), 7 => (w - 1 - y, h - 1 - x), 8 => (w - 1 - y, x), _ => (x, y) };
+                let i = (sy * w + sx) * 4;
+                let a = px[i + 3] as u32;
+                for c in 0..3 { b.push(((px[i + c] as u32 * a + 38 * (255 - a)) / 255) as u8); }
+            }
+            b.resize(b.len() + paso - nw * 3, 0);
+        }
+        Some(b)
+    }
+}
+
 /// Los dos tonos principales de un icono (para teñir el aviso con los colores de la app), con el
 /// mismo método que `iconColors` de la isla HTML: se reduce a 24×24, se agrupan los píxeles con
 /// color por tono en 12 cajones y se toma el más fuerte y otro alejado. Sirve en cualquier hilo.

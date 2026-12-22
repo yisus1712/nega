@@ -802,7 +802,7 @@ function toggleStart(e) {
   }
 }
 ipcMain.on("toggle-start", (e) => { if (isLocalSender(e)) toggleStart(e); });
-const ISLA_RUST_TABS = new Set(["music", "notifs", "controls", "launcher", "activity", "remind", "clip"]);
+const ISLA_RUST_TABS = new Set(["music", "notifs", "controls", "launcher", "activity", "remind", "clip", "shelf", "phone"]);
 let islaHtmlAbierta = false; // la isla abierta de Electron tiene el relevo
 ipcMain.on("rust-isla", (e, orden) => {
   if (!isLocalSender(e) || !islaRustSirve()) return;

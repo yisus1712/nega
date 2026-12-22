@@ -71,7 +71,7 @@ if (RUST_ISLA) {
     leaveTimer = setTimeout(() => { if (open && !island.matches(":hover")) setOpen(false); }, 6000);
   };
 }
-const RUST_TABS = ["music", "notifs", "controls", "launcher", "activity", "remind", "clip"];
+const RUST_TABS = ["music", "notifs", "controls", "launcher", "activity", "remind", "clip", "shelf", "phone"];
 /* Estas pestañas las dibuja Rust: se abre la suya, ya desplegada, y esta desaparece al momento. */
 function cederARust(t) {
   clearTimeout(rustRelevoT); clearTimeout(leaveTimer);

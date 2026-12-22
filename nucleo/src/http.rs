@@ -199,7 +199,15 @@ impl Sesion {
 impl Sesion {
 pub fn post(&mut self, ruta: &str, cabeceras: &str, cuerpo: &[u8]) -> u32 { self.envia("POST", ruta, cabeceras, cuerpo) }
 
-pub fn envia(&mut self, metodo: &str, ruta: &str, cabeceras: &str, cuerpo: &[u8]) -> u32 {
+pub fn envia(&mut self, metodo: &str, ruta: &str, cabeceras: &str, cuerpo: &[u8]) -> u32 { self.envia_leer(metodo, ruta, cabeceras, cuerpo, false).0 }
+
+/// Como `post`, pero devuelve también lo que contesta el servidor.
+pub fn post_leer(&mut self, ruta: &str, cabeceras: &str, cuerpo: &[u8]) -> (u32, String) {
+    let (c, b) = self.envia_leer("POST", ruta, cabeceras, cuerpo, true);
+    (c, String::from_utf8_lossy(&b).into_owned())
+}
+
+fn envia_leer(&mut self, metodo: &str, ruta: &str, cabeceras: &str, cuerpo: &[u8], leer: bool) -> (u32, Vec<u8>) {
     unsafe {
         let conexion = self.conexion;
         let verbo = ancho(metodo);
@@ -215,7 +223,7 @@ pub fn envia(&mut self, metodo: &str, ruta: &str, cabeceras: &str, cuerpo: &[u8]
             0,
         );
         if peticion.is_null() {
-            return 0;
+            return (0, Vec::new());
         }
         let cab = ancho(cabeceras);
         let ok = HttpSendRequestW(
@@ -226,6 +234,7 @@ pub fn envia(&mut self, metodo: &str, ruta: &str, cabeceras: &str, cuerpo: &[u8]
             cuerpo.len() as u32,
         );
         let mut codigo: u32 = 0;
+        let mut resp: Vec<u8> = Vec::new();
         if ok != 0 {
             let mut buf = [0u16; 32];
             let mut largo = (buf.len() * 2) as u32;
@@ -255,14 +264,11 @@ pub fn envia(&mut self, metodo: &str, ruta: &str, cabeceras: &str, cuerpo: &[u8]
                 {
                     break;
                 }
+                if leer { resp.extend_from_slice(&trozo[..leidos as usize]); }
             }
         }
         InternetCloseHandle(peticion);
-        if ok == 0 {
-            0
-        } else {
-            codigo
-        }
+        if ok == 0 { (0, Vec::new()) } else { (codigo, resp) }
     }
 }
 }
