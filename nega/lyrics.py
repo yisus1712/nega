@@ -132,33 +132,71 @@ def _result_from(key, data):
     return res
 
 
-async def _wordsync_alt(s, media, dur, need_synced=False):
+# otras grabaciones de la misma canción: su letra no va al mismo compás
+_OTRA = re.compile(r"\b(live|directo|en vivo|remix|karaoke|cover|instrumental|acoustic|acustic[oa]|sped up|slowed|nightcore|parody|parodia|demo)\b", re.I)
+
+
+def _desfase(data, filas):
+    """Segundos (mediana) entre las frases iguales de dos letras; None si no se parecen."""
+    base = {}
+    for t, x in parse(data.get("syncedLyrics")):
+        base.setdefault(_norm(x), t)
+    d = sorted(f["t"] - base[_norm(f["text"])] for f in filas if _norm(f["text"]) and _norm(f["text"]) in base)
+    return d[len(d) // 2] if len(d) >= 3 else None
+
+
+def _elige_wordsync(hits, title, artist, dur, data=None, need_synced=False):
+    """De los resultados de LRCLIB, el mejor con letra palabra a palabra: misma canción, misma
+    duración y al mismo compás que la letra que ya se tenía. Devuelve (resultado, solo_por_frases)."""
+    nt, na = _norm(title), _norm(artist)
+    buenos, frases = [], None
+    for h in hits if isinstance(hits, list) else []:
+        falta = abs(float(h.get("duration") or 0) - dur) if dur > 20 else 0
+        if falta > 3:
+            continue
+        nombre = h.get("trackName") or ""
+        ht, ha = _norm(nombre), _norm(h.get("artistName"))
+        # muchas vienen como «Artista - Título»
+        if not nt or not (ht.startswith(nt) or (na and f"{na} {nt}" in ht)):
+            continue
+        if na and na not in ha and (not ha or ha not in na) and na not in ht:
+            continue
+        if _OTRA.search(nombre) and not _OTRA.search(title):
+            continue
+        if h.get("hasWordSync") and h.get("lyricsfile"):
+            buenos.append((round(falta), ht != nt, h))
+        elif need_synced and frases is None and h.get("syncedLyrics"):
+            frases = h
+    for _, _, h in sorted(buenos, key=lambda x: x[:2]):
+        filas = parse_wordsync(h.get("lyricsfile"))
+        if not any(f["words"] for f in filas):
+            continue
+        if data and abs(_desfase(data, filas) or 0) > 0.8:
+            continue
+        return h, None
+    return None, frases
+
+
+async def _wordsync_alt(s, media, dur, need_synced=False, data=None):
     """Busca otra versión de la misma canción con letra palabra a palabra («Word Synced»).
     Con need_synced (la versión encontrada solo trae letra sin tiempos) también vale una con
     tiempos por frase, que siempre es mejor que una letra quieta."""
     title = _clean_title(media.get("title") or "")
     artist = (media.get("artist") or "").split(",")[0].strip()
-    async with s.get(SEARCH_API, params={"q": f"{title} {artist}".strip()}) as r:
-        if r.status != 200:
-            return None
-        hits = await r.json()
-    if not isinstance(hits, list):
-        return None
-    nt, na = _norm(title), _norm(artist)
-    synced_only = None
-    for h in hits:
-        if dur > 20 and (not h.get("duration") or abs(float(h["duration"]) - dur) > 3):
+    frases = None
+    # por título y artista salen versiones que la búsqueda libre no enseña, y al revés
+    for q in ({"track_name": title, "artist_name": artist}, {"q": f"{title} {artist}".strip()}):
+        if not all(q.values()):
             continue
-        ht, ha = _norm(h.get("trackName")), _norm(h.get("artistName"))
-        if not nt or not ht.startswith(nt):
-            continue
-        if na and na not in ha and ha not in na:
-            continue
-        if h.get("hasWordSync") and h.get("lyricsfile"):
+        async with s.get(SEARCH_API, params=q) as r:
+            if r.status != 200:
+                continue
+            hits = await r.json()
+        h, f = _elige_wordsync(hits, title, artist, dur, data, need_synced)
+        if h:
             return h
-        if need_synced and synced_only is None and h.get("syncedLyrics"):
-            synced_only = h
-    return synced_only
+        frases = frases or f
+    return frases
 
 
 async def fetch(media):
@@ -215,7 +253,7 @@ async def fetch(media):
                         return None
             if data and not data.get("hasWordSync") and not data.get("instrumental"):
                 try:
-                    alt = await _wordsync_alt(s, media, dur, need_synced=not data.get("syncedLyrics"))
+                    alt = await _wordsync_alt(s, media, dur, need_synced=not data.get("syncedLyrics"), data=data)
                     if alt:
                         data = alt
                 except Exception:

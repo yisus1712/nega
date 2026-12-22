@@ -37,19 +37,33 @@ ESCENAS = [
     ("cambio_sin_letra", [(0.3, "isla pasa siguiente"), (0.32, "!3")], 2.6, ["isla cerrar"], "flotante"),
     ("sacudida", [(0.3, "isla sacude")], 1.1, ["isla cerrar"], "flotante"),
     ("cambio_con_letra", [(0.3, "isla pasa anterior"), (0.32, "!2")], 2.6, ["isla cerrar", "!0"], "flotante"),
+    # letra palabra a palabra, con coros y una pausa; pasear con la rueda y saltar a una frase
+    ("palabras_cerrada", [(0.1, "isla cerrar")], 7.0, [], "flotante"),
+    ("palabras_abierta", [], 7.0, ["isla cerrar"], "flotante"),
+    ("paseo", [(0.3, "@rueda -120"), (0.6, "@rueda -120"), (0.9, "@rueda -60"), (1.0, "@rueda -60"), (2.2, "@clic 200 130")], 4.5, ["isla cerrar", "!0"], "flotante"),
 ]
-ANTES = {"cambio_cerrada": "!1", "cambio_siguiente": "!1", "cambio_anterior": "!2", "cambio_sin_letra": "!2", "sacudida": "!3", "cambio_con_letra": "!3"}
+ANTES = {"cambio_cerrada": "!1", "cambio_siguiente": "!1", "cambio_anterior": "!2", "cambio_sin_letra": "!2", "sacudida": "!3", "cambio_con_letra": "!3", "palabras_cerrada": "!4", "palabras_abierta": "!4", "paseo": "!4"}
 CANCIONES = {
     "1": ("Marea alta", "Los Faros", (214, 84, 60), 150.0, 95.0, ["Subio la marea y no te vi", "La orilla se quedo sin luz", "Y el faro preguntaba por ti", "Toda la noche"]),
     "2": ("Tren de las seis", "Nora Vidal", (52, 104, 214), 210.0, 2.0, ["Sale un tren a las seis", "Con las ventanas abiertas", "Llevame donde tu estes", "Que aqui ya no queda nadie"]),
     "3": ("Interludio en gris", "Banda sin voz", (70, 160, 96), 120.0, 1.0, []),
+    "4": ("Farolas", "Nora Vidal", (150, 60, 170), 90.0, 0.0, ["Se encienden las farolas", "Y yo sigo andando sola por la calle mayor (calle mayor)", "", "Dime que vas a volver (vuelve, vuelve)", "Antes de que salga el sol", "Dimelo otra vez", "Antes del amanecer"]),
 }
+PALABRAS = {"4"}   # con el momento de cada palabra
+
+
+def con_palabras(filas, dura=2.8):
+    """Reparte cada frase en palabras con un ritmo desigual, como cantaria alguien."""
+    v = []
+    for t, x in filas:
+        ps = x.split(); paso = dura / max(1, len(ps)); v.append([[round(t + 0.15 + n * paso + (0.12 if n % 2 else 0), 3), q] for n, q in enumerate(ps)] or None)
+    return v, [t + 3.1 for t, _ in filas]
 
 
 class Fingido(BaseHTTPRequestHandler):
     real = 8765
     puesto = {"islandMonitor": "", "timers": [], "activities": [], "agents": [], "fgBig": False, "fgWin": False, "fgFull": False,
-              "hideInFullscreen": False, "obs": {}, "appRules": [], "autoHide": False, "islandPos": "centro", "reduceMotion": False, "media": {}, "notifIsland": False}
+              "hideInFullscreen": False, "obs": {}, "appRules": [], "autoHide": False, "islandPos": "centro", "reduceMotion": False, "media": {}, "notifIsland": False, "islandOpenScale": 95}
 
     suena = None; desde = 0.0
 
@@ -63,6 +77,7 @@ class Fingido(BaseHTTPRequestHandler):
                   "position": pos + ahora - cls.desde, "posAt": ahora, "duration": dur, "hasArt": True, "artKey": 9000 + int(cls.suena)}})
         # la letra tarda un poco en llegar, como la de verdad
         d["lyricsData"] = {"loading": True} if ahora - cls.desde < 0.5 else {"key": f"{tit}|{art}", "synced": [[pos - 1 + 4 * n, x] for n, x in enumerate(frases)], "plain": "", "none": not frases}
+        if cls.suena in PALABRAS and d["lyricsData"].get("synced"): d["lyricsData"]["words"], d["lyricsData"]["ends"] = con_palabras(d["lyricsData"]["synced"])
 
     def caratula(self, k):
         import io
@@ -131,8 +146,22 @@ def main():
     p = subprocess.Popen([str(Path(o.exe).resolve()), "--ui", "--port", str(srv.server_port)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, creationflags=0x08000000)
     lineas = []
     threading.Thread(target=lambda: [lineas.append(l.decode("utf-8", "replace").strip()) for l in p.stdout], daemon=True).start()
+    def raton(que, *v):
+        """Rueda y clic por mensajes a la isla de prueba (el ratón de verdad no se mueve). Coordenadas de la isla abierta."""
+        hs = []
+        @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+        def una(h, _l):
+            pid = wt.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(pid)); n = ctypes.create_unicode_buffer(40); u.GetClassNameW(h, n, 40)
+            if pid.value == p.pid and n.value == "NegaIsla": hs.append(h)
+            return True
+        u.EnumWindows(una, 0); u.PostMessageW.argtypes = (wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+        q = wt.RECT(); u.GetClientRect(hs[0], ctypes.byref(q)); s = Fingido.puesto["islandOpenScale"] / 100 * esc
+        if que == "rueda": return u.PostMessageW(hs[0], 0x20A, (int(v[0]) & 0xFFFF) << 16, 0)
+        x, y = int(q.right / 2 + (float(v[0]) - 232) * s), int(float(v[1]) * s)
+        u.PostMessageW(hs[0], 0x201, 1, y << 16 | x); u.PostMessageW(hs[0], 0x202, 0, y << 16 | x)
     def di(t):
         if t.startswith("!"): return Fingido.pon(t[1:])
+        if t.startswith("@"): return raton(*t[1:].split())
         p.stdin.write((t + "\n").encode()); p.stdin.flush()
     def espera(s):
         fin = time.perf_counter() + s
@@ -157,7 +186,7 @@ def main():
             if solo and nom not in solo: continue
             if f != forma: di(f"isla forma {f}"); forma = f; espera(0.8)
             if nom in ANTES:
-                if Fingido.suena != ANTES[nom][1:]: di("isla canto off"); di(ANTES[nom]); espera(2.6)
+                if Fingido.suena != ANTES[nom][1:] or ANTES[nom][1:] in PALABRAS: di("isla canto off"); di(ANTES[nom]); espera(2.6)
                 if nom != "cambio_cerrada": di("isla abrir music"); espera(1.2)
             if nom.startswith("cerrar"): di("isla abrir"); espera(1.0)
             if not debajo(): print(f"{nom}: la isla de prueba no está a la vista")

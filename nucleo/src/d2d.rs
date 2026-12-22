@@ -96,6 +96,8 @@ pub struct Motor {
     trazos: RefCell<HashMap<&'static str, Option<(ID2D1PathGeometry, ID2D1StrokeStyle)>>>,
     /// Fuentes que no están instaladas en Windows (la Nunito de la isla), por nombre.
     fuentes: RefCell<HashMap<String, IDWriteFontCollection>>,
+    /// Para preparar imágenes sueltas (texto que luego se desenfoca) y los efectos de desenfoque y opacidad.
+    aparte: RefCell<Option<(ID2D1DeviceContext, ID2D1Effect, ID2D1Effect)>>,
 }
 
 thread_local! {
@@ -132,7 +134,7 @@ impl Motor {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let pincel = ctx.CreateSolidColorBrush(&Color(1.0, 1.0, 1.0, 1.0).d2d(), None)?;
-            Ok(Motor { d3d, fabrica_dxgi, ctx, dcomp, dwrite, wic, pincel, formatos: RefCell::new(HashMap::new()), imagenes: RefCell::new(HashMap::new()), medidos: RefCell::new(HashMap::new()), trazos: RefCell::new(HashMap::new()), fuentes: RefCell::new(HashMap::new()) })
+            Ok(Motor { d3d, fabrica_dxgi, ctx, dcomp, dwrite, wic, pincel, formatos: RefCell::new(HashMap::new()), imagenes: RefCell::new(HashMap::new()), medidos: RefCell::new(HashMap::new()), trazos: RefCell::new(HashMap::new()), fuentes: RefCell::new(HashMap::new()), aparte: RefCell::new(None) })
         }
     }
 }
@@ -278,6 +280,94 @@ impl Lienzo {
         }
     }
     pub fn fin_capa(&self) { unsafe { self.m.ctx.PopLayer(); } }
+
+    /// Como `capa`, pero dentro de `r` y desvaneciéndose en los dos bordes (arriba y abajo, o izquierda y derecha).
+    pub fn capa_desvanecida(&self, r: D2D_RECT_F, vertical: bool, antes: f32, despues: f32, opacidad: f32) {
+        let largo = (if vertical { r.bottom - r.top } else { r.right - r.left }).max(1.0);
+        let c = |a: f32| Color(1.0, 1.0, 1.0, a);
+        let (a, b) = ((antes / largo).clamp(0.0, 0.5), 1.0 - (despues / largo).clamp(0.0, 0.5));
+        unsafe {
+            let pincel = self.paradas(&[(0.0, c(if antes > 0.0 { 0.0 } else { 1.0 })), (a, c(1.0)), (b, c(1.0)), (1.0, c(if despues > 0.0 { 0.0 } else { 1.0 }))]).and_then(|col| {
+                let fin = if vertical { Vector2 { X: r.left, Y: r.bottom } } else { Vector2 { X: r.right, Y: r.top } };
+                let p = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: r.left, Y: r.top }, endPoint: fin };
+                self.m.ctx.CreateLinearGradientBrush(&p, None, &col).ok()?.cast::<ID2D1Brush>().ok()
+            });
+            let mut p = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: r,
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                maskTransform: Matrix3x2::identity(),
+                opacity: opacidad.clamp(0.0, 1.0),
+                opacityBrush: std::mem::ManuallyDrop::new(pincel),
+                ..Default::default()
+            };
+            self.m.ctx.PushLayer(&p, None);
+            std::mem::ManuallyDrop::drop(&mut p.opacityBrush);
+        }
+    }
+
+    /// Lo que pinte `f` sale a escala `k` desde (cx, cy), sobre lo que ya hubiera de escala y desplazamiento.
+    pub fn escalado(&self, k: f32, cx: f32, cy: f32, f: impl FnOnce()) {
+        let mut antes = Matrix3x2::identity();
+        unsafe {
+            self.m.ctx.GetTransform(&mut antes);
+            self.m.ctx.SetTransform(&(Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: cx * (1.0 - k), M32: cy * (1.0 - k) } * antes));
+        }
+        f();
+        unsafe { self.m.ctx.SetTransform(&antes); }
+    }
+
+    fn aparte(&self) -> Option<(ID2D1DeviceContext, ID2D1Effect, ID2D1Effect)> {
+        let mut a = self.m.aparte.borrow_mut();
+        if a.is_none() {
+            unsafe {
+                let c = self.m.ctx.GetDevice().ok()?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE).ok()?;
+                c.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                *a = Some((c, self.m.ctx.CreateEffect(&CLSID_D2D1GaussianBlur).ok()?, self.m.ctx.CreateEffect(&CLSID_D2D1Opacity).ok()?));
+            }
+        }
+        a.clone()
+    }
+
+    /// Textos (texto, x, y, alto, tamaño, grosor) ya pintados en una imagen, para desenfocarla sin repetir el trabajo.
+    pub fn mancha_texto(&self, fuente: &str, piezas: &[(&str, f32, f32, f32, f32, u32)], color: Color, w: f32, h: f32) -> Option<ID2D1Bitmap1> {
+        let (c, ..) = self.aparte()?;
+        let (e, ppp) = (self.escala.get(), 96.0 * self.escala.get());
+        unsafe {
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: ppp, dpiY: ppp, bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET, ..Default::default()
+            };
+            let b = c.CreateBitmap(D2D_SIZE_U { width: ((w * e).ceil() as u32).clamp(1, 4096), height: ((h * e).ceil() as u32).clamp(1, 4096) }, None, 0, &props).ok()?;
+            let pincel = c.CreateSolidColorBrush(&color.d2d(), None).ok()?;
+            c.SetTarget(&b);
+            c.SetDpi(ppp, ppp);
+            c.BeginDraw();
+            c.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+            for (t, x, y, alto, tam, peso) in piezas {
+                let Some(f) = self.formato(fuente, self.tam(fuente, *tam), *peso, Alinear::Izq) else { continue };
+                let u: Vec<u16> = t.encode_utf16().collect();
+                c.DrawText(&u, &f, &D2D_RECT_F { left: *x, top: *y, right: 4000.0, bottom: y + alto }, &pincel, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_NO_SNAP, DWRITE_MEASURING_MODE_NATURAL);
+            }
+            let ok = c.EndDraw(None, None).is_ok();
+            c.SetTarget(None);
+            ok.then_some(b)
+        }
+    }
+
+    /// Una imagen de `mancha_texto` en (x, y), desenfocada `radio` píxeles y con esa opacidad.
+    pub fn pintar_mancha(&self, b: &ID2D1Bitmap1, x: f32, y: f32, radio: f32, opacidad: f32) {
+        if opacidad <= 0.003 { return; }
+        let Some((_, borra, opaca)) = self.aparte() else { return };
+        unsafe {
+            borra.SetInput(0, b, true);
+            let _ = borra.SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &radio.max(0.0).to_ne_bytes());
+            let Ok(sale) = borra.GetOutput() else { return };
+            opaca.SetInput(0, &sale, true);
+            let _ = opaca.SetValue(D2D1_OPACITY_PROP_OPACITY.0 as u32, D2D1_PROPERTY_TYPE_FLOAT, &opacidad.clamp(0.0, 1.0).to_ne_bytes());
+            let Ok(img) = opaca.GetOutput() else { return };
+            self.m.ctx.DrawImage(&img, Some(&Vector2 { X: x, Y: y }), None, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
+        }
+    }
 
     pub fn caja(&self, r: D2D_RECT_F, radio: f32, relleno: Color) {
         if relleno.3 <= 0.0 { return; }

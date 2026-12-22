@@ -31,7 +31,9 @@ use crate::reloj::WM_FOTOGRAMA;
 
 #[path = "isla2/cancion.rs"]
 mod cancion;
-use cancion::{sin_letra, Escena, Letrero};
+mod letra;
+use cancion::{sin_letra, Escena};
+use letra::{ancho_frase, cantado, cantos, pintar_frase, Canto, Letrero};
 #[path = "isla2/archivos.rs"]
 mod archivos;
 use archivos::{Archivo, EstadoArchivos, Movil};
@@ -257,6 +259,7 @@ struct Musica {
     pos: f64, dur: f64, pos_at: f64,
     /// Línea de la letra que se está cantando (vacía si no hay letra sincronizada).
     letra: String, letra_t0: f64, letra_fin: f64,
+    letra_pal: std::sync::Arc<Vec<Canto>>, // sus palabras, con cuándo se canta cada una
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -268,14 +271,14 @@ struct Clima { icono: String, temp: f32 }
 
 /// Letra sincronizada de la canción que suena, tal como la manda el servidor en `lyricsData`.
 #[derive(Clone, Default, PartialEq)]
-struct Letras { clave: String, filas: Vec<(f64, String)>, plano: Vec<String>, sin_letra: bool }
+struct Letras { clave: String, filas: Vec<(f64, String)>, plano: Vec<String>, sin_letra: bool,
+    /// Letra «word synced»: (cuándo empieza, palabra) de cada frase, y cuándo acaba la frase. Vacías si no lo trae.
+    palabras: Vec<Vec<(f64, String)>>, fines: Vec<f64> }
 
 impl Letras {
     /// Última frase que ha empezado en `pos` (-1 si aún no ha empezado ninguna).
     /// La canción empieza con un rato sin letra: se enseñan tres puntos antes de la primera frase.
     fn con_intro(&self) -> bool { self.filas.first().map_or(false, |(t, _)| *t > 3.0) }
-    /// Fila que va arriba en la isla abierta (-1 son los puntos del principio).
-    fn fila(&self, pos: f64) -> isize { self.indice(pos).max(if self.con_intro() { -1 } else { 0 }) }
 
     fn indice(&self, pos: f64) -> isize {
         let mut i: isize = -1;
@@ -291,13 +294,16 @@ fn leer_letras(lv: &Valor, clave_media: &str) -> Option<Letras> {
     if lv.es_nulo() || lv.get("off").verdad() || lv.get("loading").bool_o(false) { return None; }
     let clave = lv.get("key").texto().to_string();
     if !clave_media.is_empty() && clave != clave_media { return None; }
-    let filas: Vec<(f64, String)> = lv.get("synced").lista().iter().filter_map(|r| {
-        let t = r.idx(0).num()?;
-        Some((t, r.idx(1).texto().trim().to_string()))
-    }).collect();
+    let (mut filas, mut palabras, mut fines) = (Vec::new(), Vec::new(), Vec::new());
+    for (k, r) in lv.get("synced").lista().iter().enumerate() {
+        let Some(t) = r.idx(0).num() else { continue };
+        filas.push((t, r.idx(1).texto().trim().to_string()));
+        palabras.push(lv.get("words").idx(k).lista().iter().filter_map(|p| Some((p.idx(0).num()?, p.idx(1).texto().to_string()))).collect::<Vec<_>>());
+        fines.push(lv.get("ends").idx(k).num().unwrap_or(0.0));
+    }
     let plano: Vec<String> = lv.get("plain").texto().lines().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
     let sin_letra = lv.get("none").bool_o(false) || (filas.is_empty() && plano.is_empty());
-    Some(Letras { clave, filas, plano, sin_letra })
+    Some(Letras { clave, filas, plano, sin_letra, palabras, fines })
 }
 
 /// La letra ya terminó (solo queda música hasta el final), como `lyricsOver` de la isla HTML.
@@ -310,7 +316,7 @@ fn letras_terminadas(l: &Letras, pos: f64) -> bool {
     if k == 0 { return false; }
     let (t0, txt) = &l.filas[k - 1];
     let palabras = txt.split_whitespace().count().max(1) as f64;
-    let fin = t0 + (palabras * 0.55).clamp(3.0, 7.0) + 1.5;
+    let fin = l.fines.get(k - 1).copied().filter(|x| *x > 0.0).unwrap_or(t0 + (palabras * 0.55).clamp(3.0, 7.0)) + 1.5;
     pos > fin
 }
 
@@ -321,6 +327,13 @@ fn letra_en(l: &Letras, pos: f64) -> Option<(String, f64, f64)> {
     let (t0, txt) = &l.filas[i as usize];
     let t1 = l.filas.get(i as usize + 1).map(|(t, _)| *t).unwrap_or(t0 + 4.5);
     Some((txt.trim().to_string(), *t0, t1))
+}
+
+/// La frase que se canta en `pos`, con sus palabras, para la isla cerrada.
+fn poner_frase(m: &mut Musica, l: &Letras, pos: f64) {
+    let Some((txt, t0, t1)) = letra_en(l, pos) else { return };
+    if !txt.is_empty() { m.letra_pal = std::sync::Arc::new(cantos(l, l.indice(pos) as usize, 0.9)); }
+    m.letra = txt; m.letra_t0 = t0; m.letra_fin = t1;
 }
 
 impl Default for Color { fn default() -> Self { Color::rgb(238, 243, 248) } }
@@ -506,7 +519,7 @@ fn leer_datos(v: &Valor) -> Datos {
             pos: m.get("position").num().unwrap_or(0.0),
             dur: m.get("duration").num().unwrap_or(0.0),
             pos_at: m.get("posAt").num().unwrap_or(0.0),
-            letra: String::new(), letra_t0: 0.0, letra_fin: 0.0,
+            letra: String::new(), letra_t0: 0.0, letra_fin: 0.0, letra_pal: Default::default(),
         })
     };
     // letra de la canción que suena (sincronizada o texto plano), solo si está encendida
@@ -1309,7 +1322,23 @@ enum Modo {
 /// Reloj local de la canción, copia de `compactPos` de la isla HTML: entre estado y estado el
 /// tiempo corre por su cuenta y solo se corrige poco a poco, sin dar saltitos hacia atrás.
 #[derive(Clone, Default)]
-struct RelojCancion { iniciado: bool, base: f64, en: Option<Instant>, ultimo: Option<f64>, prev_sonando: bool, prev_titulo: String, prev_artista: String }
+struct RelojCancion { iniciado: bool, base: f64, falta: f64, manda_hasta: Option<Instant>, en: Option<Instant>, ultimo: Option<f64>, prev_sonando: bool, prev_titulo: String, prev_artista: String }
+
+impl RelojCancion {
+    /// Dónde va la canción en ese momento.
+    fn en_marcha(&self, t: Instant, sonando: bool) -> f64 {
+        if !sonando { return self.base; }
+        let dt = self.en.map_or(0.0, |e| t.saturating_duration_since(e).as_secs_f64());
+        let ritmo = (self.falta.abs() * 0.5).clamp(0.03, 0.2);
+        self.base + dt + self.falta.signum() * (ritmo * dt).min(self.falta.abs())
+    }
+    /// Salta a `pos` ya, sin esperar a que el reproductor lo confirme.
+    fn saltar(&mut self, pos: f64) {
+        let t = crate::reloj::ahora();
+        self.base = pos; self.falta = 0.0; self.en = Some(t); self.ultimo = None; self.iniciado = true;
+        self.manda_hasta = Some(t + Duration::from_millis(1800));
+    }
+}
 
 /// Canción de prueba por stdin («isla canto Título|Artista|Frase 1|Frase 2») para ver la letra
 /// en la compacta sin depender de la música del usuario.
@@ -1326,7 +1355,7 @@ struct Isla {
     fundido: Muelle,
     cerrada: (f32, f32), // tamaño de la isla cerrada: su contenido se coloca con él mientras se abre o se cierra
     esc: Escena,      // cambio de canción, disposición y botón de la letra
-    letra_ab: Muelle, // fila de la letra que manda en la isla abierta (con decimales mientras se desliza)
+    frase_vieja: (std::sync::Arc<Vec<Canto>>, f32), // la que se acaba de cantar, mientras se va por arriba
     arriba: Muelle,   // hueco con el borde de arriba (flotante)
     orejas: Muelle,   // 1 = muesca con orejas, 0 = píldora
     forma: Forma,
@@ -1339,6 +1368,7 @@ struct Isla {
     desliz: Muelle,     // desplazamiento de la frase larga siguiendo lo que se canta
     monitor: MonitorDestino,
     prueba_cancion: Option<PruebaCancion>,
+    giro: i32,              // rueda acumulada: los paneles táctiles mandan trocitos
     abierto: bool,
     pestana: &'static str, // «music», «notifs» o «controls»: las que dibuja Rust
     ctl: Controles,
@@ -1537,12 +1567,19 @@ impl Isla {
             return;
         };
         let (sonando, pos, pos_at, _dur, titulo, artista) = m;
-        let now = Instant::now();
+        let now = crate::reloj::ahora();
         let age = if sonando && pos_at > 0.0 && self.datos.server_time > 0.0 { (self.datos.server_time - pos_at).clamp(0.0, 1.0) } else { 0.0 };
         let fresh = pos + age;
-        let pred = match self.cm.en { Some(t) => self.cm.base + now.saturating_duration_since(t).as_secs_f64(), None => fresh };
-        let same = self.cm.iniciado && sonando && self.cm.prev_sonando && self.cm.prev_titulo == titulo && self.cm.prev_artista == artista;
-        if same && (fresh - pred).abs() < 0.8 { self.cm.base = pred + (fresh - pred) * 0.15; } else { self.cm.base = fresh; self.cm.ultimo = None; }
+        let pred = if self.cm.iniciado { self.cm.en_marcha(now, self.cm.prev_sonando) } else { fresh };
+        let misma = self.cm.iniciado && self.cm.prev_titulo == titulo && self.cm.prev_artista == artista;
+        let cerca = (fresh - pred).abs() < 0.8;
+        if misma && !cerca && self.cm.manda_hasta.map_or(false, |t| now < t) {
+            // se acaba de saltar a otra frase y el reproductor aún cuenta la posición de antes
+            self.cm.base = pred; self.cm.falta = 0.0;
+        } else if misma && cerca && sonando && self.cm.prev_sonando {
+            // el error se recupera yendo un poco más rápido o más despacio, sin saltos ni parones
+            self.cm.base = pred; self.cm.falta = fresh - pred;
+        } else { self.cm.base = fresh; self.cm.falta = 0.0; self.cm.ultimo = None; }
         self.cm.en = Some(now);
         self.cm.iniciado = true;
         self.cm.prev_sonando = sonando;
@@ -1554,8 +1591,7 @@ impl Isla {
     fn pos_cancion(&mut self) -> f64 {
         let Some((sonando, base_en, dur)) = self.datos.musica.as_ref().map(|m| (m.sonando, m.pos, m.dur)) else { return 0.0 };
         let _ = base_en;
-        let now = Instant::now();
-        let mut p = self.cm.base + if sonando { self.cm.en.map(|t| now.saturating_duration_since(t).as_secs_f64()).unwrap_or(0.0) } else { 0.0 };
+        let mut p = self.cm.en_marcha(crate::reloj::ahora(), sonando);
         if sonando {
             if let Some(u) = self.cm.ultimo { if p < u && u - p < 0.8 { p = u; } }
         }
@@ -1602,6 +1638,19 @@ impl Isla {
         let clave = format!("{}|{}", m.titulo, m.artista);
         let l = self.datos.letras.as_ref().filter(|l| l.clave == clave).cloned();
         (Some(m), l, pos_musica)
+    }
+
+    fn pasear_letra(&mut self, pasos: isize) {
+        if let Some(x) = self.esc.letra.as_mut() { return x.rueda(pasos); }
+        let n = self.cancion_abierta(0.0).1.map_or(0, |x| x.plano.len());
+        self.esc.plano_desde = (self.esc.plano_desde as isize + pasos).clamp(0, n.saturating_sub(3) as isize) as usize;
+    }
+
+    /// Lleva la canción a ese segundo (clic en una frase o en la barra de progreso).
+    fn ir_a_segundo(&mut self, pos: f64) {
+        if let Some(pc) = self.prueba_cancion.as_mut() { pc.inicio = Instant::now() - Duration::from_secs_f64(pos.max(0.0)); return; }
+        self.cm.saltar(pos);
+        accion(&format!("{{\"a\":\"media\",\"v\":\"seek\",\"pos\":{pos:.3}}}"));
     }
 
     fn duracion_abierta(&self) -> f64 {
@@ -1862,7 +1911,7 @@ impl Isla {
             let pos = pc.inicio.elapsed().as_secs_f64() % pc.total.max(1.0);
             let mut m = Musica { titulo: pc.titulo.clone(), artista: pc.artista.clone(), sonando: true, ..Default::default() };
             let l = Letras { clave: format!("{}|{}", m.titulo, m.artista), filas: pc.filas.clone(), ..Default::default() };
-            if let Some((txt, t0, t1)) = letra_en(&l, pos) { m.letra = txt; m.letra_t0 = t0; m.letra_fin = t1; }
+            poner_frase(&mut m, &l, pos);
             return Modo::Musica(m);
         }
         if self.datos.musica_viva {
@@ -1873,7 +1922,7 @@ impl Isla {
                     if self.datos.titulo_cerrada {
                         if let Some(l) = &self.datos.letras {
                             if l.clave == format!("{}|{}", m.titulo, m.artista) {
-                                if let Some((txt, t0, t1)) = letra_en(l, pos) { m.letra = txt; m.letra_t0 = t0; m.letra_fin = t1; }
+                                poner_frase(&mut m, l, pos);
                             }
                         }
                     }
@@ -2000,8 +2049,9 @@ impl Isla {
         if letra_nueva != letra_vieja && !letra_nueva.is_empty() {
             self.letra_fade.fijar(0.0);
             self.letra_fade.ir_a(1.0);
-            self.letra_y.fijar(6.0);
+            self.letra_y.fijar(9.0);
             self.letra_y.ir_a(0.0);
+            self.frase_vieja = match &self.modo { Modo::Musica(x) if !x.letra.is_empty() => (x.letra_pal.clone(), self.desliz.valor()), _ => Default::default() };
             self.desliz.fijar(0.0);
         }
         self.solido.ir_a(if if self.abierto { self.pestana != "music" } else { matches!(m, Modo::Aviso { .. }) } { 1.0 } else { 0.0 });
@@ -2043,7 +2093,7 @@ impl Isla {
             && !self.arch.destella() && !self.vinilo_gira()
             && self.copiado.map_or(true, |c| c.1.elapsed() > Duration::from_millis(1100))
             && self.niveles.iter().all(|m| m.quieto_en(ahora))
-            && self.letra_fade.quieto_en(ahora) && self.letra_y.quieto_en(ahora) && self.desliz.quieto_en(ahora) && self.letra_ab.quieto_en(ahora) && self.esc.quieta())
+            && self.letra_fade.quieto_en(ahora) && self.letra_y.quieto_en(ahora) && self.desliz.quieto_en(ahora) && self.esc.quieta())
             || matches!(&self.modo, Modo::Musica(m) if m.sonando)
             || self.aviso.is_some()
     }
@@ -2145,83 +2195,6 @@ fn dibujar_boton_media(l: &Lienzo, e: Esc, r: R, tipo: &str, tam_svg: f32, color
     }
 }
 
-/// Letra sincronizada de la isla abierta, con la fila `le.fila` arriba y `op` de opacidad.
-fn pintar_letra(l: &Lienzo, e: Esc, fuente: &str, base_lyr: Color, le: &Letrero, op: f32) {
-    if op <= 0.003 { return; }
-    let s = e.s;
-    let (lt, pos, fila_ab) = (&le.letras, le.pos, le.fila);
-    let base_lyr = base_lyr.alfa(op);
-    let caja = R { x: 146.0, y: 72.0, w: 310.0, h: 201.0 };
-    let top = caja.y;
-    let fondo = top + caja.h;
-    let x_txt = 158.0;
-    let ancho_txt = 286.0;
-    let alto_fila = 22.5;
-    let fade = |yc: f32| -> f32 {
-        let a = ((yc - top) / 18.0).clamp(0.0, 1.0);
-        let b = ((fondo - yc) / 30.0).clamp(0.0, 1.0);
-        a.min(b)
-    };
-    let suelto = l.suelto.replace(true);
-    l.recortar(e.r(caja));
-    let arriba = top + (22.0f32).min(caja.h * 0.08);
-    let fin_k = lt.filas.len() as isize;
-    // desde la fila que se está yendo hasta la última que cabe; `cerca` es 1 en la que se canta
-    let mut k = (fila_ab.floor() as isize).max(if lt.con_intro() { -1 } else { 0 });
-    // todas al mismo tamaño: la frase larga se parte en renglones en vez de encogerse
-    let tam = 18.0f32;
-    let renglones = |k: isize| -> Vec<String> {
-        let raw = if k < 0 { "" } else { lt.filas[k as usize].1.trim() };
-        if raw.is_empty() || raw == "♪" { return Vec::new(); }
-        parte_renglones(raw, |x| l.medir_con(fuente, x, tam * s, 800) <= ancho_txt * s)
-    };
-    let mut y_sig = f32::NAN;
-    while k < fin_k {
-        let filas_k = renglones(k);
-        let alto_k = filas_k.len().max(1) as f32 * alto_fila + 11.0;
-        let y = if y_sig.is_nan() { arriba - (fila_ab - k as f32) * alto_k } else { y_sig };
-        y_sig = y + alto_k;
-        if y >= fondo + 12.0 { break; }
-        let dist = k as f32 - fila_ab;
-        let cerca = (1.0 - dist.abs()).clamp(0.0, 1.0);
-        let yc = y + alto_fila / 2.0;
-        let ve = if dist < 0.0 { cerca } else { cerca + (1.0 - cerca) * fade(yc) };
-        let (t0, raw) = if k < 0 { (0.0, "") } else { (lt.filas[k as usize].0, lt.filas[k as usize].1.trim()) };
-        let t1 = lt.filas.get((k + 1) as usize).map(|(t, _)| *t).unwrap_or(t0 + 4.5);
-        let lejos = 1.0 - dist.max(1.0).min(5.0) * 0.1;
-        if raw.is_empty() || raw == "♪" {
-            // pausa: tres puntos que se van llenando
-            let frac = ((pos - t0) / (t1 - t0).max(0.5)).clamp(0.0, 1.0) as f32;
-            for j in 0..3 {
-                let p = (frac * 3.0 - j as f32).clamp(0.0, 1.0) * cerca;
-                let r = 3.2 + (0.2 + 1.2 * p) * cerca;
-                l.circulo(e.x(x_txt + 6.5 + j as f32 * 16.0), e.y(y + 11.8 - 2.0 * p), r * s, base_lyr.alfa((0.22 * lejos + (0.1 + 0.68 * p) * cerca) * ve));
-            }
-        } else {
-            let palabras = raw.split_whitespace().count().max(1) as f64;
-            let sing = (t1 - t0).max(0.45).min((palabras * 0.48).max(2.6));
-            let frac = ((pos - t0) / (sing * 0.9)).clamp(0.0, 1.0) as f32;
-            let suave = 18.0 * s;
-            let anchos: Vec<f32> = filas_k.iter().map(|x| l.medir_con(fuente, x, tam * s, 800)).collect();
-            // lo cantado, repartido por los renglones según lo que mide cada uno
-            let mut va = frac * (anchos.iter().sum::<f32>() + suave);
-            for (n, x) in filas_k.iter().enumerate() {
-                let rr = rect(e.x(x_txt), e.y(y + n as f32 * alto_fila), e.l(ancho_txt), e.l(alto_fila));
-                if cerca > 0.001 {
-                    // la que se va se apaga entera; la que llega ya empieza a encenderse
-                    l.texto_barrido(fuente, x, rr, tam * s, 800, base_lyr.alfa(ve), 0.34, e.x(x_txt) + va, suave);
-                } else {
-                    l.texto_con(fuente, x, rr, tam * s, 800, base_lyr.alfa(0.34 * lejos * ve), Alinear::Izq);
-                }
-                va -= anchos[n];
-            }
-        }
-        k += 1;
-    }
-    l.suelto.set(suelto);
-    l.fin_recorte();
-}
-
 /// Dibuja la isla abierta en la pestaña de música (coordenadas ya desplazadas a `y0`).
 fn pintar_abierta(
     l: &Lienzo, d: &Datos, tinte_opt: Option<Color>, info: InfoAbierta,
@@ -2310,8 +2283,8 @@ fn pintar_abierta(
     dibujar_boton_media(l, e, movido(lay.next, 1.0), "next", pz.chico, c_chico, sobre(lay.next), m.sonando);
 
     // ---- letra ----
-    if let Some(v) = &esc.letra_sale { pintar_letra(l, e, fuente, base_lyr, v, esc.letra_se_va()); }
-    if let Some(v) = &esc.letra { pintar_letra(l, e, fuente, base_lyr, v, esc.letra_entra()); }
+    if let Some(v) = &esc.letra_sale { v.pintar(l, e, fuente, base_lyr, esc.letra_se_va()); }
+    if let Some(v) = &esc.letra { v.pintar(l, e, fuente, base_lyr, esc.letra_entra()); }
     if lay.info.sinc && esc.letra.is_none() {
         // buscando la letra de la canción nueva: tres puntos que laten en su sitio
         let t = esc.latido();
@@ -2321,12 +2294,13 @@ fn pintar_abierta(
         }
     }
     if !lay.info.sinc && lay.info.panel {
-        let lineas = sueltas(letras);
+        let lineas: Vec<String> = letras.map_or(Vec::new(), |x| x.plano.iter().skip(esc.plano_desde).take(3).cloned().collect());
+        let foco = if esc.plano_desde > 0 && lineas.len() > 2 { 1 } else { 0 };
         let x0 = 148.0;
         let w0 = 294.0;
         let mut y = 130.0f32;
         for (idx, ln) in lineas.iter().enumerate() {
-            let (alto, tam, peso, c) = if idx == 0 { (17.0, 13.0, 700, base_lyr) } else { (14.0, 11.0, 400, base_lyr.alfa(0.40)) };
+            let (alto, tam, peso, c) = if idx == foco { (17.0, 13.0, 700, base_lyr) } else { (14.0, 11.0, 400, base_lyr.alfa(0.40)) };
             l.texto_con(fuente, ln, rect(e.x(x0), e.y(y), e.l(w0), e.l(alto)), tam * s, peso, c, Alinear::Centro);
             y += alto + 4.0;
         }
@@ -2395,11 +2369,16 @@ fn pintar_abierta(
     l.fin_capa();
 }
 
+/// Grosor de la letra en la isla cerrada: Windows la pinta algo más llena que el navegador.
+const PESO_FRASE: u32 = 600;
+
 fn pintar(i: &mut Isla) {
     let pos_musica = i.pos_cancion();
     let info_ab = i.info_abierta();
     let (can_ab, let_ab, pos_ab) = i.cancion_abierta(pos_musica);
     let mut desliz_m = i.desliz;
+    let g_ab = geometria_abierta(i);
+    let raton_ab = i.raton_en.filter(|_| i.raton).map(|(x, y)| raton_a_base(x, y, g_ab.ox, g_ab.oy, g_ab.s));
     let Some(l) = i.lienzo.as_ref() else { return };
     let ahora = crate::reloj::ahora();
     let (w, h, r) = (i.ancho.valor_en(ahora), i.alto.valor_en(ahora), i.radio.valor_en(ahora));
@@ -2446,14 +2425,7 @@ fn pintar(i: &mut Isla) {
     let op = if ap > 0.001 && i.forma_cerrada == Forma::Fina { 0.0 } else { op * ((h / s - 12.0) / 12.0).clamp(0.0, 1.0) };
     let cerrada = i.cerrada;
     let moviendo = !(i.ancho.quieto_en(ahora) && i.alto.quieto_en(ahora) && i.apertura.quieto_en(ahora));
-    // la letra de la isla abierta se desliza a la fila que toca; a la primera o tras un salto, directa
-    let mut letra_ab = i.letra_ab;
-    if let Some(lt) = let_ab.as_ref() {
-        let fila = lt.fila(pos_ab) as f32;
-        if (fila - letra_ab.objetivo()).abs() > 2.5 || ap < 0.05 { letra_ab.fijar(fila); } else { letra_ab.ir_a(fila); }
-    }
-    let fila_ab = letra_ab.valor_en(ahora);
-    i.esc.avanza(l, d, can_ab.as_ref(), let_ab.as_ref(), pos_ab, fila_ab, info_ab, seek_vista, ap > 0.05 && i.pestana == "music");
+    i.esc.avanza(l, d, can_ab.as_ref(), let_ab.as_ref(), pos_ab, g_ab.s, raton_ab, info_ab, seek_vista, ap > 0.05 && i.pestana == "music");
     if let Modo::Musica(m) = &i.modo {
         let t = if !m.letra.is_empty() { m.letra.clone() } else if m.artista.is_empty() { m.titulo.clone() } else { format!("{} · {}", m.titulo, m.artista) };
         i.esc.pon_linea(t, !m.letra.is_empty());
@@ -2578,7 +2550,8 @@ fn pintar(i: &mut Isla) {
                 }
             }
             Modo::Musica(m) => {
-                let pad = 10.0 * s;
+                // la carátula deja el mismo aire que en la isla de siempre
+                let pad = if flotante { 16.0 } else { 12.0 } * s;
                 let mut x = izq + pad;
                 if !esc.arte.is_empty() {
                     let lado = if flotante { 26.0 } else { 18.0 } * s;
@@ -2605,18 +2578,19 @@ fn pintar(i: &mut Isla) {
                     if !m.letra.is_empty() {
                         // letra sincronizada: la frase que se canta; la parte ya cantada sale encendida
                         // y, si la frase no cabe, se desliza siguiendo lo que se canta (con muelle)
-                        let tw = l.medir_con(&fuente, &m.letra, 12.0 * s, 700);
+                        let (tam, peso) = (12.0 * s, PESO_FRASE);
+                        let v = m.letra_pal.as_slice();
+                        let tw = ancho_frase(l, &fuente, v, tam, peso);
                         let sigue = tw > ancho + 0.5 && ancho > 1.0;
-                        let frac = if m.letra_fin > m.letra_t0 {
-                            let palabras = m.letra.split_whitespace().count().max(1) as f64;
-                            let sing_dur = (m.letra_fin - m.letra_t0).max(0.45).min((palabras * 0.48).max(2.6));
-                            ((pos_ab - m.letra_t0) / (sing_dur * 0.9)).clamp(0.0, 1.0)
-                        } else { 0.0 };
+                        // cuánto se lleva cantado, contando lo larga que es cada palabra
+                        let (mut hecho, mut total) = (0.0f32, 0.0f32);
+                        for p in v { let n = p.t.chars().count().max(2) as f32; total += n; hecho += n * cantado(p, pos_ab); }
+                        let frac = (hecho / total.max(1.0) * 1.1).min(1.0);
                         let mut off = 0.0;
                         if sigue {
                             let end = tw - ancho + 22.0 * s;
                             let lead = ancho * 0.5;
-                            let rev = (frac as f32 / 0.82).min(1.0);
+                            let rev = (frac / 0.82).min(1.0);
                             let want = (((rev * tw - lead) / (tw - lead).max(1.0)) * end).clamp(0.0, end);
                             desliz_m.ir_a(want);
                             off = desliz_m.valor_en(ahora);
@@ -2624,20 +2598,24 @@ fn pintar(i: &mut Isla) {
                             desliz_m.ir_a(0.0);
                         }
                         let (vieja, entra) = esc.linea_vieja(22.0 * s);
-                        let recorta = sigue || vieja.is_some();
-                        if recorta { l.recortar(rect(x, 0.0, ancho, h)); }
-                        let bx = x - off;
-                        let w_txt = if sigue { tw + 16.0 * s } else { ancho };
-                        let suave = 12.0 * s;
+                        // los bordes se difuminan: una frase que se desplaza no se ve cortada en seco
+                        let borde = (off / (8.0 * s)).clamp(0.0, 1.0) * 22.0 * s;
+                        l.capa_desvanecida(rect(x, 0.0, ancho, h), false, borde, if sigue { 20.0 } else { 9.0 } * s, 1.0);
                         l.suelto.set(true);
-                        if let Some((t, dx, a, letra)) = vieja { l.texto_con(&fuente, t, rect(x + dx, 0.0, ancho, h), 12.0 * s, if letra { 700 } else { 400 }, texto.alfa(op * 0.92 * a), Alinear::Izq); }
-                        l.texto_barrido(&fuente, &m.letra, rect(bx, letra_dy, w_txt, h), 12.0 * s, 700, texto.alfa(op * letra_fade * entra), 0.42, bx + frac as f32 * (tw + suave), suave);
+                        if let Some((t, dx, a, letra)) = vieja { l.texto_con(&fuente, t, rect(x + dx, 0.0, ancho, h), tam, if letra { peso } else { 400 }, texto.alfa(op * 0.92 * a), Alinear::Izq); }
+                        else if letra_fade < 0.6 {
+                            // la frase anterior sube y se va mientras entra la nueva desde abajo
+                            let q = letra_fade / 0.6;
+                            pintar_frase(l, &fuente, &i.frase_vieja.0, f64::MAX, x - i.frase_vieja.1, -9.0 * q, h, tam, peso, texto.alfa(op * (1.0 - q)), 0.42);
+                        }
+                        let llega = ((letra_fade - 0.15) / 0.85).clamp(0.0, 1.0);
+                        pintar_frase(l, &fuente, v, pos_ab, x - off, letra_dy, h, tam, peso, texto.alfa(op * llega * entra), 0.42);
                         l.suelto.set(moviendo);
-                        if recorta { l.fin_recorte(); }
+                        l.fin_capa();
                     } else {
                         l.recortar(rect(x - 2.0 * s, 0.0, ancho + 4.0 * s, h));
                         esc.pintar_linea(l, 22.0 * s, |t, dx, a, letra| {
-                            l.texto_con(&fuente, t, rect(x + dx, 0.0, ancho, h), 12.0 * s, if letra { 700 } else { 400 }, texto.alfa(op * 0.92 * a), Alinear::Izq);
+                            l.texto_con(&fuente, t, rect(x + dx, 0.0, ancho, h), 12.0 * s, if letra { PESO_FRASE } else { 400 }, texto.alfa(op * 0.92 * a), Alinear::Izq);
                         });
                         l.fin_recorte();
                     }
@@ -2753,7 +2731,6 @@ fn pintar(i: &mut Isla) {
         if velo < 0.999 { l.fin_capa(); }
     });
     i.desliz = desliz_m;
-    i.letra_ab = letra_ab;
 }
 
 pub(crate) fn escala_en(x: i32, y: i32) -> f32 {
@@ -3002,6 +2979,13 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 } else if i.abierto && i.pestana == "remind" && i.raton_en.map_or(false, |(x, y)| { let g = geometria_abierta(i); let p = raton_a_base(x, y, g.ox, g.oy, g.s); RE_MINUTOS.contiene(p.0, p.1) }) {
                     i.mover_minutos(if ((w.0 >> 16) as i16) > 0 { 1.0 } else { -1.0 });
                     despertar(h);
+                } else if i.abierto && i.pestana == "music" {
+                    // la rueda pasea por la letra, en cualquier punto de la isla menos el volumen
+                    i.giro += ((w.0 >> 16) as i16) as i32;
+                    let pasos = i.giro / 120;
+                    i.giro -= pasos * 120;
+                    let pasos = if i.datos.rueda_al_reves { pasos } else { -pasos } as isize;
+                    if pasos != 0 { i.pasear_letra(pasos); despertar(h); }
                 } else if i.abierto && i.tope() > 0.0 {
                     let paso = ((w.0 >> 16) as i16) as f32 / 120.0 * AV_PASO * 1.5;
                     i.desp.ir_a((i.desp.objetivo() - paso).clamp(0.0, i.tope()));
@@ -3035,6 +3019,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     let _ = KillTimer(Some(h), TEMPORIZADOR + 3);
                 }
                 i.raton_en = Some((x, y));
+                if let Some(x) = i.esc.letra.as_mut() { x.sigue_paseo(); }
                 i.brillo.ir_a(1.0);
                 if i.abierto && w.0 & 1 != 0 {
                     let g = geometria_abierta(i);
@@ -3088,7 +3073,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                                 let frac = i.seek_vista.unwrap_or_else(|| ((bx - lay.seek.x) / lay.seek.w).clamp(0.0, 1.0)).clamp(0.0, 1.0);
                                 i.seek_vista = Some(frac);
                                 let pos = frac as f64 * i.duracion_abierta();
-                                accion(&format!("{{\"a\":\"media\",\"v\":\"seek\",\"pos\":{pos:.3}}}"));
+                                i.ir_a_segundo(pos);
                             }
                             Arrastre::Vol => {
                                 let v = i.vol_vista.unwrap_or(i.datos.volumen).clamp(0.0, 100.0);
@@ -3216,6 +3201,10 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                             despertar(h);
                             return Some(LRESULT(0));
                         }
+                        if lay.info.sinc {
+                            // clic en una frase: la canción sigue desde ahí
+                            if let Some(t) = i.esc.letra.as_mut().and_then(|x| x.clic(bx, by)) { i.ir_a_segundo(t); i.actualizar(h); }
+                        }
                     }
                     return Some(LRESULT(0));
                 }
@@ -3326,6 +3315,12 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         "sacude" => { i.esc.sacudir(); despertar(h); }
                         "pasa siguiente" => { i.esc.pulsa(1.0); despertar(h); }
                         "pasa anterior" => { i.esc.pulsa(-1.0); despertar(h); }
+                        o if o.starts_with("rueda ") => { i.pasear_letra(o[6..].trim().parse().unwrap_or(1)); despertar(h); }
+                        o if o.starts_with("frase ") => {
+                            // pruebas: clic en ese punto de la letra («isla frase x y»)
+                            let v: Vec<f32> = o[6..].split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                            if let [x, y] = v[..] { if let Some(t) = i.esc.letra.as_mut().and_then(|q| q.clic(x, y)) { println!("frase {t:.2}"); i.ir_a_segundo(t); i.actualizar(h); } }
+                        }
                         "gpu" => { crate::d2d::GRAFICA_PERDIDA.store(true, std::sync::atomic::Ordering::Relaxed); despertar(h); }
                         o if o.starts_with("canto ") => {
                             // pruebas: «isla canto Título|Artista|Frase 1|Frase 2» («-» = sin letra) o «isla canto off»
@@ -3395,9 +3390,9 @@ pub fn crear(puerto: u16) {
             lienzo, escala_pantalla: sp, datos, modo,
             ancho: Muelle::suave(w0 * 0.9), alto: Muelle::suave(h0 * 0.9), radio: Muelle::suave(r0 * 0.9), fundido: Muelle::new(1.0, 260.0, 1.0),
             arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, vivo_prueba: None,
-            cerrada: (0.0, 0.0), esc: Escena::default(), letra_ab: Muelle::new(0.0, 120.0, 1.0),
+            cerrada: (0.0, 0.0), esc: Escena::default(), frase_vieja: Default::default(),
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
-            abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
+            giro: 0, abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
             tonos: HashMap::new(), arch: EstadoArchivos::default(), wid: EstadoW::default(), lla: EstadoL::default(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), viaje: 0.0, forma_cerrada: Forma::Flotante, desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, aviso_de: None, silenciadas: HashMap::new(), ultimos: HashMap::new(), rafaga: 0, en_gota: false, velo: Muelle::new(1.0, 260.0, 1.0), bot_fade: Muelle::new(0.0, 160.0, 1.0), vistos: HashSet::new(), mic_antes: None, bat_antes: None, evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));

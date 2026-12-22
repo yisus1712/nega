@@ -45,9 +45,6 @@ impl Piezas {
     }
 }
 
-/// Una letra tal como se estaba enseñando.
-pub(super) struct Letrero { pub letras: Letras, pub pos: f64, pub fila: f32 }
-
 pub(super) struct Escena {
     m: Option<Musica>,
     sale: Option<Musica>,
@@ -76,6 +73,7 @@ pub(super) struct Escena {
     aa: Muelle,
     sacude: Option<Instant>,
     pub aa_pedido: Option<Instant>,
+    pub plano_desde: usize,    // primera línea a la vista de una letra sin tiempos (rueda)
     empuje: Muelle,            // empujoncito del botón pulsado
     pub info: InfoAbierta,     // última disposición con la letra ya resuelta
 }
@@ -87,7 +85,7 @@ impl Default for Escena {
             m: None, sale: None, linea: Default::default(), linea_sale: Default::default(), dir: 1.0, dir_en: None, cambio: uno(95.0), cambio_en: None, arte: String::new(), arte_sale: String::new(),
             arte_m: Muelle::new(1.0, 95.0, 0.86), clave_lay: None, lay_a: None, lay_de: None, lay_m: Muelle::new(1.0, 230.0, 0.9), letra: None, letra_sale: None,
             letra_in: uno(60.0), letra_out: Muelle::new(0.0, 200.0, 1.0), frac: 0.0, salto: Muelle::new(0.0, 60.0, 1.0), arrastre_en: None,
-            tinte_de: TINTE_DEFECTO, tinte_m: uno(28.0), aa: Muelle::new(0.0, 220.0, 1.0), sacude: None, aa_pedido: None,
+            tinte_de: TINTE_DEFECTO, tinte_m: uno(28.0), aa: Muelle::new(0.0, 220.0, 1.0), sacude: None, aa_pedido: None, plano_desde: 0,
             empuje: Muelle::new(0.0, 320.0, 0.5), info: InfoAbierta::default(),
         }
     }
@@ -125,17 +123,19 @@ impl Escena {
         [&self.cambio, &self.arte_m, &self.lay_m, &self.letra_in, &self.letra_out, &self.salto, &self.tinte_m, &self.aa, &self.empuje].iter().all(|m| m.quieto())
             && self.sacude.map_or(true, |t| t.elapsed().as_secs_f32() > SACUDIDA)
             && !(self.falta_arte() && self.esperando())
+            && self.letra.as_ref().map_or(true, |x| x.quieta())
     }
     fn falta_arte(&self) -> bool { self.m.as_ref().map_or(false, |m| m.arte != self.arte) }
 
     /// Pone al día qué entra y qué sale. Se llama una vez por fotograma, antes de pintar.
-    pub fn avanza(&mut self, l: &Lienzo, d: &Datos, can: Option<&Musica>, letras: Option<&Letras>, pos: f64, fila: f32, info: InfoAbierta, seek: Option<f32>, abierta: bool) {
+    pub fn avanza(&mut self, l: &Lienzo, d: &Datos, can: Option<&Musica>, letras: Option<&Letras>, pos: f64, s: f32, raton: Option<(f32, f32)>, info: InfoAbierta, seek: Option<f32>, abierta: bool) {
         // canción
         match (can, self.m.as_ref()) {
             (Some(n), Some(v)) if !misma(n, v) => {
                 // el título y el artista a veces llegan en dos veces: no se empieza otra vez
                 if self.cambio.valor() > 0.5 || self.cambio.objetivo() < 0.5 { self.sale = self.m.take(); self.linea_sale = self.linea.clone(); self.cambio.fijar(0.0); self.cambio.ir_a(1.0); }
                 self.cambio_en = Some(Instant::now());
+                self.plano_desde = 0;
                 if self.dir_en.take().map_or(true, |t| t.elapsed() > Duration::from_secs(4)) { self.dir = 1.0; }
             }
             _ => {}
@@ -170,15 +170,15 @@ impl Escena {
 
         // letra sincronizada: la que se va se apaga y la que llega se enciende
         let nueva = letras.filter(|x| lay.info.sinc && !x.filas.is_empty());
-        let cambia = match (&self.letra, nueva) { (Some(v), Some(n)) => v.letras.clave != n.clave, (None, None) => false, _ => true };
+        let cambia = match (&self.letra, nueva) { (Some(v), Some(n)) => v.letras.clave != n.clave || v.letras.filas != n.filas, (None, None) => false, _ => true };
         if cambia {
             if let Some(v) = self.letra.take() { self.letra_sale = Some(v); self.letra_out.fijar(1.0); self.letra_out.ir_a(0.0); }
             if let Some(n) = nueva {
-                self.letra = Some(Letrero { letras: n.clone(), pos, fila });
+                self.letra = Some(Letrero::nuevo(n.clone()));
                 if abierta { self.letra_in.fijar(0.0); self.letra_in.ir_a(1.0); } else { self.letra_in.fijar(1.0); }
             }
         }
-        if let Some(v) = self.letra.as_mut() { v.pos = pos; v.fila = fila; }
+        if let Some(v) = self.letra.as_mut() { v.avanza(l, &d.fuente, s, pos, abierta, raton); }
         if self.letra_out.quieto() { self.letra_sale = None; }
 
         // barra de progreso: si la posición da un salto, el tirador viaja hasta allí

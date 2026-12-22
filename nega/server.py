@@ -1058,7 +1058,7 @@ class Server:
                                   "trayUnpinned": cfg.get("tray_unpinned", []),
                                   "dockBadges": cfg.get("dock_badges", True),
                                   "theme": cfg.get("theme", "negro"),
-                                  "font": cfg.get("font", "segoe"),
+                                  "font": cfg.get("font", "instrument"),
                                   "media": self.state.get("media"),
                                   "net": await asyncio.get_running_loop().run_in_executor(None, taskbar.net_label)}
         self._dock_cache = (time.time() + 0.4, _ck, out)
@@ -2093,7 +2093,7 @@ class Server:
             "wol": wol_info,
             "activities": self.state.get("activities", []),
             **await self._local_fg_state(req),
-            "font": cfg.get("font", "segoe"), "topGap": cfg.get("top_gap", 6), "clock24": cfg.get("clock", "sistema"),
+            "font": cfg.get("font", "instrument"), "topGap": cfg.get("top_gap", 6), "clock24": cfg.get("clock", "sistema"),
             "note": cfg.get("note", ""), "liveMusic": cfg.get("live_music", True),
             "liveDownloads": cfg.get("live_downloads", True), "liveAgents": cfg.get("live_agents", True),
             "slimWhenMax": cfg.get("slim_when_max", True), "startMenu": cfg.get("start_menu", "nega"),
@@ -3141,7 +3141,7 @@ class Server:
             "island_monitor": cfg.get("island_monitor", "primary"),
             "theme": cfg.get("theme", "negro"),
             "accent": cfg.get("accent", "#eef3f8"),
-            "font": cfg.get("font", "segoe"),
+            "font": cfg.get("font", "instrument"),
             "clock": cfg.get("clock", "sistema"),
             "start_menu": cfg.get("start_menu", "nega"),
             "liquid_glass": cfg.get("liquid_glass", True),

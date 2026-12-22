@@ -145,7 +145,7 @@ DEFAULTS = {
     "dock_previews": True,
     "dock_media": True,
     "dock_media_style": "portada",
-    "font": "nunito",
+    "font": "instrument",
     "dock_badges": True,
     "accent": "#eef3f8",
     "liquid_glass": True,
@@ -361,6 +361,11 @@ class Store:
                 if k in raw and raw[k] == old:
                     self.config[k] = json.loads(json.dumps(DEFAULTS[k]))
         self.config["defaults_1_3_8_migrated"] = True
+        # La tipografía nueva se enseña a todos una vez: quien seguía con la de serie anterior pasa
+        # a ella; quien eligió otra la conserva, y después cada uno la cambia en Ajustes.
+        if raw and not raw.get("font_4_0_migrated") and raw.get("font") == "nunito":
+            self.config["font"] = DEFAULTS["font"]
+        self.config["font_4_0_migrated"] = True
         # El emparejamiento pasa a ser permanente por defecto. Se corrige una vez
         # incluso si la config ya estaba en el esquema 2 con 7 días.
         if not raw.get("pairing_forever_migrated"):

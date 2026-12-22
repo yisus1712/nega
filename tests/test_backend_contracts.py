@@ -179,6 +179,7 @@ class BackendLogicTests(unittest.TestCase):
                 "config_schema": store.CONFIG_SCHEMA,
                 "lyrics": False, "dock_style": "isla",      # valores de serie antiguos: se actualizan
                 "accent": "#ff0000", "island_scale": 120,   # personalizados: se respetan
+                "font": "nunito",
                 "received_dir": str(tp / "Recibidos"), "shelf_dir": str(tp / "Estante"),
             }), encoding="utf-8")
             with patch.object(store, "APPDATA", tp),                  patch.object(store, "CONFIG_FILE", cfg_p),                  patch.object(store, "DEVICES_FILE", tp / "devices.json"):
@@ -188,10 +189,13 @@ class BackendLogicTests(unittest.TestCase):
                 self.assertEqual(st1.config["accent"], "#ff0000")
                 self.assertEqual(st1.config["island_scale"], 120)
                 # el usuario vuelve a elegir el valor antiguo: ya no se le cambia nunca más
+                self.assertEqual(st1.config["font"], "instrument")   # la tipografía nueva, una sola vez
                 st1.config["lyrics"] = False
+                st1.config["font"] = "nunito"
                 st1.save_config()
                 st2 = store.Store()
                 self.assertFalse(st2.config["lyrics"])
+                self.assertEqual(st2.config["font"], "nunito")
         # instalación nueva: la configuración de serie nueva
         self.assertEqual(store.DEFAULTS["dock_style"], "muesca")
         self.assertEqual(store.DEFAULTS["accent"], "#eef3f8")
