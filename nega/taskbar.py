@@ -1094,6 +1094,51 @@ def release_workareas(notify=False, force=False):
         changed = True
     if changed:
         _wa["last"] = now
+    if not notify and (changed or force):
+        try:
+            refit_maximized()
+        except Exception as e:
+            _log(f"refit_maximized {e!r}")
+
+
+def _falta_abajo(win, mon):
+    """Píxeles que le faltan por abajo a una ventana maximizada para llenar su monitor (0 = nada).
+
+    Solo cuenta el hueco típico de la barra de Windows: si no toca los otros tres bordes, es que
+    la app limita su propio tamaño y no hay que tocarla."""
+    if win[0] > mon[0] or win[1] > mon[1] or win[2] < mon[2]:
+        return 0
+    falta = mon[3] - win[3]
+    return falta if 16 <= falta <= 160 else 0
+
+
+def refit_maximized():
+    """Estira las ventanas que ya estaban maximizadas cuando se liberó el hueco de la barra.
+
+    Al encender el PC, lo que se abre antes que Nega se maximiza dejando sitio a la barra de
+    Windows, y como el cambio de área se hace sin avisar, se quedaba una franja vacía abajo."""
+    mons = [r for r, _w, _p in _monitors()]
+    pend = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def cada(h, _l):
+        if u32.IsWindowVisible(h) and u32.IsZoomed(h) and not u32.IsIconic(h):
+            pend.append(h)
+        return True
+
+    u32.EnumWindows(cada, 0)
+    for h in pend:
+        rc = wt.RECT()
+        if not u32.GetWindowRect(h, ctypes.byref(rc)):
+            continue
+        cx, cy = (rc.left + rc.right) // 2, (rc.top + rc.bottom) // 2
+        mon = next((m for m in mons if m[0] <= cx < m[2] and m[1] <= cy < m[3]), None)
+        if not mon or not _falta_abajo((rc.left, rc.top, rc.right, rc.bottom), mon):
+            continue
+        borde = max(0, mon[0] - rc.left)  # el marco invisible que Windows deja fuera de la pantalla
+        # sin mover, sin cambiar el orden, sin activar y sin esperar a la app
+        u32.SetWindowPos(h, None, 0, 0, rc.right - rc.left, mon[3] + borde - rc.top, 0x0002 | 0x0004 | 0x0010 | 0x4000)
+        _log(f"refit_maximized hwnd={int(h)} abajo {rc.bottom} -> {mon[3] + borde}")
 
 
 def _overflow_hwnd():

@@ -42,6 +42,13 @@ class BackendLogicTests(unittest.TestCase):
             ).strip()
             self.assertEqual(Path(out), target)
 
+    def test_maximized_window_gap_from_windows_taskbar(self):
+        mon = (0, 0, 1920, 1080)
+        self.assertEqual(taskbar._falta_abajo((-8, -8, 1928, 1040), mon), 40)
+        self.assertEqual(taskbar._falta_abajo((-8, -8, 1928, 1088), mon), 0)
+        self.assertEqual(taskbar._falta_abajo((200, 0, 1920, 1040), mon), 0)
+        self.assertEqual(taskbar._falta_abajo((-8, -8, 1928, 700), mon), 0)
+
     def test_taskbar_trace_is_off_by_default(self):
         taskbar.set_trace(False)
         self.assertFalse(taskbar._trace_on())
