@@ -345,7 +345,7 @@ fn guardar_notas(s: &str) {
     let _ = std::fs::write(ruta, s);
 }
 
-fn leer_portapapeles() -> String {
+pub(crate) fn leer_portapapeles() -> String {
     unsafe {
         if OpenClipboard(0) == 0 { return String::new(); }
         let h = GetClipboardData(CF_UNICODETEXT);

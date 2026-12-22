@@ -21,7 +21,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::d2d::{rect, Alinear, Color, Lienzo};
@@ -182,6 +182,11 @@ struct Datos {
     mudo: bool, mic_mudo: bool, salida: String,
     temporizador_id: String, min_enfoque: f64, rueda_al_reves: bool,
     accesos: Vec<Acceso>,
+    recordatorios: Vec<(String, String, f64)>, // id (ya en JSON), texto, cuándo
+    min_descanso: f64,
+    clips_lista: bool,
+    fragmentos: Vec<(String, String)>,
+    clips: Option<Vec<Clip>>, // solo con la pestaña del portapapeles abierta
     tareas: Vec<Tarea>,
     fichas: Vec<(String, String, String, String)>, // id, título, valor, estado (ok, warn, err)
     obs: Option<ObsBarra>,
@@ -505,6 +510,11 @@ fn leer_datos(v: &Valor) -> Datos {
         temporizador_id: match v.get("timers").idx(0).get("id") { Valor::Num(x) => format!("{x}"), Valor::Nulo => String::new(), o => format!("\"{}\"", escapar_json(o.texto())) },
         min_enfoque: v.get("focusMin").num().unwrap_or(25.0),
         rueda_al_reves: v.get("invertScroll").bool_o(false),
+        recordatorios: v.get("timers").lista().iter().map(|t| (match t.get("id") { Valor::Num(x) => format!("{x}"), o => format!("\"{}\"", escapar_json(o.texto())) }, t.get("text").texto().to_string(), t.get("at").num().unwrap_or(0.0))).collect(),
+        min_descanso: v.get("breakMin").num().unwrap_or(5.0),
+        clips_lista: v.get("clipLayout").texto() == "lista",
+        fragmentos: v.get("clipSnippets").lista().iter().map(|x| (x.get("title").texto().to_string(), x.get("text").texto().to_string())).collect(),
+        clips: None,
         accesos: (0..6).map(|k| leer_acceso(v.get("launcherSlots").idx(k), k)).collect(),
         tareas: v.get("activities").lista().iter().take(40).map(|a| Tarea {
             titulo: a.get("title").texto().into(), app: a.get("app").texto().into(), estado: a.get("status").texto().into(),
@@ -886,6 +896,226 @@ fn pulgar(l: &Lienzo, e: Esc, texto: Color, y0: f32, alto: f32, tope: f32, desp:
     l.caja(e.r(R { x: 455.0, y: y0 + (alto - 6.0 - hb) * (desp / tope).clamp(0.0, 1.0), w: 3.0, h: hb }), 1.5 * e.s, texto.alfa(0.28));
 }
 
+// ---- escribir dentro de la isla ----
+/// Casilla de texto de una línea. Solo hay una a la vez (la de la pestaña abierta).
+#[derive(Default)]
+struct Campo { texto: Vec<char>, pos: usize, activo: bool, alto: Option<u16> }
+impl Campo {
+    fn valor(&self) -> String { self.texto.iter().collect() }
+    fn mete(&mut self, t: &str) {
+        for c in t.chars().map(|c| if c == '\n' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control()) {
+            if self.texto.len() >= 300 { break; }
+            self.texto.insert(self.pos, c);
+            self.pos += 1;
+        }
+    }
+    /// Una unidad UTF-16 de WM_CHAR; los emojis llegan en dos mitades.
+    fn letra(&mut self, u: u16) {
+        if (0xD800..0xDC00).contains(&u) { self.alto = Some(u); return; }
+        let par: Vec<u16> = self.alto.take().into_iter().chain([u]).collect();
+        self.mete(&String::from_utf16_lossy(&par));
+    }
+    /// Principio de la palabra que hay a la izquierda del cursor.
+    fn palabra(&self) -> usize {
+        let mut p = self.pos;
+        while p > 0 && self.texto[p - 1] == ' ' { p -= 1; }
+        while p > 0 && self.texto[p - 1] != ' ' { p -= 1; }
+        p
+    }
+    fn tecla(&mut self, vk: u16, ctrl: bool) {
+        match vk {
+            0x08 => { let p = if ctrl { self.palabra() } else { self.pos.saturating_sub(1) }; self.texto.drain(p..self.pos); self.pos = p; }
+            0x2E => if self.pos < self.texto.len() { self.texto.remove(self.pos); },
+            0x25 => self.pos = if ctrl { self.palabra() } else { self.pos.saturating_sub(1) },
+            0x27 => self.pos = (self.pos + 1).min(self.texto.len()),
+            0x24 => self.pos = 0,
+            0x23 => self.pos = self.texto.len(),
+            _ => {}
+        }
+    }
+    fn vacia(&mut self) { self.texto.clear(); self.pos = 0; }
+}
+fn pintar_campo(l: &Lienzo, d: &Datos, e: Esc, r: R, c: &Campo, pista: &str, encima: bool) {
+    let (fuente, s) = (d.fuente.as_str(), e.s);
+    l.caja(e.r(r), 10.0 * s, d.texto.alfa(if c.activo { 0.12 } else if encima { 0.10 } else { 0.07 }));
+    if c.activo { l.borde(e.r(r), 10.0 * s, d.acento.alfa(0.7), 1.2 * s); }
+    let (x, ancho, tam) = (e.x(r.x + 11.0), e.l(r.w - 22.0), 12.5 * s);
+    if c.texto.is_empty() { l.texto_con(fuente, pista, rect(x, e.y(r.y), ancho, e.h(r.h)), tam, 400, d.apagado, Alinear::Izq); }
+    // si no cabe, se desplaza para que el cursor quede siempre a la vista
+    let hasta: String = c.texto[..c.pos].iter().collect();
+    let cur = l.medir_con(fuente, &hasta, tam, 400);
+    let corre = (cur - ancho).max(0.0);
+    l.recortar(rect(x - 1.0, e.y(r.y), ancho + 3.0, e.h(r.h)));
+    let t = c.valor();
+    l.texto_con(fuente, &t, rect(x - corre, e.y(r.y), l.medir_con(fuente, &t, tam, 400) + 20.0, e.h(r.h)), tam, 400, d.texto, Alinear::Izq);
+    if c.activo { l.caja(rect(x - corre + cur, e.y(r.y + r.h / 2.0 - 8.0), 1.4 * s, 16.0 * s), 0.7 * s, d.acento); }
+    l.fin_recorte();
+}
+
+// ---- pestaña de recordatorios ----
+const RE_ALTO: f32 = 206.0;
+const RE_CAMPO: R = R { x: 14.0, y: 44.0, w: 214.0, h: 32.0 };
+const RE_RAPIDOS: [(&str, f64); 5] = [("5 min", 5.0), ("10 min", 10.0), ("15 min", 15.0), ("30 min", 30.0), ("1 h", 60.0)];
+fn re_rapido(k: usize) -> R { R { x: 14.0 + (k % 3) as f32 * 72.67, y: 84.0 + (k / 3) as f32 * 32.0, w: 68.67, h: 27.0 } }
+const RE_MENOS: R = R { x: 14.0, y: 154.0, w: 30.0, h: 34.0 };
+const RE_MAS: R = R { x: 98.0, y: 154.0, w: 30.0, h: 34.0 };
+const RE_MINUTOS: R = R { x: 14.0, y: 154.0, w: 114.0, h: 34.0 };
+const RE_EMPEZAR: R = R { x: 134.0, y: 154.0, w: 94.0, h: 34.0 };
+const RE_PASO: f32 = 48.0;
+const RE_VISTAS: usize = 3;
+fn re_fila(k: usize, desp: f32) -> R { R { x: 240.0, y: 44.0 + k as f32 * RE_PASO - desp, w: 210.0, h: 42.0 } }
+fn re_quitar(k: usize, desp: f32) -> R { let f = re_fila(k, desp); R { x: f.x + f.w - 30.0, y: f.y + 9.0, w: 24.0, h: 24.0 } }
+
+fn pintar_recordatorios(l: &Lienzo, d: &Datos, campo: &Campo, minutos: f64, e: Esc, rb: Option<(f32, f32)>, desp: f32, entra: f32) {
+    let (fuente, s, texto, apagado, acento) = (d.fuente.as_str(), e.s, d.texto, d.apagado, d.acento);
+    let sobre = |r: R| rb.map_or(false, |(x, y)| r.contiene(x, y));
+    pintar_campo(l, d, e, RE_CAMPO, campo, "¿Qué te recuerdo? (opcional)", sobre(RE_CAMPO));
+    let enfoque = format!("Enfoque {}", d.min_enfoque);
+    for k in 0..6 {
+        let b = re_rapido(k);
+        let t = RE_RAPIDOS.get(k).map(|x| x.0).unwrap_or(&enfoque);
+        l.caja(e.r(b), 9.0 * s, if k == 5 { acento.alfa(if sobre(b) { 0.30 } else { 0.18 }) } else { texto.alfa(if sobre(b) { 0.14 } else { 0.07 }) });
+        l.texto_con(fuente, t, e.r(b), 11.0 * s, 500, if k == 5 { acento } else { texto }, Alinear::Centro);
+    }
+    l.caja(e.r(RE_MINUTOS), 11.0 * s, texto.alfa(0.07));
+    for (b, g) in [(RE_MENOS, '\u{E738}'), (RE_MAS, '\u{E710}')] {
+        if sobre(b) { l.caja(e.r(b), 11.0 * s, texto.alfa(0.10)); }
+        l.simbolo(g, e.r(b), 10.5 * s, texto.alfa(if sobre(b) { 1.0 } else { 0.7 }));
+    }
+    l.texto_con(fuente, &format!("{minutos} min"), e.r(RE_MINUTOS), 12.5 * s, 600, texto, Alinear::Centro);
+    l.caja(e.r(RE_EMPEZAR), 11.0 * s, acento.alfa(if sobre(RE_EMPEZAR) { 1.0 } else { 0.88 }));
+    l.texto_con(fuente, "Empezar", e.r(RE_EMPEZAR), 12.5 * s, 700, Color::rgb(0x06, 0x24, 0x17), Alinear::Centro);
+    let n = d.recordatorios.len();
+    if n == 0 {
+        l.simbolo('\u{E823}', rect(e.x(332.0), e.y(74.0), e.l(26.0), e.l(26.0)), 20.0 * s, texto.alfa(0.6));
+        l.texto_con(fuente, "Sin recordatorios", rect(e.x(240.0), e.y(106.0), e.l(210.0), e.l(20.0)), 13.0 * s, 700, texto, Alinear::Centro);
+        l.texto_con(fuente, "Te aviso aquí y en el móvil.", rect(e.x(240.0), e.y(126.0), e.l(210.0), e.l(18.0)), 11.0 * s, 400, apagado, Alinear::Centro);
+        return;
+    }
+    let alto = RE_VISTAS as f32 * RE_PASO;
+    l.recortar(rect(e.x(236.0), e.y(44.0), e.l(218.0), e.l(alto)));
+    let ahora = ahora_unix();
+    for (k, (_, t, at)) in d.recordatorios.iter().enumerate() {
+        let b = re_fila(k, desp);
+        if b.y > 44.0 + alto || b.y + b.h < 44.0 { continue; }
+        let q = (entra * 1.6 - k as f32 * 0.15).clamp(0.0, 1.0);
+        l.caja(e.r(b), 13.0 * s, texto.alfa(0.05 * q));
+        l.texto_con(fuente, &dura(at - ahora), rect(e.x(b.x + 11.0), e.y(b.y), e.l(62.0), e.h(b.h)), 14.0 * s, 700, acento.alfa(q), Alinear::Izq);
+        l.texto_con(fuente, t, rect(e.x(b.x + 74.0), e.y(b.y), e.l(b.w - 108.0), e.h(b.h)), 12.0 * s, 400, texto.alfa(q), Alinear::Izq);
+        let x = re_quitar(k, desp);
+        if sobre(x) { l.caja(e.r(x), 8.0 * s, texto.alfa(0.12)); }
+        l.simbolo('\u{E711}', e.r(x), 9.5 * s, texto.alfa(if sobre(x) { 1.0 } else { 0.5 } * q));
+    }
+    l.fin_recorte();
+    pulgar(l, e, texto, 44.0, alto, n.saturating_sub(RE_VISTAS) as f32 * RE_PASO, desp);
+}
+
+// ---- pestaña del portapapeles ----
+#[derive(Clone, Default, PartialEq, Debug)]
+struct Clip { id: i64, tipo: &'static str, texto: String, rutas: Vec<String>, hora: f64, fijado: bool }
+/// La ventana lo tiene levantado mientras la pestaña del portapapeles está abierta.
+static CLIPS_ABIERTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn leer_clips(v: &Valor) -> Vec<Clip> {
+    v.lista().iter().map(|c| {
+        let val = c.get("value");
+        let (tipo, texto) = match c.get("type").texto() {
+            "files" => ("files", val.lista().iter().map(|f| f.get("name").texto()).collect::<Vec<_>>().join(", ")),
+            "image" => { let n = |k: &str| val.get(k).num().map(|x| format!("{x}")).unwrap_or("?".into()); ("image", format!("Imagen · {}×{} px", n("w"), n("h"))) }
+            _ => { let t = val.texto().to_string(); let b = t.trim().to_lowercase(); (if (b.starts_with("http://") || b.starts_with("https://")) && !b.contains(char::is_whitespace) { "link" } else { "text" }, t) }
+        };
+        Clip { id: c.get("id").num().unwrap_or(0.0) as i64, tipo, texto, rutas: c.get("paths").lista().iter().map(|p| p.texto().to_string()).collect(), hora: c.get("time").num().unwrap_or(0.0), fijado: c.get("pinned").bool_o(false) }
+    }).collect()
+}
+const CL_FILTROS: [(&str, &str, f32); 7] = [("all", "Todo", 44.0), ("text", "Texto", 48.0), ("link", "Enlaces", 58.0), ("image", "Imágenes", 66.0), ("files", "Archivos", 62.0), ("pin", "Fijados", 58.0), ("snippets", "Fragmentos", 76.0)];
+fn cl_filtro(k: usize) -> R { R { x: 14.0 + CL_FILTROS[..k].iter().map(|f| f.2 + 4.0).sum::<f32>(), y: 77.0, w: CL_FILTROS[k].2, h: 24.0 } }
+const CL_CAMPO: R = R { x: 14.0, y: 41.0, w: 318.0, h: 30.0 };
+const CL_FORMA: R = R { x: 338.0, y: 41.0, w: 30.0, h: 30.0 };
+const CL_LIMPIAR: R = R { x: 374.0, y: 41.0, w: 76.0, h: 30.0 };
+const CL_Y: f32 = 109.0;
+const CL_ALTO: f32 = 202.0; // lo que se ve de la lista
+fn cl_paso(lista: bool) -> f32 { if lista { 40.5 } else { 67.33 } }
+/// Lo que se enseña con el filtro y la búsqueda puestos: (título, texto, clip).
+fn cl_visibles<'a>(clips: &'a [Clip], fragmentos: &'a [(String, String)], filtro: &str, busca: &str) -> Vec<(&'a str, &'a str, Option<&'a Clip>)> {
+    let q = busca.trim().to_lowercase();
+    if filtro == "snippets" {
+        return fragmentos.iter().filter(|f| q.is_empty() || format!("{} {}", f.0, f.1).to_lowercase().contains(&q)).map(|f| (f.0.as_str(), f.1.as_str(), None)).collect();
+    }
+    clips.iter().filter(|c| match filtro { "all" => true, "pin" => c.fijado, f => c.tipo == f })
+        .filter(|c| q.is_empty() || c.texto.to_lowercase().contains(&q)).map(|c| ("", c.texto.as_str(), Some(c))).collect()
+}
+fn cl_fijar(y: f32, h: f32) -> R { R { x: 420.0, y: y + h / 2.0 - 12.0, w: 24.0, h: 24.0 } }
+
+fn pintar_clips(l: &Lienzo, d: &Datos, clips: &[Clip], campo: &Campo, filtro: &str, copiado: Option<usize>, e: Esc, rb: Option<(f32, f32)>, desp: f32, entra: f32) {
+    let (fuente, s, texto, apagado, acento) = (d.fuente.as_str(), e.s, d.texto, d.apagado, d.acento);
+    let sobre = |r: R| rb.map_or(false, |(x, y)| r.contiene(x, y));
+    pintar_campo(l, d, e, CL_CAMPO, campo, "Buscar…", sobre(CL_CAMPO));
+    for (b, on) in [(CL_FORMA, false), (CL_LIMPIAR, false)] { l.caja(e.r(b), 10.0 * s, texto.alfa(if on || sobre(b) { 0.14 } else { 0.07 })); }
+    l.simbolo(if d.clips_lista { '\u{E8A9}' } else { '\u{E8FD}' }, e.r(CL_FORMA), 12.0 * s, texto.alfa(0.85));
+    l.texto_con(fuente, "Limpiar", e.r(CL_LIMPIAR), 11.5 * s, 500, texto, Alinear::Centro);
+    for (k, (id, t, _)) in CL_FILTROS.iter().enumerate() {
+        let b = cl_filtro(k);
+        let on = *id == filtro;
+        if on || sobre(b) { l.caja(e.r(b), 8.0 * s, texto.alfa(if on { 0.93 } else { 0.08 })); }
+        l.texto_con(fuente, t, e.r(b), 11.0 * s, if on { 600 } else { 400 }, if on { d.tema } else { apagado }, Alinear::Centro);
+    }
+    let busca = campo.valor();
+    let vis = cl_visibles(clips, &d.fragmentos, filtro, &busca);
+    if vis.is_empty() {
+        let (t, b) = if !busca.trim().is_empty() { ("No hay nada con ese texto", "Prueba con otra palabra o cambia de filtro.") }
+            else if filtro == "snippets" { ("Sin fragmentos", "Añade fragmentos rápidos en Ajustes → Pestañas.") }
+            else { ("Nada por aquí", "Copia texto, enlaces, archivos o imágenes con Ctrl+C.") };
+        l.simbolo('\u{E77F}', rect(e.x(W_ABIERTO / 2.0 - 13.0), e.y(CL_Y + 44.0), e.l(26.0), e.l(26.0)), 21.0 * s, texto.alfa(0.6));
+        l.texto_con(fuente, t, rect(e.x(14.0), e.y(CL_Y + 78.0), e.l(436.0), e.l(20.0)), 13.0 * s, 700, texto, Alinear::Centro);
+        l.texto_con(fuente, b, rect(e.x(14.0), e.y(CL_Y + 99.0), e.l(436.0), e.l(18.0)), 11.0 * s, 400, apagado, Alinear::Centro);
+        return;
+    }
+    let paso = cl_paso(d.clips_lista);
+    let h = paso - 6.0;
+    l.recortar(rect(e.x(10.0), e.y(CL_Y), e.l(444.0), e.l(CL_ALTO - 4.0)));
+    let primera = (desp / paso).max(0.0) as usize;
+    for (k, (titulo, t, c)) in vis.iter().enumerate().skip(primera).take((CL_ALTO / paso) as usize + 2) {
+        let q = (entra * 1.6 - (k - primera) as f32 * 0.12).clamp(0.0, 1.0);
+        let y = CL_Y + k as f32 * paso - desp + 8.0 * (1.0 - q);
+        let b = R { x: 14.0, y, w: 436.0, h };
+        let encima = sobre(b) && rb.map_or(false, |p| p.1 >= CL_Y);
+        let es = copiado == Some(k);
+        l.caja(e.r(b), 12.0 * s, if es { acento.alfa(0.18 * q) } else { texto.alfa(if encima { 0.10 } else { 0.05 } * q) });
+        let lado = if d.clips_lista { 24.0 } else { 40.0 };
+        let ic = e.r(R { x: 22.0, y: y + (h - lado) / 2.0, w: lado, h: lado });
+        let tipo = c.map(|c| c.tipo).unwrap_or("text");
+        let foto = c.filter(|c| c.tipo == "image").and_then(|c| l.imagen_guardada(&format!("icono:clip:{}", c.id)));
+        if let Some(f) = foto {
+            // la miniatura entera, sin deformar, dentro de su hueco
+            let t = unsafe { f.GetSize() };
+            let k = (lado / t.width.max(1.0)).min(lado / t.height.max(1.0));
+            let (w2, h2) = (t.width * k, t.height * k);
+            l.imagen(&f, e.r(R { x: 22.0 + (lado - w2) / 2.0, y: y + (h - h2) / 2.0, w: w2, h: h2 }), q);
+        } else {
+            l.caja(ic, 8.0 * s, texto.alfa(0.08 * q));
+            l.simbolo(match tipo { "link" => '\u{E71B}', "image" => '\u{E8B9}', "files" => '\u{E8A5}', _ => '\u{E8E9}' }, ic, (lado * 0.38 + 2.0) * s, texto.alfa(0.75 * q));
+        }
+        let x = 22.0 + lado + 11.0;
+        let dcha = if es { if tipo == "files" { "En el Estante".into() } else { "Copiado".to_string() } } else { c.map(|c| hace(c.hora, false, "")).unwrap_or_default() };
+        let an = 344.0 - x;
+        let limpio = t.split_whitespace().take(60).collect::<Vec<_>>().join(" ");
+        let mut filas = if d.clips_lista { vec![limpio] } else { parte_cuerpo(&limpio, |t| l.medir_con(fuente, t, 12.5 * s, 400) <= e.l(an)) };
+        if !titulo.is_empty() { filas = vec![titulo.to_string(), filas.join(" ")]; if d.clips_lista { filas.truncate(1); } }
+        let alto = filas.len() as f32 * 17.0;
+        for (j, f) in filas.iter().enumerate() {
+            let fuerte = !titulo.is_empty() && j == 0;
+            l.texto_con(fuente, f, rect(e.x(x), e.y(y + (h - alto) / 2.0 + j as f32 * 17.0), e.l(an), e.l(17.0)), 12.5 * s, if fuerte { 650 } else { 400 }, if tipo == "link" { acento.alfa(q) } else { texto.alfa(q * if fuerte { 1.0 } else { 0.86 }) }, Alinear::Izq);
+        }
+        l.texto_con(fuente, &dcha, rect(e.x(346.0), e.y(y), e.l(70.0), e.l(h)), 11.0 * s, 400, if es { acento.alfa(q) } else { apagado.alfa(q) }, Alinear::Der);
+        if let Some(c) = c {
+            let p = cl_fijar(y, h);
+            if sobre(p) { l.caja(e.r(p), 8.0 * s, texto.alfa(0.12)); }
+            if c.fijado || encima { l.simbolo(if c.fijado { '\u{E841}' } else { '\u{E718}' }, e.r(p), 11.5 * s, if c.fijado { acento.alfa(q) } else { texto.alfa(0.7 * q) }); }
+        }
+    }
+    l.fin_recorte();
+    pulgar(l, e, texto, CL_Y, CL_ALTO, (vis.len() as f32 * paso - CL_ALTO).max(0.0), desp);
+}
+
 // ---- pestaña de controles ----
 #[derive(Clone, Default, PartialEq)]
 struct Controles { brillo: Option<f32>, noche: bool, energia: String }
@@ -1018,6 +1248,12 @@ struct Isla {
     abierto: bool,
     pestana: &'static str, // «music», «notifs» o «controls»: las que dibuja Rust
     ctl: Controles,
+    campo: Campo,
+    foco_antes: isize,      // ventana a la que se devuelve el teclado al cerrar
+    minutos: f64,           // los del recordatorio a medida
+    clips: Vec<Clip>,
+    filtro_clip: &'static str,
+    copiado: Option<(usize, Instant)>,
     niveles: [Muelle; 2],   // brillo y volumen de la pestaña de controles
     nivel_mio: Instant,     // hasta cuándo manda lo que acaba de mover el usuario
     nivel_envio: Instant,
@@ -1238,6 +1474,11 @@ impl Isla {
         self.desp.fijar(0.0);
         self.pest_fade.fijar(0.0);
         if t == "controls" { pedir_controles(); }
+        self.campo = Campo::default();
+        self.filtro_clip = "all";
+        self.copiado = None;
+        CLIPS_ABIERTO.store(t == "clip", std::sync::atomic::Ordering::Relaxed);
+        if t == "clip" { *DESPIERTA.0.lock().unwrap() = true; DESPIERTA.1.notify_all(); }
         self.pest_fade.ir_a(1.0);
     }
 
@@ -1275,11 +1516,88 @@ impl Isla {
         }
     }
 
+    /// La isla no roba el teclado nunca, salvo al pulsar en una casilla de texto.
+    fn coger_teclado(&mut self, h: HWND) {
+        unsafe {
+            let f = GetForegroundWindow();
+            if f != h { self.foco_antes = f.0 as isize; }
+            let _ = SetForegroundWindow(h);
+            let _ = SetFocus(Some(h));
+        }
+        self.campo.activo = true;
+    }
+    fn soltar_teclado(&mut self) {
+        if !self.campo.activo { return; }
+        self.campo.activo = false;
+        let f = std::mem::take(&mut self.foco_antes);
+        if f != 0 { unsafe { let _ = SetForegroundWindow(HWND(f as *mut _)); } }
+    }
+
+    fn poner_recordatorio(&mut self, min: f64, enfoque: bool) {
+        let t = self.campo.valor();
+        let t = if !t.trim().is_empty() { t.trim().to_string() } else if enfoque { format!("Fin del enfoque: descansa {} min", self.datos.min_descanso) } else { "Recordatorio".into() };
+        accion(&format!("{{\"a\":\"timer\",\"min\":{min},\"text\":\"{}\"}}", escapar_json(&t)));
+        self.campo.vacia();
+    }
+    fn clic_recordatorios(&mut self, h: HWND, x: f32, y: f32) {
+        if RE_CAMPO.contiene(x, y) { self.coger_teclado(h); }
+        else if let Some(k) = (0..6).find(|k| re_rapido(*k).contiene(x, y)) {
+            match RE_RAPIDOS.get(k) { Some(q) => self.poner_recordatorio(q.1, false), None => self.poner_recordatorio(self.datos.min_enfoque, true) }
+        }
+        else if RE_MENOS.contiene(x, y) { self.mover_minutos(-5.0); }
+        else if RE_MAS.contiene(x, y) { self.mover_minutos(5.0); }
+        else if RE_EMPEZAR.contiene(x, y) { self.poner_recordatorio(self.minutos, false); }
+        else if y >= 44.0 && y < 44.0 + RE_VISTAS as f32 * RE_PASO {
+            let desp = self.desp.valor();
+            if let Some(k) = (0..self.datos.recordatorios.len()).find(|k| re_quitar(*k, desp).contiene(x, y)) {
+                let q = self.datos.recordatorios.remove(k);
+                accion(&format!("{{\"a\":\"untimer\",\"id\":{}}}", q.0));
+            }
+        }
+    }
+    fn mover_minutos(&mut self, d: f64) { self.minutos = if d > 0.0 && self.minutos < 5.0 && d >= 5.0 { 5.0 } else { (self.minutos + d).clamp(1.0, 1440.0) }; }
+
+    fn clic_clips(&mut self, h: HWND, x: f32, y: f32) {
+        if CL_CAMPO.contiene(x, y) { return self.coger_teclado(h); }
+        if CL_FORMA.contiene(x, y) {
+            self.datos.clips_lista = !self.datos.clips_lista;
+            self.desp.fijar(0.0);
+            accion(&format!("{{\"a\":\"set\",\"key\":\"clip_layout\",\"value\":\"{}\"}}", if self.datos.clips_lista { "lista" } else { "tarjetas" }));
+            return;
+        }
+        if CL_LIMPIAR.contiene(x, y) {
+            self.clips.retain(|c| c.fijado);
+            self.desp.fijar(0.0);
+            return accion("POST /api/clip {\"clear\":true}");
+        }
+        if let Some(k) = (0..CL_FILTROS.len()).find(|k| cl_filtro(*k).contiene(x, y)) { self.filtro_clip = CL_FILTROS[k].0; self.desp.fijar(0.0); return; }
+        if !(14.0..=450.0).contains(&x) || y < CL_Y || y > CL_Y + CL_ALTO { return; }
+        let paso = cl_paso(self.datos.clips_lista);
+        let desp = self.desp.valor();
+        let k = ((y - CL_Y + desp) / paso) as usize;
+        let elegido = cl_visibles(&self.clips, &self.datos.fragmentos, self.filtro_clip, &self.campo.valor()).get(k).map(|v| (v.1.to_string(), v.2.cloned()));
+        let Some((texto, clip)) = elegido else { return };
+        if let Some(c) = &clip {
+            if cl_fijar(CL_Y + k as f32 * paso - desp, paso - 6.0).contiene(x, y) {
+                if let Some(m) = self.clips.iter_mut().find(|m| m.id == c.id) { m.fijado = !c.fijado; }
+                return accion(&format!("POST /api/clip {{\"pin\":{},\"value\":{}}}", c.id, !c.fijado));
+            }
+        }
+        match &clip {
+            Some(c) if c.tipo == "files" => accion(&format!("{{\"a\":\"shelfadd\",\"paths\":[{}]}}", c.rutas.iter().map(|r| format!("\"{}\"", escapar_json(r))).collect::<Vec<_>>().join(","))),
+            Some(c) if c.tipo == "image" => accion(&format!("{{\"a\":\"clip_copy_img\",\"id\":{}}}", c.id)),
+            _ => accion(&format!("POST /api/clip {{\"text\":\"{}\"}}", escapar_json(&texto))),
+        }
+        self.copiado = Some((k, Instant::now()));
+    }
+
     /// Cuánto se puede desplazar la lista de la pestaña abierta.
     fn tope(&self) -> f32 {
         match self.pestana {
             "notifs" => tope_avisos(self.datos.avisos.len()),
             "activity" => self.datos.tareas.len().saturating_sub(ac_lista(&self.datos).1) as f32 * AV_PASO,
+            "remind" => self.datos.recordatorios.len().saturating_sub(RE_VISTAS) as f32 * RE_PASO,
+            "clip" => (cl_visibles(&self.clips, &self.datos.fragmentos, self.filtro_clip, &self.campo.valor()).len() as f32 * cl_paso(self.datos.clips_lista) - CL_ALTO).max(0.0),
             _ => 0.0,
         }
     }
@@ -1303,6 +1621,8 @@ impl Isla {
     fn cerrar(&mut self, h: HWND) {
         if !self.abierto { return; }
         unsafe { let _ = KillTimer(Some(h), TEMPORIZADOR + 3); }
+        self.soltar_teclado();
+        CLIPS_ABIERTO.store(false, std::sync::atomic::Ordering::Relaxed);
         self.abierto = false;
         self.arrastre = None;
         self.apertura.ir_a(0.0);
@@ -1397,7 +1717,7 @@ impl Isla {
         let forma_abierta = if self.datos.forma_abierta == "muesca" { Forma::Muesca } else { Forma::Flotante };
         let forma = if self.abierto { forma_abierta } else { forma_compacta };
         let (w, hh, r) = if self.abierto {
-            let alto = if self.pestana == "notifs" { alto_avisos(self.datos.avisos.len()) } else if self.pestana == "controls" { CO_ALTO } else if self.pestana == "launcher" { LA_ALTO } else if self.pestana == "activity" { alto_actividad(&self.datos) } else if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
+            let alto = if self.pestana == "notifs" { alto_avisos(self.datos.avisos.len()) } else if self.pestana == "controls" { CO_ALTO } else if self.pestana == "launcher" { LA_ALTO } else if self.pestana == "activity" { alto_actividad(&self.datos) } else if self.pestana == "remind" { RE_ALTO } else if self.pestana == "clip" { CL_Y + CL_ALTO + 8.0 } else if !info.has { 244.0 } else if !info.panel { 204.0 } else if info.sinc { 336.0 } else { 268.0 };
             (W_ABIERTO, alto, 28.0 * self.datos.esquina)
         } else {
             let mut md = medidas(&m, &self.datos, forma_compacta);
@@ -1454,6 +1774,7 @@ impl Isla {
         !(self.ancho.quieto_en(ahora) && self.alto.quieto_en(ahora) && self.radio.quieto_en(ahora) && self.fundido.quieto_en(ahora)
             && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora) && self.solido.quieto_en(ahora)
             && self.apertura.quieto_en(ahora) && self.pest_fade.quieto_en(ahora) && self.desp.quieto_en(ahora)
+            && self.copiado.map_or(true, |c| c.1.elapsed() > Duration::from_millis(1100))
             && self.niveles.iter().all(|m| m.quieto_en(ahora))
             && self.letra_fade.quieto_en(ahora) && self.letra_y.quieto_en(ahora) && self.desliz.quieto_en(ahora))
             || matches!(&self.modo, Modo::Musica(m) if m.sonando)
@@ -1462,7 +1783,7 @@ impl Isla {
 }
 
 /// Pestañas que dibuja Rust; las demás las abre Electron. La misma lista está en isla/main.js y web/island/island.js.
-const TABS_RUST: [&str; 5] = ["music", "notifs", "controls", "launcher", "activity"];
+const TABS_RUST: [&str; 7] = ["music", "notifs", "controls", "launcher", "activity", "remind", "clip"];
 
 /// Pide a Electron la isla abierta en una pestaña (la lee de nuestra salida).
 /// Sin pestaña abre «música» (la dibuja la propia isla HTML si la pide ella).
@@ -1589,7 +1910,7 @@ fn pintar_abierta(
     can: Option<&Musica>, letras: Option<&Letras>, pos: f64,
     seek_vista: Option<f32>, vol_vista: Option<f32>,
     ox: f32, y0: f32, s: f32, raton: Option<(f32, f32)>,
-    pestana: &str, desp: f32, entra: f32, ctl: &Controles, niveles: [f32; 2], tonos: &HashMap<String, (Color, Option<Color>)>,
+    pestana: &str, desp: f32, entra: f32, ctl: &Controles, niveles: [f32; 2], extra: (&Campo, f64, &[Clip], &str, Option<usize>), tonos: &HashMap<String, (Color, Option<Color>)>,
 ) {
     let fuente = d.fuente.as_str();
     let texto = d.texto;
@@ -1620,6 +1941,8 @@ fn pintar_abierta(
         l.texto_con(fuente, &clock_str(&d.reloj24), rect(e.x(320.0), e.y(8.0), e.l(130.0), e.l(22.0)), 11.0 * s, 500, apagado, Alinear::Der);
     }
 
+    if pestana == "remind" { return pintar_recordatorios(l, d, extra.0, extra.1, e, rb, desp, entra); }
+    if pestana == "clip" { return pintar_clips(l, d, extra.2, extra.0, extra.3, extra.4, e, rb, desp, entra); }
     if pestana == "launcher" { return pintar_lanzador(l, d, e, rb, entra); }
     if pestana == "activity" { return pintar_actividad(l, d, e, rb, desp, entra); }
     if pestana == "controls" { return pintar_controles(l, d, ctl, niveles, e, rb, entra); }
@@ -1862,6 +2185,7 @@ fn pintar(i: &mut Isla) {
     let raton = i.raton_en;
     let ap = i.apertura.valor_en(ahora).clamp(0.0, 1.0);
     let tinte = i.tinte;
+    let extra = (&i.campo, i.minutos, i.clips.as_slice(), i.filtro_clip, i.copiado.filter(|c| c.1.elapsed() < Duration::from_millis(1000)).map(|c| c.0));
     let (ctl, niveles) = (&i.ctl, [i.niveles[0].valor_en(ahora), i.niveles[1].valor_en(ahora)]);
     let (pestana, desp, entra) = (i.pestana, i.desp.valor_en(ahora), i.pest_fade.valor_en(ahora).clamp(0.0, 1.0));
     let seek_vista = i.seek_vista;
@@ -2052,7 +2376,7 @@ fn pintar(i: &mut Isla) {
             l.capa(ap);
             let s_ab = i.datos.escala_abierta;
             let ox_ab = cx - W_ABIERTO * s_ab / 2.0;
-            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton, pestana, desp, entra, ctl, niveles, tonos);
+            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton, pestana, desp, entra, ctl, niveles, extra, tonos);
             l.fin_capa();
         }
         l.desplazar(0.0, 0.0);
@@ -2128,7 +2452,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
             WM_TIMER if w.0 == TEMPORIZADOR + 3 => {
                 // el ratón salió de la isla abierta: se cierra al poco, como la HTML (380 ms)
                 let _ = KillTimer(Some(h), TEMPORIZADOR + 3);
-                if !i.raton && i.abierto && i.arrastre.is_none() { i.cerrar(h); }
+                if !i.raton && i.abierto && i.arrastre.is_none() && !i.campo.activo { i.cerrar(h); }
                 Some(LRESULT(0))
             }
             WM_TIMER => {
@@ -2167,6 +2491,12 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     // la isla va en el monitor elegido (island_monitor); solo se mueve cuando cambia
                     if let Some(md) = &d.monitor {
                         if md.clave != i.monitor.clave { colocar_ventana(h, i, md); i.monitor = md.clone(); }
+                    }
+                    let mut d = d;
+                    if let Some(c) = d.clips.take() {
+                        // las miniaturas de lo que ya no está en el historial se sueltan
+                        if let Some(l) = &i.lienzo { l.olvidar(|q| q.strip_prefix("icono:clip:").map_or(false, |id| !c.iter().any(|x| x.id.to_string() == id))); }
+                        i.clips = c;
                     }
                     let mio = Instant::now() < i.nivel_mio;
                     if let Some(c) = &d.controles {
@@ -2213,6 +2543,34 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 }
                 Some(LRESULT(0))
             }
+            WM_CHAR if i.abierto && i.campo.activo => {
+                let u = w.0 as u16;
+                match u {
+                    22 => { let t = crate::panel::leer_portapapeles(); i.campo.mete(&t); } // Ctrl+V
+                    13 => if i.pestana == "remind" { i.poner_recordatorio(i.minutos, false); },
+                    27 => { i.campo.vacia(); i.soltar_teclado(); if !i.raton { i.cerrar(h); } }
+                    u if u >= 32 && u != 127 => i.campo.letra(u),
+                    _ => {}
+                }
+                i.desp.fijar(i.desp.valor().min(i.tope()));
+                despertar(h);
+                Some(LRESULT(0))
+            }
+            WM_KEYDOWN if i.abierto && i.campo.activo => {
+                let ctrl = GetKeyState(0x11) < 0;
+                i.campo.tecla(w.0 as u16, ctrl);
+                i.desp.fijar(i.desp.valor().min(i.tope()));
+                despertar(h);
+                Some(LRESULT(0))
+            }
+            WM_KILLFOCUS => {
+                // el usuario se ha ido a otra ventana: no hay que devolverle el teclado a nadie
+                i.campo.activo = false;
+                i.foco_antes = 0;
+                if i.abierto && !i.raton { SetTimer(Some(h), TEMPORIZADOR + 3, 380, None); }
+                despertar(h);
+                Some(LRESULT(0))
+            }
             WM_MOUSEWHEEL => {
                 if i.abierto && i.pestana == "controls" {
                     // la rueda sobre una barra la mueve de 4 en 4
@@ -2224,6 +2582,9 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         i.poner_nivel(k, v, true);
                         despertar(h);
                     }
+                } else if i.abierto && i.pestana == "remind" && i.raton_en.map_or(false, |(x, y)| { let g = geometria_abierta(i); let p = raton_a_base(x, y, g.ox, g.oy, g.s); RE_MINUTOS.contiene(p.0, p.1) }) {
+                    i.mover_minutos(if ((w.0 >> 16) as i16) > 0 { 1.0 } else { -1.0 });
+                    despertar(h);
                 } else if i.abierto && i.tope() > 0.0 {
                     let paso = ((w.0 >> 16) as i16) as f32 / 120.0 * AV_PASO * 1.5;
                     i.desp.ir_a((i.desp.objetivo() - paso).clamp(0.0, i.tope()));
@@ -2314,6 +2675,11 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                             pedir_abrir_tab(t);
                             if t == "settings" { i.cerrar(h); }
                         }
+                        return Some(LRESULT(0));
+                    }
+                    if i.pestana == "remind" || i.pestana == "clip" {
+                        if i.pestana == "remind" { i.clic_recordatorios(h, bx, by); } else { i.clic_clips(h, bx, by); }
+                        i.actualizar(h);
                         return Some(LRESULT(0));
                     }
                     if i.pestana == "launcher" {
@@ -2516,7 +2882,7 @@ pub fn crear(puerto: u16) {
             arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, vivo_prueba: None,
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
             abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
-            tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
+            tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
@@ -2547,6 +2913,11 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
             if let Some(s) = ses.as_mut() {
                 let _ = match a.strip_prefix("DELETE ") {
                     Some(ruta) => s.envia("DELETE", ruta, "", b""),
+                    None if a.starts_with("POST ") => {
+                        // «POST /ruta {json}»: lo que no pasa por la acción local
+                        let (ruta, cuerpo) = a[5..].split_once(' ').unwrap_or((&a[5..], "{}"));
+                        s.post(ruta, "Content-Type: application/json\r\n", cuerpo.as_bytes())
+                    }
                     None => s.post("/api/local/action", "Content-Type: application/json\r\n", a.as_bytes()),
                 };
                 tras_accion = true;
@@ -2669,6 +3040,20 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
                         d.controles = Some(Controles { brillo: c.get("brightness").num().map(|x| x as f32), noche: c.get("nightlight").bool_o(false), energia: { let x = c.get("powerMode").texto(); if x.is_empty() { "balanced".into() } else { x.to_string() } } });
                     }
                 }
+                if CLIPS_ABIERTO.load(std::sync::atomic::Ordering::Relaxed) {
+                    let (c2, cu) = s.get("/api/clip");
+                    if c2 == 200 {
+                        let cl = leer_clips(&json::leer(&cu));
+                        // miniaturas de las imágenes copiadas (con tope, para no llenar la memoria)
+                        for c in cl.iter().filter(|c| c.tipo == "image").take(30) {
+                            let k = format!("clip:{}", c.id);
+                            if !iconos_vistos.insert(k.clone()) { continue; }
+                            let (c3, b) = s.get_bytes(&format!("/api/local/clip_img/{}", c.id));
+                            if c3 == 200 { d.iconos.push((k, b)); }
+                        }
+                        d.clips = Some(cl);
+                    }
+                }
                 // si la ventana aún no ha recogido el envío anterior, no se le pierden sus controles
                 let mut hueco = DATOS.lock().unwrap();
                 if d.controles.is_none() { d.controles = hueco.as_mut().and_then(|x| x.controles.take()); }
@@ -2707,6 +3092,39 @@ mod pruebas {
         assert_eq!(letra_en(&l, 5.0), Some(("Segunda".into(), 4.5, 9.0)));
         assert_eq!(letra_en(&l, 10.0), Some((String::new(), 9.0, 12.0)));
         assert_eq!(letra_en(&l, 99.0), Some(("Última".into(), 12.0, 16.5)));
+    }
+
+    #[test]
+    fn casilla_de_texto() {
+        let mut c = Campo::default();
+        for u in "hola ñu 😀".encode_utf16() { c.letra(u); }
+        assert_eq!(c.valor(), "hola ñu 😀");
+        c.tecla(0x08, false);
+        c.tecla(0x08, true); // Ctrl+retroceso borra la palabra
+        assert_eq!(c.valor(), "hola ");
+        c.tecla(0x24, false);
+        c.mete("a\nb");
+        assert_eq!((c.valor(), c.pos), ("a bhola ".to_string(), 3));
+        c.tecla(0x2E, false);
+        assert_eq!(c.valor(), "a bola ");
+        c.tecla(0x25, false); c.tecla(0x25, false); c.tecla(0x25, false); c.tecla(0x25, false); c.tecla(0x08, false);
+        assert_eq!(c.pos, 0);
+    }
+    #[test]
+    fn portapapeles_filtros_y_busqueda() {
+        let v = json::leer(r#"[{"id":1,"type":"text","value":"Hola mundo","time":5,"pinned":true},{"id":2,"type":"text","value":" https://a.es/x "},
+            {"id":3,"type":"files","value":[{"name":"a.txt"},{"name":"b.png"}],"paths":["C:\\a.txt","C:\\b.png"]},{"id":4,"type":"image","value":{"w":10,"h":20}}]"#);
+        let c = leer_clips(&v);
+        assert_eq!(c.iter().map(|x| x.tipo).collect::<Vec<_>>(), ["text", "link", "files", "image"]);
+        assert_eq!((c[2].texto.as_str(), c[2].rutas.len(), c[3].texto.as_str()), ("a.txt, b.png", 2, "Imagen · 10×20 px"));
+        let fr = vec![("Correo".to_string(), "hola".to_string())];
+        let ids = |f: &str, q: &str| cl_visibles(&c, &fr, f, q).iter().map(|x| x.2.map_or(0, |c| c.id)).collect::<Vec<_>>();
+        assert_eq!(ids("all", ""), [1, 2, 3, 4]);
+        assert_eq!(ids("pin", ""), [1]);
+        assert_eq!(ids("link", ""), [2]);
+        assert_eq!(ids("all", "HOLA"), [1]);
+        assert_eq!(ids("snippets", "corr"), [0]);
+        assert!(cl_filtro(6).x + cl_filtro(6).w <= 450.1);
     }
 
     #[test]

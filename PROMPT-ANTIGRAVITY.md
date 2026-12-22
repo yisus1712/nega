@@ -54,7 +54,7 @@ Este texto es una foto del 22-12-2026, y otro agente puede haber avanzado despu�
   - Un solo proceso `--ui` para menú e isla, y animaciones con muelle.
   - Isla compacta en Rust: tres formas (flotante, muesca, rayita), hora, música, avisos con icono y colores de cada app, llamadas, temporizadores, micrófono, OBS, actividades y agentes.
   - En la compacta también: letra tipo karaoke, ajuste `idle_show`, silenciar la alarma con un clic, monitor elegido y temas, incluido el blanco (`b788497`).
-  - Pestaña de música abierta en Rust: carátula, controles, progreso y volumen con arrastre, letras y tinte (`f1afef4`). También avisos, controles, lanzador y actividad (22-12). Las demás pestañas se abren en Electron.
+  - Pestaña de música abierta en Rust: carátula, controles, progreso y volumen con arrastre, letras y tinte (`f1afef4`). También avisos, controles, lanzador, actividad, recordatorios y portapapeles (22-12). Las demás pestañas se abren en Electron.
   - Barra en Rust (22-12), encendida por defecto: iconos, lupa, onda, vistas previas, bandeja, red, volumen, música, menús, reordenar y autoocultar, en todos los monitores. Solo abajo; en los lados sigue la HTML. Si el núcleo falla tres veces, vuelve la de Electron.
   - Icono de Discord («D») y arranque con Windows arreglados. El instalador ya lleva `nega\bin\nega-nucleo.exe`.
   - Barra HTML (respaldo): anclados y apps abiertas se pueden reordenar mezclados, y se cierran ventanas de administrador. Para mover un icono hay que mantenerlo pulsado 200 ms sin moverse; si antes se mueve más de 6 px, se cancela (`4d1fe10` y `a03705b`; constantes `PIN_HOLD_MS` y `PIN_CANCEL_PX`).
@@ -96,7 +96,7 @@ Todo esto está programado, pero no consta que se haya probado en uso real. Lo d
 
 ## Qué hacer después, en este orden
 
-1. **Fase 2, el resto de pestañas de la isla en Rust**, de una en una (música, avisos, controles, lanzador y actividad ya están): llamadas y teléfono; portapapeles y estante; widgets; recordatorios, actividad, lanzador y ajustes. Mientras falte una, se abre la de Electron.
+1. **Fase 2, el resto de pestañas de la isla en Rust**, de una en una (faltan estante, widgets, teléfono y llamadas; llamadas necesita vista previa de la cámara): llamadas y teléfono; portapapeles y estante; widgets; recordatorios, actividad, lanzador y ajustes. Mientras falte una, se abre la de Electron.
 2. **Fase 3, lo que queda de la barra:** posición a los lados.
 3. **Fase 4:** Electron solo cuando haga falta (ajustes, agente) y que se cierre al terminar. Es donde más RAM se gana.
 4. **Fase 5:** Python más ligero, con carga diferida y menos sondeos.
