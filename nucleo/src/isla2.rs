@@ -192,6 +192,8 @@ struct Datos {
     obs: Option<ObsBarra>,
     controles: Option<Controles>, // solo cuando se acaban de pedir
     no_molestar: bool,
+    avisos_isla: bool,   // notifIsland: los avisos saltan en la isla
+    aviso_seg: f64,      // notifDuration
     hora_exacta: bool,
     avisos_ok: bool,
     eventos_top: f64,
@@ -407,6 +409,14 @@ pub(crate) fn fuente_de(clave: &str) -> String {
     }.to_string()
 }
 
+/// Regla por app «ocultar»: manda la primera que coincide con la ventana activa, como en la isla HTML.
+fn regla_oculta(v: &Valor) -> bool {
+    let exe = v.get("fgExe").texto().to_lowercase();
+    v.get("appRules").lista().iter()
+        .find(|r| { let e = r.get("exe").texto().to_lowercase(); !e.is_empty() && exe.contains(&e) })
+        .map_or(false, |r| r.get("mode").texto() == "hide")
+}
+
 fn leer_datos(v: &Valor) -> Datos {
     let m = v.get("media");
     let musica = if m.get("title").texto().is_empty() { None } else {
@@ -474,7 +484,7 @@ fn leer_datos(v: &Valor) -> Datos {
         acento: hex(v.get("accent").texto()).unwrap_or_default(),
         titulo_cerrada: v.get("closedTitle").bool_o(true),
         musica_viva: v.get("liveMusic").bool_o(true),
-        oculta: !v.get("island").bool_o(true) || (v.get("hideInFullscreen").bool_o(true) && v.get("fgFull").bool_o(false)),
+        oculta: !v.get("island").bool_o(true) || (v.get("hideInFullscreen").bool_o(true) && v.get("fgFull").bool_o(false)) || regla_oculta(v),
         retraso_abrir: v.get("openDelay").num().map(|x| x.clamp(0.0, 600.0) as u32).unwrap_or(140),
         forma_reposo: { let b = v.get("mode").texto(); let x = v.get("shapeIdle").texto(); (if x.is_empty() { if b.is_empty() { "flotante" } else { b } } else { x }).to_string() },
         forma_ventana: { let b = v.get("mode").texto(); let x = v.get("shapeWindowed").texto(); (if x.is_empty() { if b.is_empty() { "flotante" } else { b } } else { x }).to_string() },
@@ -528,6 +538,8 @@ fn leer_datos(v: &Valor) -> Datos {
         obs: { let o = v.get("obs"); o.get("connected").bool_o(false).then(|| ObsBarra { escena: o.get("scene").texto().into(), graba: o.get("recording").bool_o(false), directo: o.get("streaming").bool_o(false), tiempo: o.get("recTime").texto().into() }) },
         controles: None,
         no_molestar: v.get("notifDnd").bool_o(false),
+        avisos_isla: v.get("notifIsland").bool_o(true),
+        aviso_seg: v.get("notifDuration").num().unwrap_or(6.0).clamp(2.0, 15.0),
         hora_exacta: v.get("notifExactTime").bool_o(false),
         avisos_ok: v.get("notifOk").bool_o(true),
         eventos_top: ev.get("time").num().unwrap_or(0.0),
@@ -1711,8 +1723,9 @@ impl Isla {
         let mut nuevo: Option<Modo> = None;
         let mut de = None;
         self.silenciadas.retain(|_, hasta| Instant::now() < *hasta);
+        let callar = self.datos.no_molestar || !self.datos.avisos_isla;
         for a in &self.datos.avisos {
-            if self.vistos.insert(a.id.clone()) && !self.primera && nuevo.is_none() && !self.silenciadas.contains_key(&a.app) {
+            if self.vistos.insert(a.id.clone()) && !self.primera && nuevo.is_none() && !callar && !self.silenciadas.contains_key(&a.app) {
                 if abrible(a) { de = Some(a.clone()); }
                 nuevo = Some(Modo::Aviso { titulo: if a.titulo.is_empty() { a.app.clone() } else { a.titulo.clone() }, cuerpo: a.cuerpo.clone(), icono: a.icono.clone(), app: a.app.clone() });
             }
@@ -1733,7 +1746,7 @@ impl Isla {
         }
         self.primera = false;
         if let Some(m) = nuevo {
-            let dur = Duration::from_millis(5500);
+            let dur = Duration::from_secs_f64(if de.is_some() { self.datos.aviso_seg.max(2.0) } else { 4.5 });
             self.aviso_de = de;
             self.aviso = Some((m, Instant::now() + dur));
         }
@@ -3356,6 +3369,14 @@ mod pruebas {
         assert!(!letras_terminadas(&l2, 5.0));
         assert!(letras_terminadas(&l2, 6.0));
         assert_eq!(escapar_json("a\"b\\c"), "a\\\"b\\\\c");
+    }
+
+    #[test]
+    fn obedece_los_ajustes_de_avisos() {
+        let d = leer_datos(&json::leer(r#"{"notifDnd":true,"notifIsland":false,"notifDuration":12,"fgExe":"Juego.exe","appRules":[{"exe":"juego","mode":"hide"}]}"#));
+        assert!(d.no_molestar && !d.avisos_isla && d.aviso_seg == 12.0 && d.oculta);
+        let d = leer_datos(&json::leer(r#"{"fgExe":"otra.exe","appRules":[{"exe":"juego","mode":"hide"}]}"#));
+        assert!(!d.no_molestar && d.avisos_isla && d.aviso_seg == 6.0 && !d.oculta);
     }
 
     #[test]

@@ -137,3 +137,9 @@ Es una WebView que muestra `web/phone` servida por el PC.
 ## Estado 22-12, 04:05 (para retomar)
 - Hecho: 7 pestañas de la isla en Rust, fuente Instrument Sans, botones en avisos, reconexión del móvil, pruebas de aguante (isla, barra, menú, servidor).
 - Falta: rehacer el instalador (scripts/build-setup.ps1 con OutputDir relativo) y guardar Nega.exe y nega/bin; pestañas de estante, widgets, teléfono y llamadas; probar con un móvil real.
+
+## Pendiente, 22-12 04:20 (retomar por aquí)
+- Hecho: la isla Rust ya obedece notif_dnd, notif_island, notif_duration y app_rules «hide». El instalador de dist/release-4.0.0 es anterior a ese arreglo: rehacerlo.
+- Ajustes que la isla Rust aún ignora: hide_until_hover, reduce_motion, anim_speed, text_size, high_contrast, idle_align, visualizer, open_tab_mode, anim_idle, island_pos (siempre centrada), app_rules slim/hud, hud_net/ram/gpu/up/clock/battery. Para el movimiento: cambiar Muelle.rigidez recalculando antes origen y velocidad.
+- Avisos (lo último que dijo Don): diseño 1 «sin duda» de principal; diseño 3 (gota: 270 px, una línea, crece a la 1 con el ratón) elegible en Ajustes; 3 avisos de una app en 30 s ofrecen silenciar 15 min / 1 h / hasta mañana, guardado en el servidor y con lista en Ajustes para quitarlo.
+- También pidió: remodelar Ajustes, animar la flechita «^» de la barra (mostrar iconos ocultos), grabar las animaciones y corregir tirones, hacer clic en todo y revisar tamaños.
