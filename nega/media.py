@@ -1,4 +1,5 @@
 """Lo que suena en el PC (cualquier app que avise a Windows) y sus controles."""
+import asyncio
 import time
 from . import winput
 
@@ -21,6 +22,7 @@ _art = {"key": None, "data": None}
 _exe_cache = {}
 _exe_miss = {}
 _last_good = {"t": 0.0, "src": "", "data": None}
+_ultima = {"src": ""}  # la app que sonaba: en pausa sigue mandando ella, no la que Windows ponga delante
 
 
 def _resolve_exe(src_id):
@@ -64,7 +66,44 @@ def _match_app(src, mode, apps):
     return hit if mode == "only" else (not hit)
 
 
+def _src(s):
+    return getattr(s, "source_app_user_model_id", "") or ""
+
+
+def _estado(s):
+    try:
+        return int(s.get_playback_info().playback_status)
+    except Exception:
+        return -1
+
+
+def _nombre(src):
+    return src.split("!")[-1].replace(".exe", "").strip().lower()
+
+
+async def _session_de(app, filter_mode="any", filter_apps=""):
+    """La sesión de la app que enseña la isla; sin ella, la de siempre."""
+    s = await _session(filter_mode, filter_apps)
+    quiere = _nombre(str(app or ""))
+    if not quiere or (s and _nombre(_src(s)) == quiere) or _mgr is None:
+        return s
+    try:
+        for otra in list(_mgr.get_sessions() or []):
+            if _nombre(_src(otra)) == quiere and _match_app(_src(otra), filter_mode, filter_apps):
+                return otra
+    except Exception:
+        pass
+    return s
+
+
 async def _session(filter_mode="any", filter_apps=""):
+    s = await _elige_session(filter_mode, filter_apps)
+    if s and _estado(s) == 4:
+        _ultima["src"] = _src(s)
+    return s
+
+
+async def _elige_session(filter_mode="any", filter_apps=""):
     global _mgr
     if not HAVE_WINRT:
         return None
@@ -87,6 +126,9 @@ async def _session(filter_mode="any", filter_apps=""):
                         return s
                 except Exception:
                     pass
+            for s in sessions:
+                if _ultima["src"] and _src(s) == _ultima["src"] and _estado(s) not in (-1, 0, 3):
+                    return s
             if cur and _match_app(getattr(cur, "source_app_user_model_id", ""), filter_mode, filter_apps):
                 try:
                     if int(cur.get_playback_info().playback_status) not in (0, 3):
@@ -252,19 +294,40 @@ async def list_apps():
     return out
 
 
-async def command(action, value=None, filter_mode="any", filter_apps=""):
-    """play/pause/next/prev/seek; usa la sesión SMTC activa con respaldo a teclas multimedia."""
+async def _play_pausa(s, action, sin_teclas=False):
+    """Deja la app sonando o en pausa. Algunas contestan «no» aunque obedezcan: antes de probar con la
+    tecla multimedia se mira si ya está hecho, o la segunda orden desharía la primera."""
+    antes = _estado(s)
+    quiere = {"play": True, "pause": False}.get(action, antes != 4)
+    if (antes == 4) == quiere:
+        return True
+    try:
+        ok = bool(await (s.try_play_async() if quiere else s.try_pause_async()))
+    except Exception:
+        ok = False
+    for _ in range(12):
+        if (_estado(s) == 4) == quiere:
+            return True
+        await asyncio.sleep(0.05)
+    if ok or sin_teclas:
+        return ok
+    winput.combo("playpause")
+    return True
+
+
+async def command(action, value=None, filter_mode="any", filter_apps="", app=""):
+    """play/pause/toggle/next/prev/seek sobre `app` (la que enseña la isla); usa la sesión SMTC activa con respaldo a teclas multimedia."""
     s = None
     try:
-        s = await _session(filter_mode, filter_apps)
+        s = await _session_de(app, filter_mode, filter_apps)
     except Exception:
         s = None
+    if s and action in ("play", "pause", "toggle"):
+        return await _play_pausa(s, action, filter_mode == "only" and bool(filter_apps))
     try:
         if s:
             ok = False
-            if action == "toggle":
-                ok = bool(await s.try_toggle_play_pause_async())
-            elif action == "next":
+            if action == "next":
                 ok = bool(await s.try_skip_next_async())
             elif action == "prev":
                 ok = bool(await s.try_skip_previous_async())
@@ -276,7 +339,7 @@ async def command(action, value=None, filter_mode="any", filter_apps=""):
         pass
     if filter_mode == "only" and filter_apps:
         return False
-    keys = {"toggle": "playpause", "next": "next", "prev": "prev", "stop": "stop",
+    keys = {"toggle": "playpause", "play": "playpause", "pause": "playpause", "next": "next", "prev": "prev", "stop": "stop",
             "volup": "volup", "voldown": "voldown", "mute": "mute"}
     if action in keys:
         winput.combo(keys[action])

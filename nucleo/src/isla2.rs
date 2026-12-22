@@ -67,7 +67,11 @@ static DESPIERTA: (Mutex<bool>, std::sync::Condvar) = (Mutex::new(false), std::s
 
 /// Encola una acción completa (cuerpo JSON) para el servidor y despierta el sondeo.
 fn accion(cuerpo: &str) {
-    ACCIONES.lock().unwrap().push(cuerpo.to_string());
+    let mut cola = ACCIONES.lock().unwrap();
+    // arrastrando una barra solo cuenta el último valor
+    if let Some(p) = ["{\"a\":\"mediavol\"", "{\"a\":\"volume\"", "{\"a\":\"brightness\""].into_iter().find(|p| cuerpo.starts_with(p)) { cola.retain(|x| !x.starts_with(p)); }
+    cola.push(cuerpo.to_string());
+    drop(cola);
     *DESPIERTA.0.lock().unwrap() = true;
     DESPIERTA.1.notify_all();
 }
@@ -246,6 +250,7 @@ struct Datos {
     lyrics_on: bool,
     music_tint_on: bool,
     volumen: f32,           // 0..100
+    vol_app: f32,           // 0..100, el de la app que suena (la barra de la pestaña de música)
     progress_dots: bool,    // estilo «pixeles»
     arte: Option<(String, Vec<u8>)>,
     fondo: Option<Vec<u8>>, // la misma carátula, preparada para llenar la isla
@@ -654,6 +659,7 @@ fn leer_datos(v: &Valor) -> Datos {
         lyrics_on: v.get("lyrics").verdad(),
         music_tint_on: if v.get("musicTint").es_nulo() { true } else { v.get("musicTint").verdad() },
         volumen: audio.get("volume").num().map(|x| x.clamp(0.0, 100.0) as f32).unwrap_or(100.0),
+        vol_app: audio.get("appAudio").get("volume").num().or_else(|| audio.get("volume").num()).map(|x| x.clamp(0.0, 100.0) as f32).unwrap_or(100.0),
         progress_dots: { let ps = v.get("progressStyle").texto(); ps.is_empty() || ps == "pixeles" },
         arte: None,
         fondo: None,
@@ -1386,6 +1392,8 @@ struct Isla {
     niveles: [Muelle; 2],   // brillo y volumen de la pestaña de controles
     nivel_mio: Instant,     // hasta cuándo manda lo que acaba de mover el usuario
     nivel_envio: Instant,
+    vol_mio: Instant,       // lo mismo para el volumen de la app que suena
+    play_mio: Option<(bool, Instant)>, // sonando o en pausa, recién pulsado y sin confirmar
     pest_fade: Muelle,
     forma_cerrada: Forma,
     viaje: f32, // de qué lado entra la pestaña nueva: 1 = derecha, -1 = izquierda, 0 = recién abierta
@@ -1716,6 +1724,50 @@ impl Isla {
         if ya || ahora.duration_since(self.nivel_envio) > Duration::from_millis(70) {
             self.nivel_envio = ahora;
             accion(&format!("{{\"a\":\"{}\",\"v\":{v}}}", if k == 0 { "brightness" } else { "volume" }));
+        }
+    }
+
+    fn sobre_volumen(&mut self) -> bool {
+        let Some((x, y)) = self.raton_en.filter(|_| self.raton) else { return false };
+        let info = self.info_abierta();
+        let g = geometria_abierta(self);
+        let lay = layout_abierto(&self.datos, info, self.datos.letras.as_ref());
+        let (bx, by) = raton_a_base(x, y, g.ox, g.oy, g.s);
+        lay.info.has && R { x: lay.vol.x - 6.0, y: lay.vol_area.y, w: lay.vol.w + 12.0, h: lay.vol_area.h }.contiene(bx, by)
+    }
+
+    /// Volumen de la app que suena (el de la pestaña de música). Se oye mientras se arrastra.
+    fn poner_vol_app(&mut self, v: f32, ya: bool) {
+        let ahora = Instant::now();
+        let v = v.clamp(0.0, 100.0);
+        self.datos.vol_app = v;
+        self.vol_mio = ahora + Duration::from_millis(1500);
+        if ya || ahora.duration_since(self.nivel_envio) > Duration::from_millis(70) {
+            self.nivel_envio = ahora;
+            let (app, exe) = self.datos.musica.as_ref().map(|m| (m.app.clone(), m.exe.clone())).unwrap_or_default();
+            accion(&format!("{{\"a\":\"mediavol\",\"v\":{v:.1},\"app\":\"{}\",\"exe\":\"{}\"}}", escapar_json(&app), escapar_json(&exe)));
+        }
+    }
+
+    /// Play o pausa: se ve al momento y se pide el estado exacto, no «lo contrario de lo que haya».
+    fn play_pausa(&mut self) {
+        let pos = self.pos_cancion();
+        let Some(m) = self.datos.musica.as_mut() else { return };
+        m.sonando = !m.sonando;
+        let (suena, app) = (m.sonando, m.app.clone());
+        // el tiempo se queda donde está: sin esto daba un saltito al pausar y al seguir
+        self.cm.base = pos; self.cm.falta = 0.0; self.cm.en = Some(crate::reloj::ahora()); self.cm.prev_sonando = suena;
+        self.play_mio = Some((suena, Instant::now() + Duration::from_millis(1800)));
+        accion(&format!("{{\"a\":\"media\",\"v\":\"{}\",\"app\":\"{}\"}}", if suena { "play" } else { "pause" }, escapar_json(&app)));
+    }
+
+    /// Un estado que salió antes de que el reproductor obedeciera no le da la vuelta al botón recién pulsado.
+    fn respetar_play(&mut self, d: &mut Datos) {
+        let Some((suena, hasta)) = self.play_mio else { return };
+        let misma = matches!((&d.musica, &self.datos.musica), (Some(a), Some(b)) if a.titulo == b.titulo && a.app == b.app);
+        match d.musica.as_mut() {
+            Some(m) if misma && m.sonando != suena && Instant::now() < hasta => m.sonando = suena,
+            _ => self.play_mio = None,
         }
     }
 
@@ -2358,7 +2410,7 @@ fn pintar_abierta(
     let queda = (dur - pos_ui).max(0.0);
     l.texto_con("Consolas", &format!("-{}", reloj(queda)), rect(e.x(406.0), e.y(lay.bottom_y - 1.0), e.l(44.0), e.l(16.0)), 11.0 * s, 600, pelo, Alinear::Der);
     l.simbolo('\u{E767}', rect(e.x(164.5), e.y(lay.bottom_y), e.l(15.0), e.l(15.0)), 11.0 * s, if claro { base_lyr.alfa(0.7) } else { Color(235.0 / 255.0, 238.0 / 255.0, 242.0 / 255.0, 0.7) });
-    let vf = (vol_vista.unwrap_or(d.volumen) / 100.0).clamp(0.0, 1.0);
+    let vf = (vol_vista.unwrap_or(d.vol_app) / 100.0).clamp(0.0, 1.0);
     let vy = lay.vol.y + lay.vol.h / 2.0;
     l.caja(e.r(R { x: lay.vol.x, y: vy - 1.5, w: lay.vol.w, h: 3.0 }), 1.5 * s, if claro { base_lyr.alfa(0.18) } else { Color(1.0, 1.0, 1.0, 0.18) });
     if vf > 0.0 {
@@ -2888,6 +2940,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         if let Some(l) = &i.lienzo { l.olvidar(|q| q.strip_prefix("icono:clip:").map_or(false, |id| !c.iter().any(|x| x.id.to_string() == id))); }
                         i.clips = c;
                     }
+                    i.respetar_play(&mut d);
+                    if i.arrastre == Some(Arrastre::Vol) || Instant::now() < i.vol_mio { d.vol_app = i.datos.vol_app; }
                     let mio = Instant::now() < i.nivel_mio;
                     if let Some(c) = &d.controles {
                         let brillo = if mio { i.ctl.brillo } else { c.brillo };
@@ -2936,7 +2990,9 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         i.seek_vista = Some(((bx - lay.seek.x) / lay.seek.w).clamp(0.0, 1.0));
                     } else if lay.info.has && vol_hit.contiene(bx, by) {
                         i.arrastre = Some(Arrastre::Vol);
-                        i.vol_vista = Some(((bx - lay.vol.x) / lay.vol.w).clamp(0.0, 1.0) * 100.0);
+                        let v = ((bx - lay.vol.x) / lay.vol.w).clamp(0.0, 1.0) * 100.0;
+                        i.vol_vista = Some(v);
+                        i.poner_vol_app(v, true);
                     }
                     despertar(h);
                 }
@@ -2986,6 +3042,10 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     }
                 } else if i.abierto && i.pestana == "remind" && i.raton_en.map_or(false, |(x, y)| { let g = geometria_abierta(i); let p = raton_a_base(x, y, g.ox, g.oy, g.s); RE_MINUTOS.contiene(p.0, p.1) }) {
                     i.mover_minutos(if ((w.0 >> 16) as i16) > 0 { 1.0 } else { -1.0 });
+                    despertar(h);
+                } else if i.abierto && i.pestana == "music" && i.sobre_volumen() {
+                    let paso = ((w.0 >> 16) as i16) as f32 / 120.0 * if i.datos.rueda_al_reves { -4.0 } else { 4.0 };
+                    i.poner_vol_app(i.datos.vol_app + paso, true);
                     despertar(h);
                 } else if i.abierto && i.pestana == "music" {
                     // la rueda pasea por la letra, en cualquier punto de la isla menos el volumen
@@ -3043,7 +3103,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     match drag {
                         Arrastre::Nivel(k) => i.poner_nivel(k, co_valor(k, by), false),
                         Arrastre::Seek => { if lay.info.has { i.seek_vista = Some(((bx - lay.seek.x) / lay.seek.w).clamp(0.0, 1.0)); } }
-                        Arrastre::Vol => { i.vol_vista = Some(((bx - lay.vol.x) / lay.vol.w).clamp(0.0, 1.0) * 100.0); }
+                        Arrastre::Vol => { let v = ((bx - lay.vol.x) / lay.vol.w).clamp(0.0, 1.0) * 100.0; i.vol_vista = Some(v); i.poner_vol_app(v, false); }
                     }
                 }
                 despertar(h);
@@ -3084,9 +3144,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                                 i.ir_a_segundo(pos);
                             }
                             Arrastre::Vol => {
-                                let v = i.vol_vista.unwrap_or(i.datos.volumen).clamp(0.0, 100.0);
-                                let (app, exe) = i.datos.musica.as_ref().map(|m| (m.app.clone(), m.exe.clone())).unwrap_or_default();
-                                accion(&format!("{{\"a\":\"mediavol\",\"v\":{v:.1},\"app\":\"{}\",\"exe\":\"{}\"}}", escapar_json(&app), escapar_json(&exe)));
+                                let v = i.vol_vista.take().unwrap_or(i.datos.vol_app);
+                                i.poner_vol_app(v, true);
                             }
                         }
                         despertar(h);
@@ -3198,8 +3257,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                             return Some(LRESULT(0));
                         }
                         if lay.play.contiene(bx, by) {
-                            if let Some(m) = i.datos.musica.as_mut() { m.sonando = !m.sonando; }
-                            accion("{\"a\":\"media\",\"v\":\"toggle\"}");
+                            i.play_pausa();
                             despertar(h);
                             return Some(LRESULT(0));
                         }
@@ -3401,7 +3459,7 @@ pub fn crear(puerto: u16) {
             cerrada: (0.0, 0.0), esc: Escena::default(), frase_vieja: Default::default(),
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
             giro: 0, abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
-            tonos: HashMap::new(), arch: EstadoArchivos::default(), wid: EstadoW::default(), lla: EstadoL::default(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), viaje: 0.0, forma_cerrada: Forma::Flotante, desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
+            tonos: HashMap::new(), arch: EstadoArchivos::default(), wid: EstadoW::default(), lla: EstadoL::default(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), vol_mio: Instant::now(), play_mio: None, pest_fade: Muelle::new(1.0, 120.0, 1.0), viaje: 0.0, forma_cerrada: Forma::Flotante, desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
             aviso: None, aviso_de: None, silenciadas: HashMap::new(), ultimos: HashMap::new(), rafaga: 0, en_gota: false, velo: Muelle::new(1.0, 260.0, 1.0), bot_fade: Muelle::new(0.0, 160.0, 1.0), vistos: HashSet::new(), mic_antes: None, bat_antes: None, evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
@@ -3873,7 +3931,9 @@ mod pruebas {
         assert_eq!(d.tabs_ocultas, vec!["phone"]);
         assert!(!d.lyrics_on);
         assert!(!d.music_tint_on);
-        assert_eq!(d.volumen, 42.0);
+        assert_eq!((d.volumen, d.vol_app), (42.0, 42.0));
+        let app = leer_datos(&json::leer(r#"{"audio":{"volume":100,"appAudio":{"name":"Spotify","volume":78}}}"#));
+        assert_eq!((app.volumen, app.vol_app), (100.0, 78.0));
         assert!(!d.progress_dots);
         let vacio = leer_datos(&json::leer(r#"{}"#));
         assert!(vacio.music_tint_on && vacio.progress_dots && vacio.lyrics_on == false);

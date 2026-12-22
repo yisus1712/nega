@@ -2274,7 +2274,7 @@ class Server:
             cfg = self.store.config
             fm, fa = cfg.get("media_filter", "any"), cfg.get("media_apps", "")
             prev_title = (self.state.get("media") or {}).get("title")
-            await media.command(d.get("v"), d.get("pos"), fm, fa)
+            await media.command(d.get("v"), d.get("pos"), fm, fa, app=str(d.get("app") or ""))
             await asyncio.sleep(0.14)
             try:
                 m = await media.now_playing(fm, fa)
