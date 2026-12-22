@@ -46,20 +46,22 @@ pub enum Alinear { Izq, Centro, Der }
 
 /// Pone a la ventana el cristal de Windows 11 (acrílico), esquinas redondeadas del sistema y modo
 /// oscuro. En Windows 10 no hay cristal: queda el color de fondo que se pinte.
-pub fn cristal(hwnd: HWND, oscuro: bool, tinte: u32) {
+/// Solo prepara la ventana: el acrílico se pone al enseñarla y se quita al esconderla
+/// (`acento_acrilico`). Con él puesto, Windows dibuja el cristal aunque la ventana esté oculta y
+/// tras arrancar quedaba un cuadro translúcido en la esquina de la pantalla.
+pub fn cristal(hwnd: HWND, oscuro: bool) {
     unsafe {
         let osc: i32 = oscuro as i32;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &osc as *const _ as _, 4);
         let esquina = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &esquina as *const _ as _, 4);
-        // DWMWA_SYSTEMBACKDROP_TYPE no pinta nada en una ventana WS_POPUP sin marco; el «accent»
-        // de la ventana (lo que usan las barras y menús de terceros) sí da el acrílico de verdad.
-        acento_acrilico(hwnd, tinte);
     }
 }
 
-/// `tinte` en 0xAABBGGRR: el color y la opacidad del velo que Windows pone sobre el difuminado.
-pub fn acento_acrilico(hwnd: HWND, tinte: u32) {
+/// DWMWA_SYSTEMBACKDROP_TYPE no pinta nada en una ventana WS_POPUP sin marco; el «accent» de la
+/// ventana (lo que usan las barras y menús de terceros) sí da el acrílico de verdad.
+/// `tinte` en 0xAABBGGRR: el color y la opacidad del velo sobre el difuminado; `None` lo quita.
+pub fn acento_acrilico(hwnd: HWND, tinte: Option<u32>) {
     #[repr(C)]
     struct Acento { estado: u32, banderas: u32, color: u32, animacion: u32 }
     #[repr(C)]
@@ -70,7 +72,7 @@ pub fn acento_acrilico(hwnd: HWND, tinte: u32) {
         let Some(f) = windows::Win32::System::LibraryLoader::GetProcAddress(user, windows::core::s!("SetWindowCompositionAttribute")) else { return };
         let f: Fn = std::mem::transmute(f);
         // 4 = ACCENT_ENABLE_ACRYLICBLURBEHIND; banderas 2 = usar el color dado
-        let mut a = Acento { estado: 4, banderas: 2, color: tinte, animacion: 0 };
+        let mut a = Acento { estado: if tinte.is_some() { 4 } else { 0 }, banderas: 2, color: tinte.unwrap_or(0), animacion: 0 };
         let mut d = Datos { atributo: 19 /* WCA_ACCENT_POLICY */, datos: &mut a as *mut _ as _, tam: std::mem::size_of::<Acento>() };
         f(hwnd, &mut d);
     }
@@ -425,7 +427,7 @@ impl Lienzo {
         unsafe {
             let Ok(lay) = self.m.dwrite.CreateTextLayout(&u, &f, 4000.0, 100.0) else { return 0.0 };
             let mut m = DWRITE_TEXT_METRICS::default();
-            if lay.GetMetrics(&mut m).is_ok() { m.widthIncludingTrailingWhitespace } else { 0.0 }
+            if lay.GetMetrics(&mut m).is_ok() { holgura(m.widthIncludingTrailingWhitespace) } else { 0.0 }
         }
     }
 
@@ -564,7 +566,7 @@ impl Lienzo {
         unsafe {
             let Ok(lay) = self.m.dwrite.CreateTextLayout(&u, &f, 4000.0, 100.0) else { return 0.0 };
             let mut m = DWRITE_TEXT_METRICS::default();
-            if lay.GetMetrics(&mut m).is_ok() { m.widthIncludingTrailingWhitespace } else { 0.0 }
+            if lay.GetMetrics(&mut m).is_ok() { holgura(m.widthIncludingTrailingWhitespace) } else { 0.0 }
         }
     }
 
@@ -674,6 +676,9 @@ impl Lienzo {
         }
     }
 }
+
+/// Un pelo más de lo que mide: con el ancho justo, el redondeo hacía que «APP» saliera «A…».
+fn holgura(w: f32) -> f32 { if w > 0.0 { w + 0.75 } else { 0.0 } }
 
 const GENERIC_READ_ACCESS: windows::Win32::Foundation::GENERIC_ACCESS_RIGHTS = windows::Win32::Foundation::GENERIC_READ;
 

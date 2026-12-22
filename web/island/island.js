@@ -749,6 +749,14 @@ function stateUrl(lite = true) {
 }
 window.__setMonPt = (mx, my) => { _monMx = String(mx); _monMy = String(my); poll1(); };
 let _pollBusy = false;
+/* Un fallo al pintar no puede dejar la isla sin salir: se apunta en el registro y se sigue. */
+let _falloDicho = "";
+function aplicar() {
+  try { apply(); } catch (e) {
+    const m = String((e && e.stack) || e).slice(0, 300);
+    if (m !== _falloDicho) { _falloDicho = m; console.error("isla:", m); act({ a: "diag", msg: "isla " + m }); }
+  }
+}
 async function poll() {
   if (_pollBusy) return;                 /* una sola cadena de sondeo por ventana */
   _pollBusy = true;
@@ -758,7 +766,7 @@ async function poll() {
     const r = await api(stateUrl(true));
     if (r.ok) {
       S = await r.json();
-      apply();
+      aplicar();
       signalData();
     }
   } catch {}
@@ -908,7 +916,7 @@ function apply() {
   island.classList.toggle("toast-quiet", !!(toastLiveEarly && !open && toast && toast.quiet));
   if (toastLiveEarly && !open) island.classList.add("toast");
   else if (open) island.classList.remove("toast");
-  const shapeSig = `${sc}|${S.slimWidth}|${S.topGap}|${S.sideMargin}|${S.cornerScale}|${sh.mode}|${sh.slim}|${sh.hideMax}|${S.idleShow}|${S.idleAlign}|${S.hideUntilHover}|${S.islandPos}|${S.islandMonitor}|${S.sideHeightPct}|${toastLiveEarly}`;
+  const shapeSig = `${open ? S.islandOpenScale : S.islandScale}|${S.slimWidth}|${S.topGap}|${S.sideMargin}|${S.cornerScale}|${sh.mode}|${sh.slim}|${sh.hideMax}|${S.idleShow}|${S.idleAlign}|${S.hideUntilHover}|${S.islandPos}|${S.islandMonitor}|${S.sideHeightPct}|${toastLiveEarly}`;
   if (modeChanged || toastLiveEarly || shapeSig !== lastShapeSig) {
     lastShapeSig = shapeSig;
     shape(true);
@@ -1674,7 +1682,7 @@ $$("[data-media]").forEach((b) => (b.onclick = async (e) => {
     setTimeout(poll1, 850);
   }
 }));
-async function poll1() { try { S = await api(stateUrl(true)).then((r) => r.json()); apply(); signalData(); } catch {} }
+async function poll1() { try { S = await api(stateUrl(true)).then((r) => r.json()); aplicar(); signalData(); } catch {} }
 let appVolLockUntil = 0;
 function paintVol(el) { el.style.setProperty("--p", el.value + "%"); }
 function volInput(el) {

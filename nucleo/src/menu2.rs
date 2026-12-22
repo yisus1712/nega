@@ -524,6 +524,9 @@ fn boton(h: HWND, e: &mut Estado, b: &str) {
 
 // ---------- mostrar / ocultar ----------
 
+/// Color del velo del acrílico (0xAABBGGRR), que solo está puesto mientras el menú se ve.
+static VELO: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 fn mostrar(h: HWND, e: &mut Estado, x: i32, y: i32) {
     *MOSTRADO_EN.lock().unwrap() = Some(Instant::now());
     e.vista = Vista::Inicio; e.busqueda.clear(); e.sel = 0; e.teclado = false; e.scroll = 0.0; e.scroll_obj = 0.0;
@@ -542,6 +545,7 @@ fn mostrar(h: HWND, e: &mut Estado, x: i32, y: i32) {
         }
     }
     pintar(e); // primer fotograma ya listo (transparente) antes de enseñar la ventana
+    crate::d2d::acento_acrilico(h, Some(VELO.load(std::sync::atomic::Ordering::Relaxed)));
     unsafe {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, (ANCHO * s).round() as i32, (ALTO * s).round() as i32, SWP_SHOWWINDOW);
         if !modo_prueba() {
@@ -583,6 +587,7 @@ fn ocultar_ya(h: HWND, e: &mut Estado) {
     e.cerrando_desde = None;
     unsafe {
         let _ = ShowWindow(h, SW_HIDE);
+        crate::d2d::acento_acrilico(h, None);
         let _ = KillTimer(Some(h), TEMPORIZADOR);
     }
     *OCULTO_EN.lock().unwrap() = Some(Instant::now());
@@ -823,14 +828,17 @@ pub fn crear(puerto: u16) {
         let h = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
             w!("NegaMenuVivo"), w!("Nega · Inicio"), WS_POPUP,
-            0, 0, ANCHO as i32, ALTO as i32, None, None, Some(inst), None,
+            // fuera de la pantalla hasta el primer clic: aunque esté oculta, Windows le dibujaba el
+            // borde y el cristal en la esquina nada más arrancar
+            -32000, -32000, ANCHO as i32, ALTO as i32, None, None, Some(inst), None,
         ).unwrap_or_else(|_| { eprintln!("no pude crear la ventana"); std::process::exit(1) });
         *HWND_MENU.lock().unwrap() = h.0 as isize;
         let claro = *THEME.lock().unwrap() == "blanco";
         // velo del acrílico en 0xAABBGGRR: oscuro azulado o claro, casi opaco para que se lea bien
         let velo = std::env::var("NEGA_MENU_VELO").ok().and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
             .unwrap_or(if claro { 0xB8F7F5F3 } else { 0xA0201C18 });
-        crate::d2d::cristal(h, !claro, velo);
+        crate::d2d::cristal(h, !claro);
+        VELO.store(velo, std::sync::atomic::Ordering::Relaxed);
         match Lienzo::nuevo(h, ANCHO as u32, ALTO as u32) {
             Ok(l) => E.with(|c| c.borrow_mut().lienzo = Some(l)),
             Err(err) => {

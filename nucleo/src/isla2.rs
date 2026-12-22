@@ -2911,7 +2911,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 let sp = i.escala_pantalla;
                 let (x, y) = ((l.0 & 0xFFFF) as i16 as f32 / sp, ((l.0 >> 16) & 0xFFFF) as i16 as f32 / sp);
                 if i.abierto {
-                    let _ = KillTimer(Some(h), TEMPORIZADOR + 3);
+                    // un toque sin ratón encima (táctil) no la deja abierta para siempre
+                    if i.raton { let _ = KillTimer(Some(h), TEMPORIZADOR + 3); } else { SetTimer(Some(h), TEMPORIZADOR + 3, 6000, None); }
                     let info = i.info_abierta();
                     let g = geometria_abierta(i);
                     let lay = layout_abierto(&i.datos, info, i.datos.letras.as_ref());
@@ -3047,7 +3048,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 let sp = i.escala_pantalla;
                 let (x, y) = ((l.0 & 0xFFFF) as i16 as f32 / sp, ((l.0 >> 16) & 0xFFFF) as i16 as f32 / sp);
                 if i.abierto {
-                    let _ = KillTimer(Some(h), TEMPORIZADOR + 3);
+                    // un toque sin ratón encima (táctil) no la deja abierta para siempre
+                    if i.raton { let _ = KillTimer(Some(h), TEMPORIZADOR + 3); } else { SetTimer(Some(h), TEMPORIZADOR + 3, 6000, None); }
                     if let Some(drag) = i.arrastre.take() {
                         let info = i.info_abierta();
                         let g = geometria_abierta(i);
