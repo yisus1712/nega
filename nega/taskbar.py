@@ -1445,6 +1445,17 @@ def _icon_png_uncached(path, size):
         return None
 
 
+def icon_is_blank(png):
+    """True si el icono es un cuadrado de un solo color (o vacío): no dice nada de la app."""
+    try:
+        import io
+        from PIL import Image
+        with Image.open(io.BytesIO(png)) as im:
+            return all(lo == hi for lo, hi in im.convert("RGBA").getextrema())
+    except Exception:
+        return False
+
+
 def icon_png(path, size=64):
     """PNG del icono de un .exe o acceso directo, sin la flecha de acceso directo."""
     if not path or str(path).startswith("\\\\"):

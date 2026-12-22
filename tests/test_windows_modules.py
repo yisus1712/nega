@@ -221,6 +221,18 @@ class WindowsModulesTests(unittest.TestCase):
             got_fb = tray_native.list_tray_items(show_all=False, hidden=["securityhealthsystray.exe"])
         self.assertEqual([x["bn"] for x in got_fb], ["radeonsoftware.exe"])
 
+    def test_blank_icons_are_detected(self):
+        import io
+        from PIL import Image
+        from nega import taskbar
+        im = Image.new("RGBA", (16, 16), (0, 0, 255, 255))
+        def png(x):
+            b = io.BytesIO(); x.save(b, "PNG"); return b.getvalue()
+        self.assertTrue(taskbar.icon_is_blank(png(im)))
+        im.putpixel((3, 3), (255, 255, 255, 255))
+        self.assertFalse(taskbar.icon_is_blank(png(im)))
+        self.assertFalse(taskbar.icon_is_blank(b"no es una imagen"))
+
     def test_pinned_app_survives_versioned_folder_update(self):
         """Discord borra app-1.0.X al actualizarse: el anclado viejo salía como una «D»."""
         import tempfile

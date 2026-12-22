@@ -1394,7 +1394,8 @@ class Server:
         p = req.query.get("p", "")
         if p:
             png = await asyncio.get_running_loop().run_in_executor(None, taskbar.icon_png, p, 64)
-            if png:
+            # EarTrumpet y otras de la tienda traen en el .exe un cuadrado liso: mejor la inicial
+            if png and not taskbar.icon_is_blank(png):
                 return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "max-age=600"})
         raise web.HTTPNotFound()
 
