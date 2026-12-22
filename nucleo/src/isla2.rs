@@ -149,6 +149,7 @@ struct Datos {
     acento: Color,
     titulo_cerrada: bool,
     musica_viva: bool,
+    regla: String,       // appRules de la app que está delante (slim | hud | hide)
     oculta: bool,        // pantalla completa, isla apagada…
     retraso_abrir: u32,     // openDelay (ms)
     forma_reposo: String,   // shapeIdle: escritorio sin ventana delante
@@ -198,6 +199,10 @@ struct Datos {
     esconder: bool,      // hideUntilHover: no se ve hasta llevar el ratón arriba
     texto_grande: f32,   // textSize
     reposo_izq: bool,    // idleAlign
+    pixeles: bool,       // visualizer: ecualizador de cuadraditos
+    al_abrir: String,    // openTabMode: last | music | activity | widgets
+    mic_avisa: bool,     // micHud
+    bateria: Option<(bool, i32)>, // enchufada y %; None = sin batería o aviso apagado (hudBattery)
     gota: bool,          // notifStyle: una sola línea que crece al pasar el ratón
     callados: Vec<(String, f64)>, // notifMuted: app y hasta cuándo
     hora_exacta: bool,
@@ -418,11 +423,11 @@ pub(crate) fn fuente_de(clave: &str) -> String {
 }
 
 /// Regla por app «ocultar»: manda la primera que coincide con la ventana activa, como en la isla HTML.
-fn regla_oculta(v: &Valor) -> bool {
+fn regla_de(v: &Valor) -> String {
     let exe = v.get("fgExe").texto().to_lowercase();
     v.get("appRules").lista().iter()
         .find(|r| { let e = r.get("exe").texto().to_lowercase(); !e.is_empty() && exe.contains(&e) })
-        .map_or(false, |r| r.get("mode").texto() == "hide")
+        .map_or(String::new(), |r| r.get("mode").texto().to_string())
 }
 
 /// Texto de un aviso, vacío si solo repite el nombre de la app o el título.
@@ -499,7 +504,8 @@ fn leer_datos(v: &Valor) -> Datos {
         acento: hex(v.get("accent").texto()).unwrap_or_default(),
         titulo_cerrada: v.get("closedTitle").bool_o(true),
         musica_viva: v.get("liveMusic").bool_o(true),
-        oculta: !v.get("island").bool_o(true) || (v.get("hideInFullscreen").bool_o(true) && v.get("fgFull").bool_o(false)) || regla_oculta(v),
+        regla: regla_de(v),
+        oculta: !v.get("island").bool_o(true) || (v.get("hideInFullscreen").bool_o(true) && v.get("fgFull").bool_o(false)) || regla_de(v) == "hide",
         retraso_abrir: v.get("openDelay").num().map(|x| x.clamp(0.0, 600.0) as u32).unwrap_or(140),
         forma_reposo: { let b = v.get("mode").texto(); let x = v.get("shapeIdle").texto(); (if x.is_empty() { if b.is_empty() { "flotante" } else { b } } else { x }).to_string() },
         forma_ventana: { let b = v.get("mode").texto(); let x = v.get("shapeWindowed").texto(); (if x.is_empty() { if b.is_empty() { "flotante" } else { b } } else { x }).to_string() },
@@ -558,6 +564,10 @@ fn leer_datos(v: &Valor) -> Datos {
         esconder: v.get("hideUntilHover").bool_o(false),
         texto_grande: match v.get("textSize").texto() { "large" => 1.08, "xlarge" => 1.13, _ => 1.0 },
         reposo_izq: v.get("idleAlign").texto() == "izquierda",
+        pixeles: v.get("visualizer").texto() == "pixeles",
+        al_abrir: v.get("openTabMode").texto().to_string(),
+        mic_avisa: v.get("micHud").bool_o(true),
+        bateria: stats.get("battery").get("percent").num().filter(|_| v.get("hudBattery").bool_o(true)).map(|p| (stats.get("battery").get("plugged").verdad(), p as i32)),
         gota: v.get("notifStyle").texto() == "gota",
         callados: v.get("notifMuted").pares().iter().filter_map(|(k, t)| Some((k.to_string(), t.num()?))).collect(),
         aviso_seg: v.get("notifDuration").num().unwrap_or(6.0).clamp(2.0, 15.0),
@@ -1311,6 +1321,7 @@ struct Isla {
     velo: Muelle, // 0 = escondida (hideUntilHover)
     bot_fade: Muelle,
     vistos: HashSet<String>,
+    mic_antes: Option<bool>, bat_antes: Option<(bool, bool)>,
     evento_visto: Option<f64>,
     primera: bool,
     region: (i32, i32),
@@ -1366,6 +1377,7 @@ enum Forma { Muesca, Flotante, Fina }
 /// La forma según lo que hay delante, como `resolveIslandShape` de la isla HTML.
 fn forma_de(d: &Datos, aviso: bool) -> Forma {
     let f = |x: &str| if x == "muesca" { Forma::Muesca } else { Forma::Flotante };
+    if d.regla == "slim" { return if aviso { Forma::Flotante } else { Forma::Fina }; }
     if d.fg_grande {
         if aviso { return if d.forma_max == "muesca" { Forma::Muesca } else { Forma::Flotante }; }
         if d.forma_max == "slim" { return Forma::Fina; }
@@ -1530,6 +1542,21 @@ impl Isla {
     fn duracion_abierta(&self) -> f64 {
         if let Some(pc) = &self.prueba_cancion { return pc.total.max(1.0); }
         self.datos.musica.as_ref().map(|m| m.dur).unwrap_or(0.0)
+    }
+
+    /// Al pasar el ratón o hacer clic: la pestaña que dice «Cuando se abre la isla» en Ajustes.
+    fn abrir_segun_ajuste(&mut self, h: HWND) {
+        if self.abierto { return; }
+        let en_aviso = matches!(self.modo, Modo::Aviso { .. });
+        let t = match self.datos.al_abrir.as_str() {
+            "music" => "music",
+            "widgets" => "widgets",
+            "activity" => if self.datos.vivo.actividad.is_some() { "activity" } else if self.datos.musica.is_some() { "music" } else { "widgets" },
+            _ => self.pestana,
+        };
+        if t == "widgets" && !en_aviso { pedir_abrir_tab("widgets"); return; } // esa pestaña la dibuja la otra isla
+        self.abrir(h);
+        if !en_aviso && self.pestana != t { self.poner_pestana(t); self.actualizar(h); }
     }
 
     /// Abre la isla en la pestaña de música (la dibuja Rust).
@@ -1814,6 +1841,23 @@ impl Isla {
             _ => {}
         }
         self.primera = false;
+        // micrófono y batería: una línea breve, sin quitar un aviso que ya se esté viendo
+        let mut breve = None;
+        let punto = |c: Color, a: &str, b: String| Linea { punto: Some(c), negrita: a.into(), texto: b, insignia: String::new(), color_ins: APAGADO, icono: String::new(), ancha: false };
+        let mudo = self.datos.mic_mudo;
+        if self.mic_antes.replace(mudo).map_or(false, |x| x != mudo) && self.datos.mic_avisa {
+            breve = Some(punto(if mudo { Color::rgb(0xff, 0x6b, 0x6b) } else { Color::rgb(0x3d, 0xdc, 0x97) }, "Micrófono", if mudo { "silenciado".into() } else { "activo".into() }));
+        }
+        if let Some((enchufada, p)) = self.datos.bateria {
+            let ahora = (enchufada, p <= 20);
+            if self.bat_antes.replace(ahora).map_or(false, |x| x != ahora) {
+                let (c, t) = if enchufada { (Color::rgb(0x3d, 0xdc, 0x97), "Cargando") } else if p <= 20 { (Color::rgb(0xff, 0x6b, 0x6b), "Batería baja") } else { (Color::rgb(0xff, 0xc8, 0x57), "Con batería") };
+                breve = Some(punto(c, t, format!("{p} %")));
+            }
+        }
+        if let (Some(b), None, None, false) = (breve, &nuevo, &self.aviso, self.abierto) {
+            self.aviso = Some((Modo::Linea(b), Instant::now() + Duration::from_millis(2400)));
+        }
         if let Some(m) = nuevo {
             let dur = Duration::from_secs_f64(if de.is_some() { self.datos.aviso_seg.max(2.0) } else { 4.5 });
             let dur = if rafaga > 0 { dur.max(Duration::from_secs(8)) } else { dur };
@@ -2422,7 +2466,12 @@ fn pintar(i: &mut Isla) {
                     let v = if m.sonando { 0.35 + 0.65 * (0.5 + 0.5 * (t * std::f32::consts::TAU + fase).sin()) } else { 0.4 };
                     let bh = (alto_eq * v).max(2.0 * s);
                     let bx = eq_x + k as f32 * (bw + gap);
-                    l.caja(rect(bx, (h + alto_eq) / 2.0 - bh, bw, bh), bw / 2.0, acento.alfa(op * if m.sonando { 1.0 } else { 0.4 }));
+                    let col = acento.alfa(op * if m.sonando { 1.0 } else { 0.4 });
+                    if d.pixeles {
+                        // «Píxeles»: la misma barra partida en cuadraditos, de abajo arriba
+                        let (alto, paso) = (2.2 * s, 3.4 * s);
+                        for n in 0..((bh / paso).round() as i32).max(1) { l.caja(rect(bx, (h + alto_eq) / 2.0 - alto - n as f32 * paso, bw, alto), 0.7 * s, col); }
+                    } else { l.caja(rect(bx, (h + alto_eq) / 2.0 - bh, bw, bh), bw / 2.0, col); }
                 }
                 if i.datos.titulo_cerrada {
                     let ancho = (eq_x - 8.0 * s - x).max(0.0);
@@ -2633,7 +2682,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
             WM_TIMER if w.0 == TEMPORIZADOR + 2 => {
                 // el ratón se ha quedado encima: abrir la isla grande, como al pasar por la HTML
                 let _ = KillTimer(Some(h), TEMPORIZADOR + 2);
-                if i.raton && !i.abierto && !i.con_botones() { i.abrir(h); }
+                if i.raton && !i.abierto && !i.con_botones() { i.abrir_segun_ajuste(h); }
                 Some(LRESULT(0))
             }
             WM_TIMER if w.0 == TEMPORIZADOR + 3 => {
@@ -2972,7 +3021,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 // isla compacta: la alarma que suena se silencia con el clic (timer_ack) y se abre música
                 let alarma = i.vivo_prueba.as_ref().unwrap_or(&i.datos.vivo).alarma;
                 if alarma { accion("{\"a\":\"timer_ack\"}"); }
-                i.abrir(h);
+                i.abrir_segun_ajuste(h);
                 Some(LRESULT(0))
             }
             WM_MOUSEACTIVATE => Some(LRESULT(MA_NOACTIVATE as isize)),
@@ -3112,7 +3161,7 @@ pub fn crear(puerto: u16) {
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
             abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
             tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
-            aviso: None, aviso_de: None, silenciadas: HashMap::new(), ultimos: HashMap::new(), rafaga: 0, en_gota: false, velo: Muelle::new(1.0, 260.0, 1.0), bot_fade: Muelle::new(0.0, 160.0, 1.0), vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
+            aviso: None, aviso_de: None, silenciadas: HashMap::new(), ultimos: HashMap::new(), rafaga: 0, en_gota: false, velo: Muelle::new(1.0, 260.0, 1.0), bot_fade: Muelle::new(0.0, 160.0, 1.0), vistos: HashSet::new(), mic_antes: None, bat_antes: None, evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
         let (mx, my) = ((mr.left + mr.right) / 2, mr.top + 10);
