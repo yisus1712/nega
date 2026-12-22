@@ -214,6 +214,13 @@ def cfg_orden(cfg):
     return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
 
 
+def _silencios(v):
+    """Apps silenciadas que siguen vigentes: {app: hasta cuándo}."""
+    ahora = time.time()
+    return {str(k): t for k, t in (v.items() if isinstance(v, dict) else ())
+            if isinstance(t, (int, float)) and ahora < t < ahora + 8 * 86400}
+
+
 def _recordatorio_vale(t, now):
     """Uno guardado a medias o con una hora imposible no puede impedir que Nega arranque."""
     try:
@@ -2097,6 +2104,7 @@ class Server:
             "idleShow": cfg.get("idle_show", "time"), "islandScale": cfg.get("island_scale", 90),
             "islandOpenScale": cfg.get("island_open_scale", 95), "cornerScale": cfg.get("corner_scale", 100),
             "hudVolume": cfg.get("hud_volume", True), "hideInCapture": bool(cfg.get("hide_in_capture", False)),
+            "notifStyle": cfg.get("notif_style", "limpia"), "notifMuted": _silencios(cfg.get("notif_muted")),
             "notifDuration": cfg.get("notif_duration", 6), "agentNotify": cfg.get("agent_notify", True),
             "notifyLocks": bool(cfg.get("notify_locks", False)),
             "dockStyle": cfg.get("dock_style", "isla"), "dockPos": cfg.get("dock_pos", "abajo"),
@@ -2281,6 +2289,7 @@ class Server:
                 "visualizer": ("barras", "pixeles"),
                 "progress_style": ("onda", "pixeles", "cometa", "barras", "simple", "corazones"),
                 "clip_layout": ("tarjetas", "lista"),
+                "notif_style": ("limpia", "gota"),
                 "temp_unit": ("C", "F"),
                 "weather_style": ("minimo", "colorido"),
                 "dock_media_style": ("vinilo", "portada", "onda"),
@@ -2930,6 +2939,17 @@ class Server:
             # sin aviso: el propio deslizador ya enseña el valor (el aviso salía en cada movimiento)
         elif a == "timer_ack":
             self._ring_until = 0.0
+        elif a == "mute_app":
+            # silencia los avisos de una app durante «min» minutos (0 = volver a mostrarlos)
+            app, minutos = str(d.get("app") or "").strip()[:120], d.get("min", 60)
+            if not app or isinstance(minutos, bool) or not isinstance(minutos, (int, float)):
+                raise web.HTTPBadRequest(text="Orden no válida")
+            callados = _silencios(self.store.config.get("notif_muted"))
+            callados.pop(app, None)
+            if minutos > 0:
+                callados[app] = time.time() + min(minutos, 7 * 1440) * 60
+            self.store.config["notif_muted"] = callados
+            self.store.save_config()
         elif a == "launcher_run":
             idx = int(d.get("slot", 0))
             slots = self.store.config.get("launcher_slots") or []

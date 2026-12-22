@@ -50,8 +50,43 @@ if (RUST_ISLA) {
     if (_islandHideTimer) { clearTimeout(_islandHideTimer); _islandHideTimer = null; }
     host.visible(true);
     const tt = t || undefined;
-    if (!open) setOpen(true, tt); else if (tt) showTab(tt);
+    if (open) { if (tt) showTab(tt); return; }
+    // la de Rust está abierta en el mismo sitio y con el mismo ancho: se cambia una por otra de
+    // golpe. Si esta creciera desde pequeña se verían las dos islas a la vez.
+    const raiz = document.documentElement;
+    if (tt) raiz.classList.add("relevo");
+    setOpen(true, tt);
+    if (tt) {
+      clearTimeout(rustRelevoT);
+      drawNotchSvg();
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (open && host.rustIsla) host.rustIsla("ocultar");
+        setTimeout(() => raiz.classList.remove("relevo"), 60);
+      }));
+    }
+    // si el ratón no llega a entrar en esta ventana, no se queda abierta para siempre
+    clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(() => { if (open && !island.matches(":hover")) setOpen(false); }, 6000);
   };
+}
+const RUST_TABS = ["music", "notifs", "controls", "launcher", "activity", "remind", "clip"];
+/* Estas pestañas las dibuja Rust: se abre la suya, ya desplegada, y esta desaparece al momento. */
+function cederARust(t) {
+  clearTimeout(rustRelevoT); clearTimeout(leaveTimer);
+  host.rustIsla(`${open ? "relevo" : "abrir"} ${t}`);
+  if (!open) return;
+  setTimeout(() => {
+    document.documentElement.classList.add("rust-compact");
+    setOpen(false);
+    clearTimeout(rustRelevoT); // la de Rust ya está abierta: no hay que devolverle el relevo
+    setIslandWinVisible(false, false);
+    shape(false);
+  }, 50);
+}
+/* Muchas apps repiten su nombre (o el título) en el texto del aviso: entonces no se enseña. */
+function cuerpoAviso(n) {
+  const b = String(n.body || "").trim(), k = b.toLowerCase();
+  return k === String(n.app || "").trim().toLowerCase() || k === String(n.title || "").trim().toLowerCase() ? "" : b;
 }
 let hoverTimer = null, leaveTimer = null, toast = null, seenEvents = null, seenNotif = null;
 let lastShape = { x: -1, y: -1, width: 0, height: 0 }, shrinkShapeTimer = null;
@@ -676,11 +711,7 @@ function showTab(t) {
 $$("#tabs button").forEach((b) => (b.onclick = (e) => {
   e.stopPropagation();
   // estas pestañas las dibuja Rust: se encoge esta y, al volver a la compacta, Rust la abre
-  if (RUST_ISLA && ["music", "notifs", "controls", "launcher", "activity", "remind", "clip"].includes(b.dataset.tab) && host.rustIsla) {
-    setOpen(false);
-    setTimeout(() => { if (!open && host.rustIsla) host.rustIsla(`abrir ${b.dataset.tab}`); }, 640);
-    return;
-  }
+  if (RUST_ISLA && RUST_TABS.includes(b.dataset.tab) && host.rustIsla) { cederARust(b.dataset.tab); return; }
   // el engranaje abre la ventana de Ajustes completa, como en el vídeo (en el navegador, la pestaña sencilla)
   if (b.dataset.tab === "settings" && host.openSettings) { setOpen(false); host.openSettings(); return; }
   showTab(b.dataset.tab);
@@ -852,11 +883,11 @@ function apply() {
   const ns = S.notifs || [];
   const nTop = ns[0] ? ns[0].id : 0;
   if (seenNotif === null) seenNotif = nTop;
-  else if (nTop && nTop !== seenNotif && (S.notifIsland === false || S.notifDnd) && !ns[0].test) seenNotif = nTop;
+  else if (nTop && nTop !== seenNotif && (S.notifIsland === false || S.notifDnd || (S.notifMuted || {})[ns[0].app]) && !ns[0].test) seenNotif = nTop;
   else if (nTop && nTop !== seenNotif) {
     seenNotif = nTop;
     const n = ns[0];
-    toast = { key: `n-${n.id}-${n.time}`, id: n.id, app: n.app, aumid: n.aumid || "", title: n.title, body: n.body || n.app, icon: n.icon, until: Date.now() + durMs };
+    toast = { key: `n-${n.id}-${n.time}`, id: n.id, app: n.app, aumid: n.aumid || "", title: n.title, body: cuerpoAviso(n), icon: n.icon, until: Date.now() + durMs };
     scheduleToastClear(durMs);
   }
   const toastLiveEarly = !!(toast && toast.until > Date.now());
@@ -898,8 +929,8 @@ function apply() {
   if (S.hideInCapture !== lastCap) { lastCap = !!S.hideInCapture; if (host.contentProtection) host.contentProtection(lastCap); }
   if (S.openTab && S.openTab.seq && S.openTab.seq !== lastOpenSeq) {
     lastOpenSeq = S.openTab.seq;
-    setOpen(true, S.openTab.tab);
-    showTab(S.openTab.tab);
+    if (RUST_ISLA && RUST_TABS.includes(S.openTab.tab) && host.rustIsla) cederARust(S.openTab.tab);
+    else { setOpen(true, S.openTab.tab); showTab(S.openTab.tab); }
   }
   /* a pantalla completa (un juego, un vídeo) no sale nada, ni siquiera los avisos, como hace
      Windows: una ventana que aparece encima de un juego a pantalla completa lo hace parpadear */
@@ -908,7 +939,9 @@ function apply() {
   if (hideFs && !toastOk && open) setOpen(false);
   const videoFs = !!(S.fgFull && /^(brave|chrome|msedge|firefox|opera|vivaldi|iexplore|vlc|mpc-hc|mpv|wmplayer|spotify)(\.exe)?$/i.test(String(S.fgExe || "")));
   const softHide = !!((S.fgBig && !S.fgFull) || videoFs);
-  setIslandWinVisible(S.island !== false && (!hideFs || toastOk) && (!sh.hideMax || toastOk || open), softHide);
+  // con la compacta en Rust, esta ventana solo existe a la vista mientras está abierta
+  if (RUST_ISLA && !open && document.documentElement.classList.contains("rust-compact")) setIslandWinVisible(false, true);
+  else setIslandWinVisible(S.island !== false && (!hideFs || toastOk) && (!sh.hideMax || toastOk || open), softHide);
   island.classList.toggle("hud-acc-dark", S.hudBgStyle === "acento" && isBrightRgb(hexToRgb(S.accent || "#eef3f8")));
   const hid = new Set(S.tabsHidden || []);
   $$("#tabs button[data-tab]").forEach((b) => { if (b.dataset.tab !== "settings") b.style.display = hid.has(b.dataset.tab) ? "none" : ""; });

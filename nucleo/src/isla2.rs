@@ -194,6 +194,8 @@ struct Datos {
     no_molestar: bool,
     avisos_isla: bool,   // notifIsland: los avisos saltan en la isla
     aviso_seg: f64,      // notifDuration
+    gota: bool,          // notifStyle: una sola línea que crece al pasar el ratón
+    callados: Vec<(String, f64)>, // notifMuted: app y hasta cuándo
     hora_exacta: bool,
     avisos_ok: bool,
     eventos_top: f64,
@@ -417,6 +419,13 @@ fn regla_oculta(v: &Valor) -> bool {
         .map_or(false, |r| r.get("mode").texto() == "hide")
 }
 
+/// Texto de un aviso, vacío si solo repite el nombre de la app o el título.
+fn cuerpo_util(cuerpo: &str, app: &str, titulo: &str) -> String {
+    let b = cuerpo.trim();
+    let k = b.to_lowercase();
+    if k == app.trim().to_lowercase() || k == titulo.trim().to_lowercase() { String::new() } else { b.to_string() }
+}
+
 fn leer_datos(v: &Valor) -> Datos {
     let m = v.get("media");
     let musica = if m.get("title").texto().is_empty() { None } else {
@@ -449,7 +458,7 @@ fn leer_datos(v: &Valor) -> Datos {
         app: n.get("app").texto().to_string(),
         aumid: n.get("aumid").texto().to_string(),
         titulo: n.get("title").texto().to_string(),
-        cuerpo: { let b = n.get("body").texto(); if b.is_empty() { n.get("app").texto().to_string() } else { b.to_string() } },
+        cuerpo: cuerpo_util(n.get("body").texto(), n.get("app").texto(), n.get("title").texto()),
         icono: n.get("icon").texto().to_string(),
         hora: n.get("time").num().unwrap_or(0.0),
     }).collect();
@@ -539,6 +548,8 @@ fn leer_datos(v: &Valor) -> Datos {
         controles: None,
         no_molestar: v.get("notifDnd").bool_o(false),
         avisos_isla: v.get("notifIsland").bool_o(true),
+        gota: v.get("notifStyle").texto() == "gota",
+        callados: v.get("notifMuted").pares().iter().filter_map(|(k, t)| Some((k.to_string(), t.num()?))).collect(),
         aviso_seg: v.get("notifDuration").num().unwrap_or(6.0).clamp(2.0, 15.0),
         hora_exacta: v.get("notifExactTime").bool_o(false),
         avisos_ok: v.get("notifOk").bool_o(true),
@@ -1283,7 +1294,10 @@ struct Isla {
     brillo: Muelle, solido: Muelle,   // reflejo que sigue al ratón (0 fuera, 1 encima)
     aviso: Option<(Modo, Instant)>,
     aviso_de: Option<Aviso>, // el aviso de una app que se enseña: con él salen los botones al pasar el ratón
-    silenciadas: HashMap<String, Instant>, // apps que no saltan hasta esa hora
+    silenciadas: HashMap<String, Instant>, // recién silenciadas, hasta que el servidor lo devuelva en `callados`
+    ultimos: HashMap<String, Vec<Instant>>, // cuándo llegaron los últimos avisos de cada app
+    rafaga: usize, // avisos seguidos de la app que se enseña (0 = lo normal)
+    en_gota: bool,
     bot_fade: Muelle,
     vistos: HashSet<String>,
     evento_visto: Option<f64>,
@@ -1354,11 +1368,30 @@ fn forma_de(d: &Datos, aviso: bool) -> Forma {
 /// Son los tamaños de island.css («tamaños reales», medidos a 1920×1080).
 /// Alto que añaden los botones de un aviso al pasar el ratón.
 const AV_BOTONES: f32 = 38.0;
-/// «Abrir» y «Silenciar 1 h», medidos desde la esquina de arriba a la izquierda del aviso ya crecido.
-fn botones_aviso(w: f32, h: f32, s: f32) -> [R; 2] {
-    let (x, y) = (70.0 * s, h - (AV_BOTONES + 3.0) * s);
-    let an = (w - x - 18.0 * s - 8.0 * s) / 2.0;
-    [R { x, y, w: an, h: 29.0 * s }, R { x: x + an + 8.0 * s, y, w: an, h: 29.0 * s }]
+/// Avisos de una app en `RAFAGA_SEG` segundos a partir de los que se ofrece silenciarla.
+const RAFAGA: usize = 3;
+const RAFAGA_SEG: u64 = 30;
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum BotonAviso { Abrir, Callar(u32), Manana }
+/// Botones de un aviso, medidos desde su esquina de arriba a la izquierda cuando ya ha crecido.
+/// Con muchos seguidos de la misma app se ofrece silenciarla y durante cuánto tiempo.
+fn botones_aviso(w: f32, h: f32, s: f32, rafaga: bool) -> Vec<(R, &'static str, BotonAviso)> {
+    let (x, y, alto, hueco) = (70.0 * s, h - (AV_BOTONES + 3.0) * s, 29.0 * s, 8.0 * s);
+    let fin = w - 18.0 * s;
+    if rafaga {
+        let x = x + 64.0 * s; // a la izquierda va escrito «Silenciar»
+        let u = (fin - x - 2.0 * hueco) / 4.0;
+        return vec![(R { x, y, w: u, h: alto }, "15 min", BotonAviso::Callar(15)),
+            (R { x: x + u + hueco, y, w: u, h: alto }, "1 h", BotonAviso::Callar(60)),
+            (R { x: x + 2.0 * (u + hueco), y, w: 2.0 * u, h: alto }, "Hasta mañana", BotonAviso::Manana)];
+    }
+    let an = (fin - x - hueco) / 2.0;
+    vec![(R { x, y, w: an, h: alto }, "Abrir", BotonAviso::Abrir), (R { x: x + an + hueco, y, w: an, h: alto }, "Silenciar 1 h", BotonAviso::Callar(60))]
+}
+/// Minutos que faltan para las 8 de la mañana siguiente.
+fn min_hasta_manana(hora: u32, min: u32) -> u32 {
+    let ya = hora * 60 + min;
+    if ya < 8 * 60 { 8 * 60 - ya } else { 32 * 60 - ya }
 }
 /// Los avisos de la propia Nega no tienen app que abrir.
 fn abrible(a: &Aviso) -> bool { !a.aumid.is_empty() || !(a.app.is_empty() || a.app.eq_ignore_ascii_case("nega")) }
@@ -1680,16 +1713,35 @@ impl Isla {
         }
     }
 
-    fn con_botones(&self) -> bool { self.raton && !self.abierto && self.aviso_de.is_some() }
+    fn con_botones(&self) -> bool { (self.raton || self.rafaga > 0) && !self.abierto && self.aviso_de.is_some() }
+
+    /// Apunta un aviso de la app y dice cuántos lleva seguidos (0 si no llegan a ser muchos).
+    fn contar_aviso(&mut self, app: &str) -> usize {
+        let v = self.ultimos.entry(app.to_string()).or_default();
+        v.retain(|t| t.elapsed() < Duration::from_secs(RAFAGA_SEG));
+        v.push(Instant::now());
+        if v.len() >= RAFAGA { v.len() } else { 0 }
+    }
+
+    fn callada(&self, app: &str) -> bool {
+        self.silenciadas.contains_key(app) || self.datos.callados.iter().any(|(a, t)| a == app && *t > ahora_unix())
+    }
+
+    fn silenciar(&mut self, app: String, minutos: u32) {
+        accion(&format!("{{\"a\":\"mute_app\",\"app\":\"{}\",\"min\":{minutos}}}", escapar_json(&app)));
+        self.ultimos.remove(&app);
+        self.silenciadas.insert(app, Instant::now() + Duration::from_secs(8));
+    }
 
     fn modo_deseado(&mut self) -> Modo {
         if let Some((m, hasta)) = &self.aviso {
             // con el ratón encima no se va (hasta 20 s más, por si el ratón se quedó ahí olvidado)
-            let tope = *hasta + if self.con_botones() { Duration::from_secs(20) } else { Duration::ZERO };
+            let tope = *hasta + if self.con_botones() && self.raton { Duration::from_secs(20) } else { Duration::ZERO };
             if Instant::now() < tope { return m.clone(); }
         }
         self.aviso = None;
         self.aviso_de = None;
+        self.rafaga = 0;
         if let Some(l) = linea_viva(self.vivo_prueba.as_ref().unwrap_or(&self.datos.vivo), self.datos.acento) { return Modo::Linea(l); }
         // canción de prueba por stdin: da la vuelta a sus frases sin parar
         if let Some(pc) = &self.prueba_cancion {
@@ -1724,8 +1776,14 @@ impl Isla {
         let mut de = None;
         self.silenciadas.retain(|_, hasta| Instant::now() < *hasta);
         let callar = self.datos.no_molestar || !self.datos.avisos_isla;
-        for a in &self.datos.avisos {
-            if self.vistos.insert(a.id.clone()) && !self.primera && nuevo.is_none() && !callar && !self.silenciadas.contains_key(&a.app) {
+        let mut rafaga = 0;
+        self.ultimos.retain(|_, v| v.last().map_or(false, |t| t.elapsed() < Duration::from_secs(RAFAGA_SEG)));
+        for a in &self.datos.avisos.clone() {
+            if !self.vistos.insert(a.id.clone()) || self.primera || callar || self.callada(&a.app) { continue; }
+            let n = if abrible(a) { self.contar_aviso(&a.app) } else { 0 };
+            if de.as_ref().map_or(false, |d: &Aviso| d.app == a.app) { rafaga = n; }
+            if nuevo.is_none() {
+                rafaga = n;
                 if abrible(a) { de = Some(a.clone()); }
                 nuevo = Some(Modo::Aviso { titulo: if a.titulo.is_empty() { a.app.clone() } else { a.titulo.clone() }, cuerpo: a.cuerpo.clone(), icono: a.icono.clone(), app: a.app.clone() });
             }
@@ -1747,7 +1805,9 @@ impl Isla {
         self.primera = false;
         if let Some(m) = nuevo {
             let dur = Duration::from_secs_f64(if de.is_some() { self.datos.aviso_seg.max(2.0) } else { 4.5 });
+            let dur = if rafaga > 0 { dur.max(Duration::from_secs(8)) } else { dur };
             self.aviso_de = de;
+            self.rafaga = rafaga;
             self.aviso = Some((m, Instant::now() + dur));
         }
     }
@@ -1756,6 +1816,7 @@ impl Isla {
         let m = self.modo_deseado();
         let forma_compacta = self.forzar_forma.filter(|f| *f != Forma::Fina || !matches!(m, Modo::Aviso { .. }))
             .unwrap_or_else(|| forma_de(&self.datos, matches!(m, Modo::Aviso { .. })));
+        let gota = matches!(m, Modo::Aviso { .. }) && self.datos.gota && !self.raton && !self.abierto && self.rafaga == 0;
         let info = self.info_abierta();
         let forma_abierta = if self.datos.forma_abierta == "muesca" { Forma::Muesca } else { Forma::Flotante };
         let forma = if self.abierto { forma_abierta } else { forma_compacta };
@@ -1766,9 +1827,13 @@ impl Isla {
             let mut md = medidas(&m, &self.datos, forma_compacta);
             if let (Modo::Aviso { titulo, cuerpo, app, .. }, Some(l)) = (&m, self.lienzo.as_ref()) {
                 let filas = parte_cuerpo(cuerpo, |t| l.medir_con(&self.datos.fuente, t, 13.0, 400) <= md.0 - 88.0).len();
-                let cab = if app != titulo && !app.is_empty() { 16.0 } else { 0.0 };
+                let cab = if (app != titulo || self.rafaga > 0) && !app.is_empty() { 16.0 } else { 0.0 };
                 md.1 = (cab + 20.0 + 18.0 * filas as f32 + 26.0f32).max(68.0);
                 if self.con_botones() { md.1 += AV_BOTONES; }
+                if gota {
+                    let t = l.medir_con(&self.datos.fuente, titulo, 13.0, 700) + if cuerpo.is_empty() { 0.0 } else { 7.0 + l.medir_con(&self.datos.fuente, cuerpo, 13.0, 400) };
+                    md = ((48.0 + t + 18.0).clamp(150.0, 300.0), 44.0, 22.0);
+                }
             }
             md
         };
@@ -1781,6 +1846,8 @@ impl Isla {
             || matches!((&m, &self.modo), (Modo::Aviso { titulo: a, .. }, Modo::Aviso { titulo: b, .. }) if a != b)
             || matches!((&m, &self.modo), (Modo::Musica(a), Modo::Musica(b)) if a.titulo != b.titulo)
             || matches!((&m, &self.modo), (Modo::Linea(a), Modo::Linea(b)) if a.texto != b.texto || a.negrita != b.negrita);
+        let cambia_tipo = cambia_tipo || (gota != self.en_gota && matches!(m, Modo::Aviso { .. }) && matches!(self.modo, Modo::Aviso { .. }));
+        self.en_gota = gota;
         if cambia_tipo {
             self.fundido.fijar(0.0);
             self.fundido.ir_a(1.0);
@@ -2229,6 +2296,7 @@ fn pintar(i: &mut Isla) {
     let opac = opac + (1.0 - opac) * i.solido.valor_en(ahora).clamp(0.0, 1.0);
     let raton = i.raton_en;
     let (botones, bot) = (i.con_botones(), i.bot_fade.valor_en(ahora).clamp(0.0, 1.0));
+    let (gota, rafaga) = (i.en_gota, i.rafaga);
     let ap = i.apertura.valor_en(ahora).clamp(0.0, 1.0);
     let tinte = i.tinte;
     let extra = (&i.campo, i.minutos, i.clips.as_slice(), i.filtro_clip, i.copiado.filter(|c| c.1.elapsed() < Duration::from_millis(1000)).map(|c| c.0));
@@ -2373,6 +2441,34 @@ fn pintar(i: &mut Isla) {
                     }
                 }
             }
+            Modo::Aviso { titulo, cuerpo, icono, app } if gota => {
+                // «gota»: icono y una sola línea; al pasar el ratón crece al aviso completo
+                let c1 = marca(app).map(|c| c.0).or_else(|| tonos.get(icono).map(|c| c.0)).unwrap_or(acento);
+                let lado = 26.0 * s * (0.6 + 0.4 * op);
+                let (icx, icy) = (izq + 25.0 * s, h / 2.0);
+                l.desplazar(0.0, 0.0);
+                l.rellenar_radial(&g, icx, y0 + icy, 70.0 * s, 70.0 * s, &[(0.0, c1.alfa(0.22 * op)), (1.0, c1.alfa(0.0))]);
+                l.desplazar(0.0, y0);
+                let caja = rect(icx - lado / 2.0, icy - lado / 2.0, lado, lado);
+                if let Some(b) = l.imagen_guardada(&format!("icono:{icono}")) {
+                    l.capa(op);
+                    l.imagen(&b, caja, 1.0);
+                    l.fin_capa();
+                } else {
+                    l.caja(caja, 8.0 * s, c1.alfa(0.22 * op));
+                    let ini: String = app.chars().filter(|c| c.is_alphanumeric()).take(1).collect::<String>().to_uppercase();
+                    l.texto_con(&fuente, &ini, caja, 13.0 * s, 800, c1.alfa(op), Alinear::Centro);
+                }
+                let x = izq + 48.0 * s;
+                let fin = izq + w - 18.0 * s;
+                let tw = (l.medir_con(&fuente, titulo, 13.0 * s, 700) + 1.0).min(fin - x);
+                l.texto_con(&fuente, titulo, rect(x, 0.0, tw, h), 13.0 * s, 700, texto.alfa(op), Alinear::Izq);
+                let x2 = x + tw + 7.0 * s;
+                if !cuerpo.is_empty() && fin - x2 > 12.0 * s {
+                    let una = cuerpo.split_whitespace().collect::<Vec<_>>().join(" ");
+                    l.texto_con(&fuente, &una, rect(x2, 0.0, fin - x2, h), 13.0 * s, 400, texto.alfa(0.75 * op), Alinear::Izq);
+                }
+            }
             Modo::Aviso { titulo, cuerpo, icono, app } => {
                 // color de la app (catálogo de marcas o el propio icono): solo asoma detrás del icono
                 let c1 = marca(app).map(|c| c.0).or_else(|| tonos.get(icono).map(|c| c.0)).unwrap_or(acento);
@@ -2403,18 +2499,23 @@ fn pintar(i: &mut Isla) {
                 let ancho_txt = (izq + w - 18.0 * s - x).max(0.0);
                 let filas = parte_cuerpo(cuerpo, |t| l.medir_con(&fuente, t, 13.0 * s, 400) <= ancho_txt);
                 if botones && bot > 0.01 {
-                    for (k, b) in botones_aviso(w, alto_total, s).into_iter().enumerate() {
+                    if rafaga > 0 {
+                        l.texto_con(&fuente, "Silenciar", rect(x, h - 3.0 * s + 6.0 * s * (1.0 - bot), 60.0 * s, 29.0 * s), 12.0 * s, 600, suave.alfa(bot), Alinear::Izq);
+                    }
+                    for (b, rotulo, que) in botones_aviso(w, alto_total, s, rafaga > 0) {
+                        let k = if que == BotonAviso::Abrir { 0 } else { 1 };
                         let enc = raton.map_or(false, |(mx, my)| b.contiene(mx - izq, my - y0));
                         let rb = rect(izq + b.x, b.y + 6.0 * s * (1.0 - bot), b.w, b.h);
                         l.caja(rb, 10.0 * s, if k == 0 { acento.alfa(if enc { 1.0 } else { 0.88 } * bot) } else { texto.alfa(if enc { 0.18 } else { 0.10 } * bot) });
-                        l.texto_con(&fuente, ["Abrir", "Silenciar 1 h"][k], rb, 12.0 * s, 600, if k == 0 { Color::rgb(0x06, 0x24, 0x17).alfa(bot) } else { texto.alfa(bot) }, Alinear::Centro);
+                        l.texto_con(&fuente, rotulo, rb, 12.0 * s, 600, if k == 0 { Color::rgb(0x06, 0x24, 0x17).alfa(bot) } else { texto.alfa(bot) }, Alinear::Centro);
                     }
                 }
-                let cab = app != titulo && !app.is_empty();
+                let cab = (app != titulo || rafaga > 0) && !app.is_empty();
                 let alto_txt = if cab { 16.0 } else { 0.0 } + 20.0 + 18.0 * filas.len() as f32;
                 let mut y = h / 2.0 - alto_txt * s / 2.0 + 8.0 * s * (1.0 - ot);
                 if cab {
-                    l.texto_con(&fuente, app, rect(x, y, (ancho_txt - 50.0 * s).max(0.0), 16.0 * s), 11.5 * s, 500, suave.alfa(ot), Alinear::Izq);
+                    let quien = if rafaga > 0 { format!("{app} · {rafaga} avisos seguidos") } else { app.clone() };
+                    l.texto_con(&fuente, &quien, rect(x, y, (ancho_txt - 50.0 * s).max(0.0), 16.0 * s), 11.5 * s, 500, suave.alfa(ot), Alinear::Izq);
                     let an = l.medir_con(&fuente, "ahora", 11.5 * s, 400) + 1.0;
                     l.texto_con(&fuente, "ahora", rect(x + ancho_txt - an, y, an, 16.0 * s), 11.5 * s, 400, suave.alfa(0.8 * ot), Alinear::Izq);
                     y += 16.0 * s;
@@ -2656,8 +2757,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 if !i.raton {
                     i.raton = true;
                     // sobre el aviso de una app salen los botones; la isla solo se abre con un clic
-                    if i.con_botones() { i.actualizar(h); }
-                    else {
+                    if i.en_gota || i.con_botones() { i.actualizar(h); }
+                    if !i.con_botones() {
                         let espera = if matches!(i.modo, Modo::Aviso { .. }) { i.datos.retraso_abrir.max(950) } else { i.datos.retraso_abrir };
                         SetTimer(Some(h), TEMPORIZADOR + 2, espera.max(10), None);
                     }
@@ -2686,7 +2787,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 Some(LRESULT(0))
             }
             0x02A3 /* WM_MOUSELEAVE */ => {
-                let tenia = i.con_botones();
+                let tenia = i.con_botones() || (i.datos.gota && !i.abierto && matches!(i.modo, Modo::Aviso { .. }));
                 i.raton = false;
                 if tenia {
                     // al apartar el ratón, el aviso aún se queda un momento
@@ -2825,10 +2926,15 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                 if i.con_botones() {
                     let (w, alto, s) = (i.ancho.objetivo(), i.alto.objetivo(), i.datos.escala);
                     let (bx, by) = (x - (VENT_W / 2.0 - w / 2.0), y - i.arriba.objetivo());
-                    if let Some(k) = botones_aviso(w, alto, s).iter().position(|b| b.contiene(bx, by)) {
+                    if let Some(k) = botones_aviso(w, alto, s, i.rafaga > 0).iter().find(|b| b.0.contiene(bx, by)).map(|b| b.2) {
                         if let Some(a) = i.aviso_de.take() {
-                            if k == 0 { abrir_aviso(&a); } else { i.silenciadas.insert(a.app, Instant::now() + Duration::from_secs(3600)); }
+                            match k {
+                                BotonAviso::Abrir => abrir_aviso(&a),
+                                BotonAviso::Callar(m) => i.silenciar(a.app, m),
+                                BotonAviso::Manana => { let t = GetLocalTime(); i.silenciar(a.app, min_hasta_manana(t.wHour as u32, t.wMinute as u32)); }
+                            }
                         }
+                        i.rafaga = 0;
                         i.aviso = None;
                         i.actualizar(h);
                         return Some(LRESULT(0));
@@ -2848,7 +2954,19 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         // la isla abierta (Electron) toma el relevo y luego lo devuelve
                         "ocultar" => { i.cedida = true; i.abierto = false; i.arrastre = None; i.apertura.fijar(0.0); i.mostrar_u_ocultar(h); }
                         "mostrar" => { i.cedida = false; i.abierto = false; i.arrastre = None; i.mostrar_u_ocultar(h); i.actualizar(h); }
-                        "abrir" => { i.cedida = false; i.abrir(h); }
+                        "abrir" => { i.cedida = false; i.mostrar_u_ocultar(h); i.abrir(h); }
+                        // viene de la isla de Electron, abierta en el mismo sitio: esta aparece ya desplegada
+                        o if o.strip_prefix("relevo ").map_or(false, |t| TABS_RUST.contains(&t)) => {
+                            let t = TABS_RUST.iter().copied().find(|t| o.ends_with(t)).unwrap_or("music");
+                            i.cedida = false;
+                            i.abrir(h);
+                            i.poner_pestana(t);
+                            i.actualizar(h);
+                            i.apertura.fijar(1.0);
+                            for m in [&mut i.ancho, &mut i.alto, &mut i.radio, &mut i.arriba, &mut i.orejas, &mut i.solido, &mut i.pest_fade] { m.fijar(m.objetivo()); }
+                            despertar(h);
+                            if !i.raton { SetTimer(Some(h), TEMPORIZADOR + 3, 1500, None); }
+                        }
                         o if o.strip_prefix("abrir ").map_or(false, |t| TABS_RUST.contains(&t)) => {
                             i.cedida = false;
                             i.mostrar_u_ocultar(h);
@@ -2867,6 +2985,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                             let ic = if ic.is_empty() { PEDIR_ICONOS.lock().unwrap().push(app.clone()); clave_app(&app) } else { ic.to_string() };
                             let a = a.split_once(" · ").map_or(a, |x| x.1); // «App · Nombre»
                             let falso = Aviso { id: String::new(), app: app.clone(), aumid: String::new(), titulo: a.into(), cuerpo: b.into(), icono: ic.clone(), hora: 0.0 };
+                            i.rafaga = i.contar_aviso(&app);
                             i.aviso_de = Some(falso).filter(abrible);
                             i.aviso = Some((Modo::Aviso { titulo: a.into(), cuerpo: b.into(), icono: ic, app }, Instant::now() + Duration::from_millis(5500)));
                             i.actualizar(h);
@@ -2964,7 +3083,7 @@ pub fn crear(puerto: u16) {
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
             abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
             tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
-            aviso: None, aviso_de: None, silenciadas: HashMap::new(), bot_fade: Muelle::new(0.0, 160.0, 1.0), vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
+            aviso: None, aviso_de: None, silenciadas: HashMap::new(), ultimos: HashMap::new(), rafaga: 0, en_gota: false, bot_fade: Muelle::new(0.0, 160.0, 1.0), vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
         let (mx, my) = ((mr.left + mr.right) / 2, mr.top + 10);
@@ -3251,10 +3370,16 @@ mod pruebas {
     #[test]
     fn botones_del_aviso_caben() {
         for s in [0.8, 1.0, 1.3] {
-            let [a, b] = botones_aviso(410.0 * s, 106.0 * s, s);
-            assert!(a.x + a.w < b.x && b.x + b.w <= 410.0 * s && a.y + a.h < 106.0 * s);
-            assert!(a.y >= 64.0 * s); // no pisan el texto
+            for rafaga in [false, true] {
+                let v = botones_aviso(410.0 * s, 106.0 * s, s, rafaga);
+                assert!(v.windows(2).all(|p| p[0].0.x + p[0].0.w < p[1].0.x));
+                let u = v.last().unwrap().0;
+                assert!(u.x + u.w <= 410.0 * s && u.y + u.h < 106.0 * s && u.y >= 64.0 * s); // no pisan el texto
+            }
         }
+        assert_eq!((min_hasta_manana(4, 30), min_hasta_manana(8, 0), min_hasta_manana(23, 0)), (210, 1440, 540));
+        assert_eq!(cuerpo_util("WhatsApp", "WhatsApp", "You may have new messages"), "");
+        assert_eq!(cuerpo_util(" hola ", "WhatsApp", "Laura"), "hola");
         let av = |app: &str, id: &str| Aviso { id: String::new(), app: app.into(), aumid: id.into(), titulo: String::new(), cuerpo: String::new(), icono: String::new(), hora: 0.0 };
         assert!(abrible(&av("WhatsApp", "")) && abrible(&av("", "x")) && !abrible(&av("Nega", "")) && !abrible(&av("", "")));
     }

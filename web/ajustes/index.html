@@ -398,6 +398,9 @@
       <div class="kicker">Notificaciones</div>
       <div class="row"><div><b>Avisos de Windows en la isla</b><p>Muestra toast emergentes en la isla (incluso con ventanas maximizadas).</p></div><button class="sw" data-k="notif_island"></button></div>
       <div class="row"><div><b>No molestar</b><p>Los avisos se guardan en la lista pero no saltan en la isla.</p></div><button class="sw" data-k="notif_dnd"></button></div>
+      <div class="row"><div><b>Estilo de los avisos</b><p>Limpia enseña app, título y mensaje. Gota es una sola línea que crece al pasar el ratón.</p></div><div class="seg" data-k="notif_style"><button data-v="limpia">Limpia</button><button data-v="gota">Gota</button></div></div>
+      <div class="row"><div><b>Apps silenciadas</b><p>Si una app te manda varios avisos seguidos, la isla te deja silenciarla un rato. Aquí puedes volver a activarla.</p></div></div>
+      <div class="list" id="mutelist"></div>
       <div class="row"><div><b>Hora exacta en los avisos</b><p>Muestra 14:32 en vez de "hace 5 min".</p></div><button class="sw" data-k="notif_exact_time"></button></div>
       <div class="row"><div><b>Aviso de Bloq Mayús y Bloq Num</b><p>Un aviso pequeño y sin color en la isla cada vez que activas o desactivas esas teclas. Apagado por defecto.</p></div><button class="sw" data-k="notify_locks"></button></div>
       <div class="row"><div><b>Duración de las notificaciones</b><p>Segundos visible en la isla.</p></div><div class="rng"><input type="range" id="ndur" min="2" max="15"><span class="mono" id="ndurv"></span></div></div>
@@ -1017,7 +1020,7 @@ async function load() {
     dock_all_screens: S.dockAllScreens !== false, apps_per_screen: !!S.appsPerScreen, hide_taskbar_only: !!S.hideTaskbarOnly,
     dock_previews: S.dockPreviews !== false, dock_media: S.dockMedia !== false, dock_media_style: S.dockMediaStyle || "vinilo", dock_media_title: S.dockMediaTitle !== false, dock_badges: S.dockBadges !== false,
     dock_tray_all: !!S.dockTrayAll, bandeja_rust: !!S.bandejaRust, menu_rust: S.menuRust !== false, dock_rust: !!S.dockRust, island_rust: !!S.islandRust,
-    notif_exact_time: !!S.notifExactTime, notif_dnd: !!S.notifDnd, notify_locks: !!S.notifyLocks,
+    notif_exact_time: !!S.notifExactTime, notif_style: S.notifStyle || "limpia", notif_dnd: !!S.notifDnd, notify_locks: !!S.notifyLocks,
     idle_align: S.idleAlign || "centro", anim_idle: S.animIdle !== false, music_tint: S.musicTint !== false,
     island_monitor: S.islandMonitor || "primary", dock_below: !!S.dockBelow, taskbar_trace: !!S.taskbarTrace, hud_brightness: S.hudBrightness !== false,
     win_num_keys: !!S.winNumKeys, hide_taskbar_side: !!S.hideTaskbarSide, shelf_screenshots: !!S.shelfScreenshots,
@@ -1285,6 +1288,17 @@ const widgetPreview = (id) => {
       inp.oninput = () => { clearTimeout(saveSlots.t); saveSlots.t = setTimeout(saveSlots, 700); };
       inp.onchange = async () => { await saveSlots(); load(); };
     });
+  }
+
+  // Apps silenciadas desde la isla
+  const callados = Object.entries(S.notifMuted || {}).sort((a, b) => a[1] - b[1]);
+  if (!unchanged("mutelist", callados)) {
+    const hasta = (t) => {
+      const d = new Date(t * 1000), h = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      return d.toDateString() === new Date().toDateString() ? `hasta las ${h}` : `hasta el ${d.toLocaleDateString([], { weekday: "long" })} a las ${h}`;
+    };
+    $("#mutelist").innerHTML = callados.map(([app, t], i) => `<div class="li"><span class="g"><b>${esc(app)}</b> ${hasta(t)}</span><button class="btn light" data-unmute="${i}">Volver a avisar</button></div>`).join("") || '<p class="mono">Ninguna app silenciada.</p>';
+    $$("[data-unmute]").forEach((b) => (b.onclick = async () => { await act({ a: "mute_app", app: callados[+b.dataset.unmute][0], min: 0 }); load(); }));
   }
 
   // Reglas por app

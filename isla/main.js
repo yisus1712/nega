@@ -224,7 +224,7 @@ function makeIslandWindow(disp) {
   // con la isla compacta en Rust, la de Electron de SU monitor (el principal, o el elegido en
   // island_monitor) solo se ve abierta; las demás pantallas (modo «all») siguen en HTML
   const rustDisp = islandMonitor === "all" ? screen.getPrimaryDisplay() : targetDisplays()[0];
-  w._rust = ISLA_RUST && !!disp && !!rustDisp && disp.id === rustDisp.id;
+  w._rust = ISLA_RUST && menuRustFallos < 3 && !!disp && !!rustDisp && disp.id === rustDisp.id;
   w.loadURL(`${BASE}/island?mx=${scPt.x}&my=${scPt.y}&wid=${encodeURIComponent(w._wid)}&v=${BOOT_V}${w._rust ? "&rust=1" : ""}`);
   // No se muestra aqui: se muestra cuando la pagina avisa de que tiene datos ("data").
   w.webContents.on("did-finish-load", () => markReady(w, "dom"));
@@ -723,6 +723,13 @@ function menuRustVivo() {
       if (code) menuRustFallos++;
       if (menuRust === p) menuRust = null;
       // la isla Rust tiene que estar siempre: se vuelve a lanzar (como mucho 3 caídas)
+      if (ISLA_RUST && menuRustFallos >= 3 && !quitting) {
+        // ya no vuelve: la isla de Electron se queda con todo (antes no quedaba ninguna)
+        islaHtmlAbierta = false;
+        for (const w of islandWins) { try { if (!w.isDestroyed()) w.destroy(); } catch {} }
+        islandWins = [];
+        try { syncIslands(); } catch {}
+      }
       if (ISLA_RUST && !dockRustPuesta) setTimeout(() => { try { menuRustVivo(); } catch {} }, 800);
       // y la barra también: se vuelve a poner, o regresa la de Electron si ya van 3 caídas
       if (dockRustPuesta && !quitting) {
@@ -733,6 +740,8 @@ function menuRustVivo() {
     p.stdin.on("error", () => {});
     menuRust = p;
     if (contentProt) p.stdin.write("proteger 1\n");
+    // si se ha vuelto a lanzar con la isla de Electron abierta, la de Rust espera su turno
+    if (ISLA_RUST && islaHtmlAbierta) p.stdin.write("isla ocultar\n");
     return p;
   } catch { menuRustFallos++; return null; }
 }
@@ -787,11 +796,12 @@ function toggleStart(e) {
   }
 }
 ipcMain.on("toggle-start", (e) => { if (isLocalSender(e)) toggleStart(e); });
-const ISLA_RUST_TABS = new Set(["notifs", "controls", "launcher", "activity", "remind", "clip"]); // además de «music»
+const ISLA_RUST_TABS = new Set(["music", "notifs", "controls", "launcher", "activity", "remind", "clip"]);
 let islaHtmlAbierta = false; // la isla abierta de Electron tiene el relevo
 ipcMain.on("rust-isla", (e, orden) => {
   if (!isLocalSender(e) || !ISLA_RUST) return;
-  if (orden === "mostrar" || orden === "ocultar") { islaHtmlAbierta = orden === "ocultar"; menuRustOrden(`isla ${orden}`); }
+  if (typeof orden === "string" && orden.startsWith("relevo ") && ISLA_RUST_TABS.has(orden.slice(7))) { islaHtmlAbierta = false; menuRustOrden(`isla ${orden}`); }
+  else if (orden === "mostrar" || orden === "ocultar") { islaHtmlAbierta = orden === "ocultar"; menuRustOrden(`isla ${orden}`); }
   else if (orden === "abrir music") menuRustOrden("isla abrir");
   else if (typeof orden === "string" && orden.startsWith("abrir ") && ISLA_RUST_TABS.has(orden.slice(6))) menuRustOrden(`isla ${orden}`);
 });

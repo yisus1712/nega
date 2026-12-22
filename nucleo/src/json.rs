@@ -26,6 +26,7 @@ impl Valor {
         &NULO
     }
     pub fn lista(&self) -> &[Valor] { if let Valor::Lista(v) = self { v } else { &[] } }
+    pub fn pares(&self) -> &[(String, Valor)] { if let Valor::Objeto(v) = self { v } else { &[] } }
     pub fn texto(&self) -> &str { if let Valor::Texto(s) = self { s } else { "" } }
     pub fn num(&self) -> Option<f64> { if let Valor::Num(n) = self { Some(*n) } else { None } }
     pub fn bool_o(&self, def: bool) -> bool { if let Valor::Bool(b) = self { *b } else { def } }

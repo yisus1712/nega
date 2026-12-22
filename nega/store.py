@@ -123,6 +123,8 @@ DEFAULTS = {
     "corner_scale": 100,
     "hide_in_capture": False,
     "notif_duration": 6,
+    "notif_style": "limpia",
+    "notif_muted": {},
     "agent_notify": True,
     "notify_locks": False,
     "dock": True,
@@ -297,7 +299,7 @@ PERSONAL_KEYS = {
     "obs_url", "obs_pw", "wol_mac", "wol_broadcast", "alexa_webhook_url",
     "notch_ai_key", "notch_ai_url", "notch_ai_model", "local_llm_url", "local_llm_model",
     "launcher_slots", "dock_pins", "start_pins", "start_usage", "tray_hidden", "tray_pinned", "tray_unpinned",
-    "app_rules", "custom_agents", "clip_snippets", "timers", "todos", "countdown_title", "countdown_date",
+    "app_rules", "notif_muted", "custom_agents", "clip_snippets", "timers", "todos", "countdown_title", "countdown_date",
     "watch_urls", "ping_host", "media_apps", "island_monitor",
 }
 # Valores de serie hasta la 1.3.7. Desde la 1.3.8 la configuración de serie es la que Don

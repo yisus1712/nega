@@ -605,6 +605,20 @@ class ServerContractsTests(AioHTTPTestCase):
         t = estricto(await (await self.client.get("/api/local/state")).text())
         self.assertTrue(all(x["at"] < time.time() + 366 * 86400 for x in t["timers"]))
 
+    async def test_silenciar_una_app_un_rato(self):
+        async def pide(**d):
+            return (await self.client.post("/api/local/action", json={"a": "mute_app", **d})).status
+
+        async def callados():
+            return (await (await self.client.get("/api/local/state")).json())["notifMuted"]
+        self.assertEqual(await pide(app="WhatsApp", min=15), 200)
+        self.assertAlmostEqual((await callados())["WhatsApp"], time.time() + 900, delta=30)
+        self.assertEqual(await pide(app="WhatsApp", min=0), 200)
+        self.assertEqual(await callados(), {})
+        self.assertEqual(await pide(app="", min=5), 400)
+        self.assertEqual(await pide(app="X", min="y"), 400)
+        self.assertEqual(server._silencios({"a": 5, "b": "x", "c": float("inf")}), {})
+
     def test_recordatorios_guardados_rotos_se_ignoran(self):
         ahora = time.time()
         bueno = {"id": "a", "at": ahora + 60}
