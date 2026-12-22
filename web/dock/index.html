@@ -992,7 +992,7 @@ function items() {
     const k = exeBase(w.exe) || norm(w.exe) || "h" + w.hwnd;
     if (!groups.has(k)) {
       if (!groupOrder.has(k)) groupOrder.set(k, ++groupSeq);
-      groups.set(k, { _k: k, _ord: groupOrder.get(k), name: w.title, iconPath: w.exe, exe: w.exe, launch: w.exe, wins: [] });
+      groups.set(k, { _k: k, _ord: groupOrder.get(k), name: w.title, iconPath: w.icon || w.exe, exe: w.exe, launch: w.exe, wins: [] });
     }
     groups.get(k).wins.push(w);
   }

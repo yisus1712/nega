@@ -30,13 +30,46 @@ ESCENAS = [
     ("aviso", [(0.25, "isla probar Marta|Llego en cinco minutos|")], 1.4, [], "flotante"),
     ("letra_cerrada", [(0.1, CANTO)], 5.0, [], "flotante"),
     ("letra_abierta", [(0.1, "isla abrir")], 5.0, ["isla cerrar", "isla canto off"], "flotante"),
+    # canciones servidas de verdad (carátula, letra y posición), con «!» delante
+    ("cambio_cerrada", [(0.3, "isla pasa siguiente"), (0.32, "!2")], 2.4, [], "flotante"),
+    ("cambio_siguiente", [(0.3, "isla pasa siguiente"), (0.32, "!2")], 2.4, ["isla cerrar"], "flotante"),
+    ("cambio_anterior", [(0.3, "isla pasa anterior"), (0.32, "!1")], 2.4, ["isla cerrar"], "flotante"),
+    ("cambio_sin_letra", [(0.3, "isla pasa siguiente"), (0.32, "!3")], 2.6, ["isla cerrar"], "flotante"),
+    ("sacudida", [(0.3, "isla sacude")], 1.1, ["isla cerrar"], "flotante"),
+    ("cambio_con_letra", [(0.3, "isla pasa anterior"), (0.32, "!2")], 2.6, ["isla cerrar", "!0"], "flotante"),
 ]
+ANTES = {"cambio_cerrada": "!1", "cambio_siguiente": "!1", "cambio_anterior": "!2", "cambio_sin_letra": "!2", "sacudida": "!3", "cambio_con_letra": "!3"}
+CANCIONES = {
+    "1": ("Marea alta", "Los Faros", (214, 84, 60), 150.0, 95.0, ["Subio la marea y no te vi", "La orilla se quedo sin luz", "Y el faro preguntaba por ti", "Toda la noche"]),
+    "2": ("Tren de las seis", "Nora Vidal", (52, 104, 214), 210.0, 2.0, ["Sale un tren a las seis", "Con las ventanas abiertas", "Llevame donde tu estes", "Que aqui ya no queda nadie"]),
+    "3": ("Interludio en gris", "Banda sin voz", (70, 160, 96), 120.0, 1.0, []),
+}
 
 
 class Fingido(BaseHTTPRequestHandler):
     real = 8765
     puesto = {"islandMonitor": "", "timers": [], "activities": [], "agents": [], "fgBig": False, "fgWin": False, "fgFull": False,
               "hideInFullscreen": False, "obs": {}, "appRules": [], "autoHide": False, "islandPos": "centro", "reduceMotion": False, "media": {}}
+
+    suena = None; desde = 0.0
+
+    @classmethod
+    def pon(cls, k): cls.suena = CANCIONES.get(k) and k; cls.desde = time.time()
+
+    @classmethod
+    def musica(cls, d):
+        tit, art, _c, dur, pos, frases = CANCIONES[cls.suena]; ahora = time.time()
+        d.update({"serverTime": ahora, "liveMusic": True, "lyrics": True, "musicTint": True, "media": {"title": tit, "artist": art, "app": "Spotify", "exe": "", "playing": True,
+                  "position": pos + ahora - cls.desde, "posAt": ahora, "duration": dur, "hasArt": True, "artKey": 9000 + int(cls.suena)}})
+        # la letra tarda un poco en llegar, como la de verdad
+        d["lyricsData"] = {"loading": True} if ahora - cls.desde < 0.5 else {"key": f"{tit}|{art}", "synced": [[pos - 1 + 4 * n, x] for n, x in enumerate(frases)], "plain": "", "none": not frases}
+
+    def caratula(self, k):
+        import io
+        from PIL import Image, ImageDraw
+        im = Image.new("RGB", (300, 300), CANCIONES[k][2]); g = ImageDraw.Draw(im)
+        g.ellipse((60, 60, 240, 240), fill=tuple(min(255, c + 70) for c in CANCIONES[k][2])); g.rectangle((0, 200, 300, 300), fill=tuple(c // 2 for c in CANCIONES[k][2]))
+        b = io.BytesIO(); im.save(b, "PNG"); self.responde(200, b.getvalue(), "image/png")
 
     def log_message(self, *a): pass
 
@@ -50,11 +83,16 @@ class Fingido(BaseHTTPRequestHandler):
         self.rfile.read(int(self.headers.get("Content-Length") or 0)); self.responde(200, b'{"ok":true}')
 
     def do_GET(self):
+        if self.path.startswith("/api/art?k=900"): return self.caratula(self.path[-1])
+        if self.suena and self.path.startswith("/api/lyrics"):
+            d = {}; self.musica(d); return self.responde(200, json.dumps(d["lyricsData"]).encode())
         try:
             with urlopen(f"http://127.0.0.1:{self.real}{self.path}", timeout=5) as r: b, tipo = r.read(), r.headers.get("Content-Type", "")
         except Exception: return self.responde(502, b"{}")
         if "/state" in self.path:
-            d = json.loads(b); d.update(self.puesto); b = json.dumps(d).encode()
+            d = json.loads(b); d.update(self.puesto)
+            if self.suena: self.musica(d)
+            b = json.dumps(d).encode()
         self.responde(200, b, tipo)
 
 
@@ -93,7 +131,9 @@ def main():
     p = subprocess.Popen([str(Path(o.exe).resolve()), "--ui", "--port", str(srv.server_port)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, creationflags=0x08000000)
     lineas = []
     threading.Thread(target=lambda: [lineas.append(l.decode("utf-8", "replace").strip()) for l in p.stdout], daemon=True).start()
-    def di(t): p.stdin.write((t + "\n").encode()); p.stdin.flush()
+    def di(t):
+        if t.startswith("!"): return Fingido.pon(t[1:])
+        p.stdin.write((t + "\n").encode()); p.stdin.flush()
     def espera(s):
         fin = time.perf_counter() + s
         while (q := fin - time.perf_counter()) > 0: v.update(); time.sleep(min(q, 0.01))
@@ -116,6 +156,9 @@ def main():
         for nom, ords, dur, luego, f in ESCENAS:
             if solo and nom not in solo: continue
             if f != forma: di(f"isla forma {f}"); forma = f; espera(0.8)
+            if nom in ANTES:
+                if Fingido.suena != ANTES[nom][1:]: di("isla canto off"); di(ANTES[nom]); espera(2.6)
+                if nom != "cambio_cerrada": di("isla abrir music"); espera(1.2)
             if nom.startswith("cerrar"): di("isla abrir"); espera(1.0)
             if not debajo(): print(f"{nom}: la isla de prueba no está a la vista")
             vid = sal / f"{nom}.nut"
@@ -166,10 +209,14 @@ def informe(res, sal, hz):
             # el tramo se cuenta desde el primer cambio grande de tamaño
             grande = [k for k in mov if abs(curva[k][1] - curva[mov[0] - 1 if mov[0] else 0][1]) + abs(curva[k][2] - curva[mov[0] - 1 if mov[0] else 0][2]) > 3]
             ini, fin = max((grande or mov)[0] - 1, 0), min(mov[-1] + 1, len(ims) - 1)
+            if nom in ANTES:
+                # desde que cambia la canción (un cambio grande de imagen), 1,1 s
+                gordo = [k for k in range(1, len(ims)) if sum(ImageChops.difference(ims[k], ims[k - 1]).convert("L").point(lambda q: 1 if q > 10 else 0).histogram()[1:2]) > (120 if nom == "sacudida" else 900 if nom == "cambio_cerrada" else 6000)]
+                ini = max((gordo or [1])[0] - 1, 0); fin = max([k for k in range(len(ims)) if curva[k][0] <= curva[ini][0] + (0.5 if nom == "sacudida" else 1.1)])
             tira = Image.new("RGB", (4 * 384, 3 * 226), (20, 20, 20)); g = ImageDraw.Draw(tira)
             for k in range(12):
-                j = min(range(ini, fin + 1), key=lambda z: abs(curva[z][0] - (curva[ini][0] + (curva[fin][0] - curva[ini][0]) * (k / 11) ** (1.6 if nom != "letra_abierta" else 1))))
-                tira.paste(ims[j].resize((380, 210)), (k % 4 * 384, k // 4 * 226 + 14)); g.text((k % 4 * 384 + 4, k // 4 * 226 + 1), f"{(curva[j][0] - curva[ini][0]) * 1000:.0f} ms  {curva[j][1]}x{curva[j][2]}", fill="white")
+                j = min(range(ini, fin + 1), key=lambda z: abs(curva[z][0] - (curva[ini][0] + (curva[fin][0] - curva[ini][0]) * (k / 11) ** (1.6 if nom != "letra_abierta" and nom not in ANTES else 1))))
+                tira.paste(ims[j].resize((380, 210), Image.LANCZOS), (k % 4 * 384, k // 4 * 226 + 14)); g.text((k % 4 * 384 + 4, k // 4 * 226 + 1), f"{(curva[j][0] - curva[ini][0]) * 1000:.0f} ms  {curva[j][1]}x{curva[j][2]}", fill="white")
             tira.save(sal / f"{nom}.png")
     (sal / "medidas.json").write_text(json.dumps(todo), encoding="utf-8")
 

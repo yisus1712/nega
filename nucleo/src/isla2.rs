@@ -29,6 +29,9 @@ use crate::json::{self, Valor};
 use crate::muelle::Muelle;
 use crate::reloj::WM_FOTOGRAMA;
 
+#[path = "isla2/cancion.rs"]
+mod cancion;
+use cancion::{sin_letra, Escena, Letrero};
 #[path = "isla2/archivos.rs"]
 mod archivos;
 use archivos::{Archivo, EstadoArchivos, Movil};
@@ -690,18 +693,8 @@ struct LayoutAbierto {
     info: InfoAbierta,
 }
 
-/// Texto plano de la letra (hasta 3 líneas) o el mensaje de espera / instrumental / sin letra.
-fn sueltas(letras: Option<&Letras>) -> (Vec<String>, String) {
-    match letras {
-        None => (Vec::new(), "Buscando letra…".into()),
-        Some(l) => {
-            if l.sin_letra { return (Vec::new(), "Sin letra disponible".into()); }
-            if !l.plano.is_empty() { return (l.plano.iter().take(3).cloned().collect(), String::new()); }
-            if l.filas.is_empty() { return (Vec::new(), "♪ Instrumental".into()); }
-            (Vec::new(), "Sin letra disponible".into())
-        }
-    }
-}
+/// Primeras líneas de la letra sin tiempos (hasta 3).
+fn sueltas(letras: Option<&Letras>) -> Vec<String> { letras.map_or(Vec::new(), |l| l.plano.iter().take(3).cloned().collect()) }
 
 fn layout_abierto(d: &Datos, info: InfoAbierta, letras: Option<&Letras>) -> LayoutAbierto {
     let info = if !info.has || !d.lyrics_on { InfoAbierta { has: info.has, ..Default::default() } } else { info };
@@ -742,8 +735,7 @@ fn layout_abierto(d: &Datos, info: InfoAbierta, letras: Option<&Letras>) -> Layo
         play = R { x: 54.0, y: 126.0, w: 32.0, h: 32.0 };
         next = R { x: 90.0, y: 128.0, w: 28.0, h: 28.0 };
         lyr = R { x: 140.0, y: 126.0, w: 310.0, h: 96.0 };
-        let (lineas, _) = sueltas(letras);
-        let nl = lineas.len();
+        let nl = sueltas(letras).len();
         let alto_lyr = if nl > 0 { 2.0 + 17.0 + (nl as f32 - 1.0) * 18.0 } else { 2.0 + 18.0 };
         fin_musica = 126.0 + alto_lyr.max(34.0);
     } else if info.has {
@@ -1333,6 +1325,7 @@ struct Isla {
     radio: Muelle,
     fundido: Muelle,
     cerrada: (f32, f32), // tamaño de la isla cerrada: su contenido se coloca con él mientras se abre o se cierra
+    esc: Escena,      // cambio de canción, disposición y botón de la letra
     letra_ab: Muelle, // fila de la letra que manda en la isla abierta (con decimales mientras se desliza)
     arriba: Muelle,   // hueco con el borde de arriba (flotante)
     orejas: Muelle,   // 1 = muesca con orejas, 0 = píldora
@@ -1586,15 +1579,14 @@ impl Isla {
         let clave = format!("{}|{}", m.titulo, m.artista);
         let l = self.datos.letras.as_ref().filter(|l| l.clave == clave).cloned();
         if !self.datos.lyrics_on { return InfoAbierta { has: true, sinc: false, panel: false }; }
-        if let Some(l) = l {
-            if !l.filas.is_empty() {
-                let pos = self.pos_cancion();
-                if letras_terminadas(&l, pos) { return InfoAbierta { has: true, sinc: false, panel: false }; }
-                return InfoAbierta { has: true, sinc: true, panel: true };
-            }
-            return InfoAbierta { has: true, sinc: false, panel: true };
-        }
-        InfoAbierta { has: true, sinc: false, panel: true }
+        let Some(l) = l else {
+            // buscando la letra de la canción nueva: se queda como estaba para no encoger y volver a crecer
+            return if self.esc.espera_letra(&m) && self.esc.info.has { self.esc.info } else { InfoAbierta { has: true, sinc: false, panel: false } };
+        };
+        let sinc = !sin_letra(&l) && !l.filas.is_empty() && !letras_terminadas(&l, self.pos_cancion());
+        let info = InfoAbierta { has: true, sinc, panel: sinc || (l.filas.is_empty() && !sin_letra(&l)) };
+        self.esc.info = info;
+        info
     }
 
     /// Canción y letra que enseña la isla abierta (la de prueba por stdin o la de verdad).
@@ -1602,7 +1594,7 @@ impl Isla {
         if let Some(pc) = &self.prueba_cancion {
             let pos = pc.inicio.elapsed().as_secs_f64() % pc.total.max(1.0);
             let m = Musica { titulo: pc.titulo.clone(), artista: pc.artista.clone(), sonando: true, dur: pc.total, ..Default::default() };
-            let l = Letras { clave: format!("{}|{}", m.titulo, m.artista), filas: pc.filas.clone(), ..Default::default() };
+            let l = Letras { clave: format!("{}|{}", m.titulo, m.artista), filas: pc.filas.clone(), sin_letra: pc.filas.is_empty(), ..Default::default() };
             return (Some(m), Some(l), pos);
         }
         if !self.datos.musica_viva { return (None, None, 0.0); }
@@ -1995,7 +1987,6 @@ impl Isla {
         self.orejas.ir_a(if forma == Forma::Muesca { 1.0 } else { 0.0 });
         let cambia_tipo = std::mem::discriminant(&m) != std::mem::discriminant(&self.modo)
             || matches!((&m, &self.modo), (Modo::Aviso { titulo: a, .. }, Modo::Aviso { titulo: b, .. }) if a != b)
-            || matches!((&m, &self.modo), (Modo::Musica(a), Modo::Musica(b)) if a.titulo != b.titulo)
             || matches!((&m, &self.modo), (Modo::Linea(a), Modo::Linea(b)) if a.texto != b.texto || a.negrita != b.negrita);
         let cambia_tipo = cambia_tipo || (gota != self.en_gota && matches!(m, Modo::Aviso { .. }) && matches!(self.modo, Modo::Aviso { .. }));
         self.en_gota = gota;
@@ -2052,7 +2043,7 @@ impl Isla {
             && !self.arch.destella() && !self.vinilo_gira()
             && self.copiado.map_or(true, |c| c.1.elapsed() > Duration::from_millis(1100))
             && self.niveles.iter().all(|m| m.quieto_en(ahora))
-            && self.letra_fade.quieto_en(ahora) && self.letra_y.quieto_en(ahora) && self.desliz.quieto_en(ahora) && self.letra_ab.quieto_en(ahora))
+            && self.letra_fade.quieto_en(ahora) && self.letra_y.quieto_en(ahora) && self.desliz.quieto_en(ahora) && self.letra_ab.quieto_en(ahora) && self.esc.quieta())
             || matches!(&self.modo, Modo::Musica(m) if m.sonando)
             || self.aviso.is_some()
     }
@@ -2112,32 +2103,6 @@ fn silueta(l: &Lienzo, cx: f32, y0: f32, w: f32, h: f32, r: f32, orejas: f32) ->
     }
 }
 
-fn dibujar_arte(l: &Lienzo, e: Esc, m: &Musica, r: R, radio: f32, texto: Color) {
-    let rr = e.r(r);
-    if let Some(b) = l.imagen_guardada(&format!("arte:{}", m.arte)) {
-        let rad = (radio * e.s).min((rr.right - rr.left) / 2.0).min((rr.bottom - rr.top) / 2.0);
-        if let Some(g) = l.forma(rr.left + rad, rr.top, |t| {
-            t.linea(rr.right - rad, rr.top);
-            t.arco(rr.right, rr.top + rad, rad, true);
-            t.linea(rr.right, rr.bottom - rad);
-            t.arco(rr.right - rad, rr.bottom, rad, true);
-            t.linea(rr.left + rad, rr.bottom);
-            t.arco(rr.left, rr.bottom - rad, rad, true);
-            t.linea(rr.left, rr.top + rad);
-            t.arco(rr.left + rad, rr.top, rad, true);
-        }) {
-            l.capa_forma(&g, 1.0);
-            l.imagen(&b, rr, 1.0);
-            l.fin_capa();
-        }
-    } else {
-        l.caja(rr, radio * e.s, Color(1.0, 1.0, 1.0, 0.08));
-        let (cx, cy) = (rr.left + (rr.right - rr.left) / 2.0, rr.top + (rr.bottom - rr.top) / 2.0);
-        l.icono_linea("music", rect(cx - e.l(14.0), cy - e.l(14.0), e.l(28.0), e.l(28.0)), 22.0 * e.s, texto.alfa(0.5), 1.6);
-    }
-    l.borde(rr, radio * e.s, Color(1.0, 1.0, 1.0, 0.10), 1.0 * e.s);
-}
-
 fn dibujar_insignia(l: &Lienzo, e: Esc, r: R, icono: Option<&windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>) {
     let rr = e.r(r);
     l.caja(rr, 8.0 * e.s, Color::rgb(0x14, 0x15, 0x18));
@@ -2180,19 +2145,96 @@ fn dibujar_boton_media(l: &Lienzo, e: Esc, r: R, tipo: &str, tam_svg: f32, color
     }
 }
 
+/// Letra sincronizada de la isla abierta, con la fila `le.fila` arriba y `op` de opacidad.
+fn pintar_letra(l: &Lienzo, e: Esc, fuente: &str, base_lyr: Color, le: &Letrero, op: f32) {
+    if op <= 0.003 { return; }
+    let s = e.s;
+    let (lt, pos, fila_ab) = (&le.letras, le.pos, le.fila);
+    let base_lyr = base_lyr.alfa(op);
+    let caja = R { x: 146.0, y: 72.0, w: 310.0, h: 201.0 };
+    let top = caja.y;
+    let fondo = top + caja.h;
+    let x_txt = 158.0;
+    let ancho_txt = 286.0;
+    let alto_fila = 22.5;
+    let fade = |yc: f32| -> f32 {
+        let a = ((yc - top) / 18.0).clamp(0.0, 1.0);
+        let b = ((fondo - yc) / 30.0).clamp(0.0, 1.0);
+        a.min(b)
+    };
+    let suelto = l.suelto.replace(true);
+    l.recortar(e.r(caja));
+    let arriba = top + (22.0f32).min(caja.h * 0.08);
+    let fin_k = lt.filas.len() as isize;
+    // desde la fila que se está yendo hasta la última que cabe; `cerca` es 1 en la que se canta
+    let mut k = (fila_ab.floor() as isize).max(if lt.con_intro() { -1 } else { 0 });
+    // todas al mismo tamaño: la frase larga se parte en renglones en vez de encogerse
+    let tam = 18.0f32;
+    let renglones = |k: isize| -> Vec<String> {
+        let raw = if k < 0 { "" } else { lt.filas[k as usize].1.trim() };
+        if raw.is_empty() || raw == "♪" { return Vec::new(); }
+        parte_renglones(raw, |x| l.medir_con(fuente, x, tam * s, 800) <= ancho_txt * s)
+    };
+    let mut y_sig = f32::NAN;
+    while k < fin_k {
+        let filas_k = renglones(k);
+        let alto_k = filas_k.len().max(1) as f32 * alto_fila + 11.0;
+        let y = if y_sig.is_nan() { arriba - (fila_ab - k as f32) * alto_k } else { y_sig };
+        y_sig = y + alto_k;
+        if y >= fondo + 12.0 { break; }
+        let dist = k as f32 - fila_ab;
+        let cerca = (1.0 - dist.abs()).clamp(0.0, 1.0);
+        let yc = y + alto_fila / 2.0;
+        let ve = if dist < 0.0 { cerca } else { cerca + (1.0 - cerca) * fade(yc) };
+        let (t0, raw) = if k < 0 { (0.0, "") } else { (lt.filas[k as usize].0, lt.filas[k as usize].1.trim()) };
+        let t1 = lt.filas.get((k + 1) as usize).map(|(t, _)| *t).unwrap_or(t0 + 4.5);
+        let lejos = 1.0 - dist.max(1.0).min(5.0) * 0.1;
+        if raw.is_empty() || raw == "♪" {
+            // pausa: tres puntos que se van llenando
+            let frac = ((pos - t0) / (t1 - t0).max(0.5)).clamp(0.0, 1.0) as f32;
+            for j in 0..3 {
+                let p = (frac * 3.0 - j as f32).clamp(0.0, 1.0) * cerca;
+                let r = 3.2 + (0.2 + 1.2 * p) * cerca;
+                l.circulo(e.x(x_txt + 6.5 + j as f32 * 16.0), e.y(y + 11.8 - 2.0 * p), r * s, base_lyr.alfa((0.22 * lejos + (0.1 + 0.68 * p) * cerca) * ve));
+            }
+        } else {
+            let palabras = raw.split_whitespace().count().max(1) as f64;
+            let sing = (t1 - t0).max(0.45).min((palabras * 0.48).max(2.6));
+            let frac = ((pos - t0) / (sing * 0.9)).clamp(0.0, 1.0) as f32;
+            let suave = 18.0 * s;
+            let anchos: Vec<f32> = filas_k.iter().map(|x| l.medir_con(fuente, x, tam * s, 800)).collect();
+            // lo cantado, repartido por los renglones según lo que mide cada uno
+            let mut va = frac * (anchos.iter().sum::<f32>() + suave);
+            for (n, x) in filas_k.iter().enumerate() {
+                let rr = rect(e.x(x_txt), e.y(y + n as f32 * alto_fila), e.l(ancho_txt), e.l(alto_fila));
+                if cerca > 0.001 {
+                    // la que se va se apaga entera; la que llega ya empieza a encenderse
+                    l.texto_barrido(fuente, x, rr, tam * s, 800, base_lyr.alfa(ve), 0.34, e.x(x_txt) + va, suave);
+                } else {
+                    l.texto_con(fuente, x, rr, tam * s, 800, base_lyr.alfa(0.34 * lejos * ve), Alinear::Izq);
+                }
+                va -= anchos[n];
+            }
+        }
+        k += 1;
+    }
+    l.suelto.set(suelto);
+    l.fin_recorte();
+}
+
 /// Dibuja la isla abierta en la pestaña de música (coordenadas ya desplazadas a `y0`).
 fn pintar_abierta(
     l: &Lienzo, d: &Datos, tinte_opt: Option<Color>, info: InfoAbierta,
     can: Option<&Musica>, letras: Option<&Letras>, pos: f64,
     seek_vista: Option<f32>, vol_vista: Option<f32>,
     ox: f32, y0: f32, s: f32, raton: Option<(f32, f32)>,
-    pestana: &str, viaje: f32, desp: f32, entra: f32, ctl: &Controles, niveles: [f32; 2], extra: (&Campo, f64, &[Clip], &str, Option<usize>, &EstadoArchivos, &EstadoW, &EstadoL), tonos: &HashMap<String, (Color, Option<Color>)>, fila_ab: f32,
+    pestana: &str, viaje: f32, desp: f32, entra: f32, ctl: &Controles, niveles: [f32; 2], extra: (&Campo, f64, &[Clip], &str, Option<usize>, &EstadoArchivos, &EstadoW, &EstadoL), tonos: &HashMap<String, (Color, Option<Color>)>, esc: &Escena,
 ) {
     let fuente = d.fuente.as_str();
     let texto = d.texto;
     let apagado = d.apagado;
     let acento = d.acento;
-    let lay = layout_abierto(d, info, letras);
+    let mut lay = layout_abierto(d, info, letras);
     let e = Esc { ox, oy: 0.0, s };
     let rb = raton.map(|(x, y)| raton_a_base(x, y, ox, y0, s));
     let tinte = tinte_opt.unwrap_or(TINTE_DEFECTO);
@@ -2241,139 +2283,64 @@ fn pintar_abierta(
         return;
     };
 
+    // cada pieza, en su sitio o de camino a él
+    let pz = esc.piezas();
+    let baja = pz.seek_y - lay.seek_y;
+    (lay.art, lay.badge, lay.prev, lay.play, lay.next, lay.seek_y) = (pz.art, pz.badge, pz.prev, pz.play, pz.next, pz.seek_y);
+    lay.bottom_y += baja; lay.vol.y += baja; lay.vol_area.y += baja;
+
     // ---- carátula e insignia ----
-    let radio_art = if lay.info.sinc { 16.0 } else if lay.info.panel { 15.0 } else { 16.0 };
-    dibujar_arte(l, e, m, lay.art, radio_art, texto);
+    esc.pintar_arte(l, e.r(lay.art), pz.radio * s, 1.0, Some(texto));
     let icono_app = l.imagen_guardada("icono:mediaapp");
     dibujar_insignia(l, e, lay.badge, icono_app.as_ref());
 
     // ---- título y artista ----
-    if lay.info.sinc {
-        l.texto_con(fuente, &m.titulo, rect(e.x(14.0), e.y(176.0), e.l(124.0), e.l(18.0)), 13.5 * s, 700, texto, Alinear::Izq);
-        l.texto_con(fuente, &m.artista, rect(e.x(14.0), e.y(196.0), e.l(124.0), e.l(15.0)), 11.5 * s, 400, texto.alfa(0.78), Alinear::Izq);
-    } else if lay.info.panel {
-        l.texto_con(fuente, &m.titulo, rect(e.x(190.0), e.y(64.5), e.l(210.0), e.l(18.0)), 14.5 * s, 700, texto, Alinear::Centro);
-        l.texto_con(fuente, &m.artista, rect(e.x(190.0), e.y(84.0), e.l(210.0), e.l(15.0)), 11.5 * s, 400, texto.alfa(0.78), Alinear::Centro);
-    } else {
-        let bloque_y = 62.0 + 41.0 - 17.0;
-        l.texto_con(fuente, &m.titulo, rect(e.x(110.0), e.y(bloque_y), e.l(200.0), e.l(20.0)), 16.5 * s, 700, texto, Alinear::Izq);
-        l.texto_con(fuente, &m.artista, rect(e.x(110.0), e.y(bloque_y + 20.0), e.l(200.0), e.l(17.0)), 13.0 * s, 400, texto.alfa(0.78), Alinear::Izq);
+    for (r, tam, peso, a, tarde, artista) in [(pz.tit, pz.t_tit, 700, 1.0, 0.0, false), (pz.artista, pz.t_art, 400, 0.78, 0.12, true)] {
+        esc.pintar_texto(l, tarde, 30.0, |m| if artista { m.artista.clone() } else { m.titulo.clone() }, |t, dx, op| {
+            let hueco = (r.w * s - l.medir_con(fuente, t, tam * s, peso)).max(0.0) / 2.0 * pz.centro;
+            l.texto_con(fuente, t, rect(e.x(r.x + dx) + hueco, e.y(r.y), e.l(r.w) - hueco, e.l(r.h)), tam * s, peso, texto.alfa(a * op), Alinear::Izq);
+        });
     }
 
     // ---- botones prev / play / next ----
-    let grande = if lay.info.sinc || lay.info.panel { 19.0 } else { 28.0 };
-    let chico = if lay.info.sinc || lay.info.panel { 15.0 } else { 20.0 };
+    let movido = |r: R, dir: f32| R { x: r.x + esc.empujon(dir), ..r };
     let c_chico = base_btn.alfa(if sobre(lay.prev) || sobre(lay.next) { 1.0 } else { 0.88 });
-    dibujar_boton_media(l, e, lay.prev, "prev", chico, c_chico, sobre(lay.prev), m.sonando);
-    let c_play = base_btn.alfa(if sobre(lay.play) { 1.0 } else { 0.98 });
-    dibujar_boton_media(l, e, lay.play, "toggle", grande, c_play, sobre(lay.play), m.sonando);
-    let c_next = base_btn.alfa(if sobre(lay.prev) || sobre(lay.next) { 1.0 } else { 0.88 });
-    dibujar_boton_media(l, e, lay.next, "next", chico, c_next, sobre(lay.next), m.sonando);
+    dibujar_boton_media(l, e, movido(lay.prev, -1.0), "prev", pz.chico, c_chico, sobre(lay.prev), m.sonando);
+    dibujar_boton_media(l, e, lay.play, "toggle", pz.grande, base_btn.alfa(if sobre(lay.play) { 1.0 } else { 0.98 }), sobre(lay.play), m.sonando);
+    dibujar_boton_media(l, e, movido(lay.next, 1.0), "next", pz.chico, c_chico, sobre(lay.next), m.sonando);
 
     // ---- letra ----
-    if lay.info.sinc {
-        if let Some(lt) = letras.filter(|l| !l.filas.is_empty()) {
-            let top = lay.lyr.y;
-            let fondo = top + lay.lyr.h;
-            let x_txt = 158.0;
-            let ancho_txt = 286.0;
-            let alto_fila = 22.5;
-            let fade = |yc: f32| -> f32 {
-                let a = ((yc - top) / 18.0).clamp(0.0, 1.0);
-                let b = ((fondo - yc) / 30.0).clamp(0.0, 1.0);
-                a.min(b)
-            };
-            let suelto = l.suelto.replace(true);
-            l.recortar(e.r(lay.lyr));
-            let arriba = top + (22.0f32).min(lay.lyr.h * 0.08);
-            let fin_k = lt.filas.len() as isize;
-            // desde la fila que se está yendo hasta la última que cabe; `cerca` es 1 en la que se canta
-            let mut k = (fila_ab.floor() as isize).max(if lt.con_intro() { -1 } else { 0 });
-            // todas al mismo tamaño: la frase larga se parte en renglones en vez de encogerse
-            let tam = 18.0f32;
-            let renglones = |k: isize| -> Vec<String> {
-                let raw = if k < 0 { "" } else { lt.filas[k as usize].1.trim() };
-                if raw.is_empty() || raw == "♪" { return Vec::new(); }
-                parte_renglones(raw, |x| l.medir_con(fuente, x, tam * s, 800) <= ancho_txt * s)
-            };
-            let mut y_sig = f32::NAN;
-            while k < fin_k {
-                let filas_k = renglones(k);
-                let alto_k = filas_k.len().max(1) as f32 * alto_fila + 11.0;
-                let y = if y_sig.is_nan() { arriba - (fila_ab - k as f32) * alto_k } else { y_sig };
-                y_sig = y + alto_k;
-                if y >= fondo + 12.0 { break; }
-                let dist = k as f32 - fila_ab;
-                let cerca = (1.0 - dist.abs()).clamp(0.0, 1.0);
-                let yc = y + alto_fila / 2.0;
-                let ve = if dist < 0.0 { cerca } else { cerca + (1.0 - cerca) * fade(yc) };
-                let (t0, raw) = if k < 0 { (0.0, "") } else { (lt.filas[k as usize].0, lt.filas[k as usize].1.trim()) };
-                let t1 = lt.filas.get((k + 1) as usize).map(|(t, _)| *t).unwrap_or(t0 + 4.5);
-                let lejos = 1.0 - dist.max(1.0).min(5.0) * 0.1;
-                if raw.is_empty() || raw == "♪" {
-                    // pausa: tres puntos que se van llenando
-                    let frac = ((pos - t0) / (t1 - t0).max(0.5)).clamp(0.0, 1.0) as f32;
-                    for j in 0..3 {
-                        let p = (frac * 3.0 - j as f32).clamp(0.0, 1.0) * cerca;
-                        let r = 3.2 + (0.2 + 1.2 * p) * cerca;
-                        l.circulo(e.x(x_txt + 6.5 + j as f32 * 16.0), e.y(y + 11.8 - 2.0 * p), r * s, base_lyr.alfa((0.22 * lejos + (0.1 + 0.68 * p) * cerca) * ve));
-                    }
-                } else {
-                    let palabras = raw.split_whitespace().count().max(1) as f64;
-                    let sing = (t1 - t0).max(0.45).min((palabras * 0.48).max(2.6));
-                    let frac = ((pos - t0) / (sing * 0.9)).clamp(0.0, 1.0) as f32;
-                    let suave = 18.0 * s;
-                    let anchos: Vec<f32> = filas_k.iter().map(|x| l.medir_con(fuente, x, tam * s, 800)).collect();
-                    // lo cantado, repartido por los renglones según lo que mide cada uno
-                    let mut va = frac * (anchos.iter().sum::<f32>() + suave);
-                    for (n, x) in filas_k.iter().enumerate() {
-                        let rr = rect(e.x(x_txt), e.y(y + n as f32 * alto_fila), e.l(ancho_txt), e.l(alto_fila));
-                        if cerca > 0.001 {
-                            // la que se va se apaga entera; la que llega ya empieza a encenderse
-                            l.texto_barrido(fuente, x, rr, tam * s, 800, base_lyr.alfa(ve), 0.34, e.x(x_txt) + va, suave);
-                        } else {
-                            l.texto_con(fuente, x, rr, tam * s, 800, base_lyr.alfa(0.34 * lejos * ve), Alinear::Izq);
-                        }
-                        va -= anchos[n];
-                    }
-                }
-                k += 1;
-            }
-            l.suelto.set(suelto);
-            l.fin_recorte();
+    if let Some(v) = &esc.letra_sale { pintar_letra(l, e, fuente, base_lyr, v, esc.letra_se_va()); }
+    if let Some(v) = &esc.letra { pintar_letra(l, e, fuente, base_lyr, v, esc.letra_entra()); }
+    if lay.info.sinc && esc.letra.is_none() {
+        // buscando la letra de la canción nueva: tres puntos que laten en su sitio
+        let t = esc.latido();
+        for j in 0..3 {
+            let p = 0.5 + 0.5 * (t * 5.0 - j as f32 * 0.8).sin();
+            l.circulo(e.x(164.5 + j as f32 * 16.0), e.y(100.0), (3.4 + 0.8 * p) * s, base_lyr.alfa((0.16 + 0.34 * p) * (1.0 - esc.letra_se_va())));
         }
-    } else if lay.info.panel {
-        let (lineas, msg) = sueltas(letras);
+    }
+    if !lay.info.sinc && lay.info.panel {
+        let lineas = sueltas(letras);
         let x0 = 148.0;
         let w0 = 294.0;
-        if lineas.is_empty() {
-            l.texto_con(fuente, &msg, rect(e.x(x0), e.y(130.0), e.l(w0), e.l(16.0)), 11.5 * s, 600, base_lyr.alfa(0.40), Alinear::Centro);
-        } else {
-            let mut y = 130.0f32;
-            for (idx, ln) in lineas.iter().enumerate() {
-                if idx == 0 {
-                    l.texto_con(fuente, ln, rect(e.x(x0), e.y(y), e.l(w0), e.l(17.0)), 13.0 * s, 700, base_lyr, Alinear::Centro);
-                    y += 21.0;
-                } else {
-                    l.texto_con(fuente, ln, rect(e.x(x0), e.y(y), e.l(w0), e.l(14.0)), 11.0 * s, 400, base_lyr.alfa(0.40), Alinear::Centro);
-                    y += 18.0;
-                }
-            }
+        let mut y = 130.0f32;
+        for (idx, ln) in lineas.iter().enumerate() {
+            let (alto, tam, peso, c) = if idx == 0 { (17.0, 13.0, 700, base_lyr) } else { (14.0, 11.0, 400, base_lyr.alfa(0.40)) };
+            l.texto_con(fuente, ln, rect(e.x(x0), e.y(y), e.l(w0), e.l(alto)), tam * s, peso, c, Alinear::Centro);
+            y += alto + 4.0;
         }
     }
 
     // ---- herramientas (Aa y color de la carátula) ----
-    let (c_aa, fg_aa) = if d.lyrics_on {
-        (acento, Color::rgb(0x09, 0x0b, 0x0e))
-    } else if sobre(lay.aa) {
-        (texto.alfa(0.15), texto)
-    } else {
-        (Color(1.0, 1.0, 1.0, 0.07), Color(235.0 / 255.0, 238.0 / 255.0, 242.0 / 255.0, 0.72))
-    };
-    let (ax, ay) = lay.aa.centro();
-    l.circulo(e.x(ax), e.y(ay), 10.5 * s, c_aa);
-    l.borde(e.r(lay.aa), 10.5 * s, if d.lyrics_on { acento } else { Color(1.0, 1.0, 1.0, 0.12) }, 1.0 * s);
-    l.texto_con(fuente, "Aa", e.r(lay.aa), 9.0 * s, 800, fg_aa, Alinear::Centro);
+    // «Aa» se enciende y se apaga poco a poco; sin letra está apagado y al pulsarlo se sacude
+    let (on, dx) = esc.boton_aa();
+    let (c0, f0) = if sobre(lay.aa) { (texto.alfa(0.15), texto) } else { (Color(1.0, 1.0, 1.0, 0.07), Color(235.0 / 255.0, 238.0 / 255.0, 242.0 / 255.0, 0.72)) };
+    let boton = R { x: lay.aa.x + dx, ..lay.aa };
+    let (ax, ay) = boton.centro();
+    l.circulo(e.x(ax), e.y(ay), 10.5 * s, c0.mezcla(acento, on));
+    l.borde(e.r(boton), 10.5 * s, Color(1.0, 1.0, 1.0, 0.12).mezcla(acento, on), 1.0 * s);
+    l.texto_con(fuente, "Aa", e.r(boton), 9.0 * s, 800, f0.mezcla(Color::rgb(0x09, 0x0b, 0x0e), on), Alinear::Centro);
     let (c_ti, fg_ti) = if d.music_tint_on {
         (tinte, Color::rgb(0x09, 0x0b, 0x0e))
     } else if sobre(lay.tinte) {
@@ -2388,7 +2355,7 @@ fn pintar_abierta(
 
     // ---- barra de progreso ----
     let dur = m.dur.max(0.0);
-    let frac = seek_vista.map(|x| x.clamp(0.0, 1.0)).unwrap_or_else(|| if dur > 0.0 { ((pos / dur).clamp(0.0, 1.0)) as f32 } else { 0.0 });
+    let frac = seek_vista.map(|x| x.clamp(0.0, 1.0)).unwrap_or_else(|| esc.progreso());
     let sx = lay.seek.x;
     let sw = lay.seek.w;
     let cy = lay.seek_y + 8.0;
@@ -2467,7 +2434,7 @@ fn pintar(i: &mut Isla) {
     let fondo_franja = i.datos.franja_fondo.clone();
     let franja_clara = fondo_franja == "acento" && { let c = i.datos.acento; c.0 * 0.3 + c.1 * 0.59 + c.2 * 0.11 > 0.6 };
     let ap = i.apertura.valor_en(ahora).clamp(0.0, 1.0);
-    let tinte = i.tinte;
+    let tinte = i.tinte.map(|c| i.esc.tinte(c));
     let extra = (&i.campo, i.minutos, i.clips.as_slice(), i.filtro_clip, i.copiado.filter(|c| c.1.elapsed() < Duration::from_millis(1000)).map(|c| c.0), &i.arch, &i.wid, &i.lla);
     let (ctl, niveles) = (&i.ctl, [i.niveles[0].valor_en(ahora), i.niveles[1].valor_en(ahora)]);
     let viaje = i.viaje;
@@ -2486,6 +2453,12 @@ fn pintar(i: &mut Isla) {
         if (fila - letra_ab.objetivo()).abs() > 2.5 || ap < 0.05 { letra_ab.fijar(fila); } else { letra_ab.ir_a(fila); }
     }
     let fila_ab = letra_ab.valor_en(ahora);
+    i.esc.avanza(l, d, can_ab.as_ref(), let_ab.as_ref(), pos_ab, fila_ab, info_ab, seek_vista, ap > 0.05 && i.pestana == "music");
+    if let Modo::Musica(m) = &i.modo {
+        let t = if !m.letra.is_empty() { m.letra.clone() } else if m.artista.is_empty() { m.titulo.clone() } else { format!("{} · {}", m.titulo, m.artista) };
+        i.esc.pon_linea(t, !m.letra.is_empty());
+    }
+    let esc = &i.esc;
     l.fotograma(|l| {
         l.suelto.set(moviendo);
         if velo < 0.01 { return; } // escondida: la ventana sigue ahí para notar el ratón
@@ -2607,12 +2580,9 @@ fn pintar(i: &mut Isla) {
             Modo::Musica(m) => {
                 let pad = 10.0 * s;
                 let mut x = izq + pad;
-                let arte = l.imagen_guardada(&format!("arte:{}", m.arte));
-                if let Some(b) = arte {
+                if !esc.arte.is_empty() {
                     let lado = if flotante { 26.0 } else { 18.0 } * s;
-                    l.capa(op);
-                    l.imagen(&b, rect(x, (h - lado) / 2.0, lado, lado), 1.0);
-                    l.fin_capa();
+                    esc.pintar_arte(l, rect(x, (h - lado) / 2.0, lado, lado), 5.0 * s, op, None);
                     x += lado + 8.0 * s;
                 }
                 // ecualizador a la derecha: cuatro barras que bailan si suena
@@ -2662,8 +2632,11 @@ fn pintar(i: &mut Isla) {
                         l.suelto.set(moviendo);
                         if sigue { l.fin_recorte(); }
                     } else {
-                        let txt = if m.artista.is_empty() { m.titulo.clone() } else { format!("{} · {}", m.titulo, m.artista) };
-                        l.texto_con(&fuente, &txt, rect(x, 0.0, ancho, h), 12.0 * s, 400, texto.alfa(op * 0.92), Alinear::Izq);
+                        l.recortar(rect(x - 2.0 * s, 0.0, ancho + 4.0 * s, h));
+                        esc.pintar_linea(l, 22.0 * s, |t, dx, a, letra| {
+                            l.texto_con(&fuente, t, rect(x + dx, 0.0, ancho, h), 12.0 * s, if letra { 700 } else { 400 }, texto.alfa(op * 0.92 * a), Alinear::Izq);
+                        });
+                        l.fin_recorte();
                     }
                 }
             }
@@ -2768,7 +2741,7 @@ fn pintar(i: &mut Isla) {
             // el contenido crece y encoge con la caja, agarrado arriba: nada sale cortado por los lados
             l.agrandar(((der0 - izq0) / (W_ABIERTO * s_ab)).clamp(0.5, 1.0), cx, y0);
             l.desplazar(0.0, y0);
-            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton, pestana, viaje, desp, entra, ctl, niveles, extra, tonos, fila_ab);
+            pintar_abierta(l, d, tinte, info_ab, can_ab.as_ref(), let_ab.as_ref(), pos_ab, seek_vista, vol_vista, ox_ab, y0, s_ab, raton, pestana, viaje, desp, entra, ctl, niveles, extra, tonos, esc);
             l.fin_capa();
             l.agrandar(1.0, 0.0, 0.0);
         }
@@ -2911,11 +2884,11 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         if *k != i.tinte_clave { Some((k.clone(), crate::d2d::tinte_arte(b))) } else { None }
                     });
                     if let Some(l) = &i.lienzo {
-                        if let Some((k, b)) = &d.arte { let clave = format!("arte:{k}"); l.olvidar(|q| q.starts_with("arte:") && q != clave); let _ = l.imagen_de_bytes(&clave, b); }
+                        if let Some((k, b)) = &d.arte { let clave = format!("arte:{k}"); let (a, b2) = (format!("arte:{}", i.esc.arte), format!("arte:{}", i.esc.arte_sale)); l.olvidar(|q| q.starts_with("arte:") && q != clave && q != a && q != b2); let _ = l.imagen_de_bytes(&clave, b); }
                         for (k, b) in &d.iconos { let _ = l.imagen_de_bytes(&format!("icono:{k}"), b); }
                         if let Some(f) = &d.fuente_datos { let _ = l.cargar_fuente(&d.fuente, f); }
                     }
-                    if let Some((k, c)) = tinte_nuevo { i.tinte_clave = k; i.tinte = c; }
+                    if let Some((k, c)) = tinte_nuevo { i.esc.tinte_nuevo(i.tinte.unwrap_or(TINTE_DEFECTO)); i.tinte_clave = k; i.tinte = c; }
                     for (k, c) in &d.colores_icono { i.tonos.insert(k.clone(), *c); }
                     // la isla va en el monitor elegido (island_monitor); solo se mueve cuando cambia
                     if let Some(md) = &d.monitor {
@@ -2943,6 +2916,8 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     if i.abierto && i.pestana == "phone" && archivos::enseña_codigo(&i.datos, &i.arch)
                         && i.datos.movil.lan && !i.lienzo.as_ref().map_or(true, |l| l.tiene_imagen(&format!("icono:qr:{}", i.datos.movil.url))) { archivos::QUIERE_QR.store(true, std::sync::atomic::Ordering::Relaxed); }
                     i.sincronizar_cancion();
+                    // se encendió la letra y resulta que esta canción no tiene
+                    if i.esc.aa_pedido.map_or(false, |t| t.elapsed() < Duration::from_secs(10)) && i.cancion_abierta(0.0).1.map_or(false, |x| sin_letra(&x)) { i.esc.sacudir(); }
                     i.mirar_avisos();
                     let tope = i.tope();
                     if i.desp.objetivo() > tope { i.desp.ir_a(tope); }
@@ -3199,8 +3174,16 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                     }
                     if lay.info.has {
                         if lay.aa.contiene(bx, by) {
+                            // encendida pero esta canción no tiene: se queda como está y lo dice con una sacudida
+                            let pos = i.pos_cancion();
+                            if i.datos.lyrics_on && i.cancion_abierta(pos).1.map_or(false, |x| sin_letra(&x)) {
+                                i.esc.sacudir();
+                                despertar(h);
+                                return Some(LRESULT(0));
+                            }
                             let on = !i.datos.lyrics_on;
                             i.datos.lyrics_on = on;
+                            i.esc.aa_pedido = on.then(Instant::now);
                             accion(&format!("{{\"a\":\"lyrics\",\"on\":{on}}}"));
                             i.actualizar(h);
                             return Some(LRESULT(0));
@@ -3214,6 +3197,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         }
                         if lay.prev.contiene(bx, by) {
                             accion("{\"a\":\"media\",\"v\":\"prev\"}");
+                            i.esc.pulsa(-1.0);
                             despertar(h);
                             return Some(LRESULT(0));
                         }
@@ -3225,6 +3209,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                         }
                         if lay.next.contiene(bx, by) {
                             accion("{\"a\":\"media\",\"v\":\"next\"}");
+                            i.esc.pulsa(1.0);
                             despertar(h);
                             return Some(LRESULT(0));
                         }
@@ -3334,9 +3319,13 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                             // prueba: lo mismo que hace el clic en la alarma, sin abrir la isla grande
                             accion("{\"a\":\"timer_ack\"}");
                         }
+                        // pruebas: lo mismo que pulsar «Aa» sin letra y que «siguiente» o «anterior», sin tocar la música
+                        "sacude" => { i.esc.sacudir(); despertar(h); }
+                        "pasa siguiente" => { i.esc.pulsa(1.0); despertar(h); }
+                        "pasa anterior" => { i.esc.pulsa(-1.0); despertar(h); }
                         "gpu" => { crate::d2d::GRAFICA_PERDIDA.store(true, std::sync::atomic::Ordering::Relaxed); despertar(h); }
                         o if o.starts_with("canto ") => {
-                            // pruebas: «isla canto Título|Artista|Frase 1|Frase 2» o «isla canto off»
+                            // pruebas: «isla canto Título|Artista|Frase 1|Frase 2» («-» = sin letra) o «isla canto off»
                             let t = o[6..].trim();
                             if t.is_empty() || t == "off" {
                                 i.prueba_cancion = None;
@@ -3345,7 +3334,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
                                 let titulo = p.next().unwrap_or("Canción").to_string();
                                 let artista = p.next().unwrap_or("").to_string();
                                 let frases = p.next().unwrap_or("");
-                                let filas: Vec<(f64, String)> = frases.split('|').enumerate().map(|(k, x)| (k as f64 * 4.0, x.trim().to_string())).collect();
+                                let filas: Vec<(f64, String)> = frases.split('|').filter(|x| x.trim() != "-").enumerate().map(|(k, x)| (k as f64 * 4.0, x.trim().to_string())).collect();
                                 let total = (filas.len().max(1) as f64) * 4.0 + 3.0;
                                 i.prueba_cancion = if frases.trim().is_empty() { None } else { Some(PruebaCancion { titulo, artista, filas, inicio: Instant::now(), total }) };
                             }
@@ -3403,7 +3392,7 @@ pub fn crear(puerto: u16) {
             lienzo, escala_pantalla: sp, datos, modo,
             ancho: Muelle::suave(w0 * 0.9), alto: Muelle::suave(h0 * 0.9), radio: Muelle::suave(r0 * 0.9), fundido: Muelle::new(1.0, 260.0, 1.0),
             arriba: Muelle::suave(0.0), orejas: Muelle::new(0.0, 220.0, 1.0), forma: Forma::Flotante, forzar_forma: None, cedida: false, vivo_prueba: None,
-            cerrada: (0.0, 0.0), letra_ab: Muelle::new(0.0, 120.0, 1.0),
+            cerrada: (0.0, 0.0), esc: Escena::default(), letra_ab: Muelle::new(0.0, 120.0, 1.0),
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
             abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
             tonos: HashMap::new(), arch: EstadoArchivos::default(), wid: EstadoW::default(), lla: EstadoL::default(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), viaje: 0.0, forma_cerrada: Forma::Flotante, desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
@@ -3842,15 +3831,10 @@ mod pruebas {
         let l = leer_letras(&lv, "T|A").unwrap();
         assert_eq!(l.plano, vec!["uno", "dos", "tres"]);
         assert!(!l.sin_letra);
-        let (lineas, msg) = sueltas(Some(&l));
-        assert_eq!(lineas.len(), 3);
-        assert!(msg.is_empty());
+        assert_eq!(sueltas(Some(&l)).len(), 3);
         let no = leer_letras(&json::leer(r#"{"key":"T|A","synced":[],"plain":"","none":true}"#), "T|A").unwrap();
         assert!(no.sin_letra);
-        assert_eq!(sueltas(Some(&no)).1, "Sin letra disponible");
-        let inst = Letras { clave: "T|A".into(), ..Default::default() };
-        assert_eq!(sueltas(Some(&inst)).1, "♪ Instrumental");
-        assert_eq!(sueltas(None).1, "Buscando letra…");
+        assert!(sueltas(Some(&no)).is_empty() && sueltas(None).is_empty());
         // de otra canción no vale
         assert!(leer_letras(&lv, "Otra|Cancion").is_none());
         let l2 = Letras { clave: "T|A".into(), filas: vec![(1.0, "Hola mundo".into()), (4.0, "♪".into())], ..Default::default() };

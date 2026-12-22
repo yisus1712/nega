@@ -248,6 +248,76 @@ def _uwp_exe_by_title(title):
     return res[0] if hit[0] else ""
 
 
+# ---------- icono propio de la ventana ----------
+# Minecraft es javaw.exe: el .exe lleva el muñeco de Java y el cubito lo pone la ventana. Windows
+# enseña el de la ventana; aquí también, salvo que sea el mismo dibujo que el del .exe (ese viene a
+# más tamaño y se ve más nítido).
+_win_icon = {}       # hwnd -> [cuándo se miró, hicon, clave]
+_win_icon_png = {}   # clave -> PNG
+
+
+def _window_hicon(hwnd):
+    """HICON grande que enseña la ventana (0 si no tiene uno suyo), o None si no contesta."""
+    u32.SendMessageTimeoutW.argtypes = (wt.HWND, wt.UINT, ctypes.c_size_t, ctypes.c_ssize_t, wt.UINT, wt.UINT, ctypes.POINTER(ctypes.c_size_t))
+    u32.GetClassLongPtrW.argtypes = (wt.HWND, ctypes.c_int)
+    u32.GetClassLongPtrW.restype = ctypes.c_size_t
+    u32.LoadIconW.argtypes = (wt.HINSTANCE, ctypes.c_void_p)
+    u32.LoadIconW.restype = ctypes.c_size_t
+    r = ctypes.c_size_t()
+    if not u32.SendMessageTimeoutW(hwnd, 0x007F, 1, 0, 2, 60, ctypes.byref(r)):   # WM_GETICON, ICON_BIG
+        return None
+    h = r.value or u32.GetClassLongPtrW(hwnd, -14)
+    return 0 if h == u32.LoadIconW(None, 32512) else h   # el genérico de Windows no dice nada
+
+
+def _same_icon(a, b):
+    """True si dos PNG son el mismo dibujo, aunque vengan a distinto tamaño."""
+    import io
+    from PIL import Image, ImageChops, ImageStat
+
+    def lisa(png):
+        im = Image.open(io.BytesIO(png)).convert("RGBA")
+        caja = im.getchannel("A").getbbox()
+        im = (im.crop(caja) if caja else im).resize((24, 24), Image.BILINEAR)
+        fondo = Image.new("RGBA", im.size, (128, 128, 128, 255))
+        return Image.alpha_composite(fondo, im).convert("RGB")
+    return sum(ImageStat.Stat(ImageChops.difference(lisa(a), lisa(b))).mean) / 3 < 22
+
+
+def window_icon(hwnd, exe):
+    """Clave «ventana:…» del icono propio de la ventana, o "" si vale el de su .exe."""
+    import time as _t
+    now = _t.time()
+    c = _win_icon.get(hwnd)
+    if c and now < c[0]:
+        return c[2]
+    low = (exe or "").lower()
+    if "windowsapps" in low or "systemapps" in low or "immersivecontrolpanel" in low:
+        return ""   # las de la Store llevan el suyo en el paquete
+    h = _window_hicon(hwnd)
+    if h is None or (c and c[1] == h):
+        # colgada: no se le vuelve a preguntar en un rato, y se queda con el que tenía
+        clave = c[2] if c else ""
+        _win_icon[hwnd] = [now + (15 if h is None else 3), c[1] if c else 0, clave]
+        return clave
+    clave = ""
+    if h:
+        try:
+            import hashlib
+            from .traytap import hicon_to_png
+            png = hicon_to_png(h)[0]
+            de_exe = icon_png(exe)
+            if png and not icon_is_blank(png) and not (de_exe and _same_icon(png, de_exe)):
+                clave = "ventana:" + hashlib.sha1(png).hexdigest()[:16]
+                if len(_win_icon_png) > 128:
+                    _win_icon_png.pop(next(iter(_win_icon_png)))
+                _win_icon_png[clave] = png
+        except Exception as e:
+            _log(f"icono de ventana: {e!r}")
+    _win_icon[hwnd] = [now + 3, h, clave]
+    return clave
+
+
 def windows(mon_rect=None):
     """Ventanas que saldrían en la barra de tareas, en orden estable (con caché corta multimonitor)."""
     global _win_seq
@@ -302,7 +372,7 @@ def windows(mon_rect=None):
             mx, my = mon_rect
             if not (mr[0] <= mx < mr[2] and mr[1] <= my < mr[3]):
                 return True
-        out.append({"hwnd": int(hwnd), "title": buf.value, "exe": exe, "active": hwnd == fg,
+        out.append({"hwnd": int(hwnd), "title": buf.value, "exe": exe, "icon": window_icon(int(hwnd), exe), "active": hwnd == fg,
                     "min": is_min, "mon": mr})
         return True
 
@@ -311,6 +381,9 @@ def windows(mon_rect=None):
     for old in list(_win_order):
         if old not in alive:
             _win_order.pop(old, None)
+    for old in list(_win_icon):
+        if old not in alive and not u32.IsWindow(old):
+            _win_icon.pop(old, None)
     for w in out:
         if w["hwnd"] not in _win_order:
             _win_seq += 1
@@ -1505,6 +1578,8 @@ def icon_png(path, size=64):
     """PNG del icono de un .exe o acceso directo, sin la flecha de acceso directo."""
     if not path or str(path).startswith("\\\\"):
         return None
+    if str(path).startswith("ventana:"):
+        return _win_icon_png.get(path)
     key = (path, size)
     if key in _icon_cache:
         return _icon_cache[key]

@@ -108,6 +108,9 @@ fn contiene(v: &Valor, s: &str) -> bool { v.lista().iter().any(|x| x.texto().eq_
 fn accion(pares: &str) -> String { format!("{{{pares}}}") }
 fn t(s: &str) -> String { format!("\"{}\"", escapar_json(s)) }
 
+/// De dónde sacar el icono de una ventana sin anclar: el suyo si lo tiene (Minecraft es javaw.exe) y su exe.
+fn rutas_de(w: &Valor) -> Vec<String> { [w.get("icon").texto(), w.get("exe").texto()].iter().filter(|r| !r.is_empty()).map(|r| r.to_string()).collect() }
+
 /// Junta anclados y ventanas abiertas en la lista de iconos, en el orden que el dueño eligió.
 fn lista_apps(d: &Valor, orden: &[String]) -> Vec<App> {
     let wins = d.get("windows").lista();
@@ -141,7 +144,7 @@ fn lista_apps(d: &Valor, orden: &[String]) -> Vec<App> {
         let b = base_exe(exe);
         let clave = format!("U:{}", if b.is_empty() { format!("h{}", v.hwnd) } else { b });
         if let Some((_, a)) = lista.iter_mut().find(|(_, a)| a.clave == clave) { a.vents.push(v); continue; }
-        lista.push((None, App { clave, nombre: v.titulo.clone(), exe: exe.into(), rutas: if exe.is_empty() { vec![] } else { vec![exe.into()] }, anclada: String::new(), abrir: exe.into(), vents: vec![v], avisos: 0 }));
+        lista.push((None, App { clave, nombre: v.titulo.clone(), exe: exe.into(), rutas: rutas_de(w), anclada: String::new(), abrir: exe.into(), vents: vec![v], avisos: 0 }));
     }
     if let Valor::Objeto(cs) = d.get("appCounts") {
         for (_, a) in lista.iter_mut() {
@@ -751,7 +754,9 @@ impl Barra {
                         let (rs, rb) = (R { x: r.x + 118.0, y, w: 140.0, h: 26.0 }, R { x: r.x + 272.0, y, w: 26.0, h: 26.0 });
                         filas.push((rb, Hace::Silenciar(accion(&format!("\"a\":\"app_mute\",\"pid\":{pid},\"muted\":{}", !mu)))));
                         filas.push((rs, Hace::Deslizar(Desliza::App(pid))));
-                        let ico = self.icono(&[q.get("exe").texto().to_string()]);
+                        let exe = q.get("exe").texto();
+                        let rutas = self.d.get("windows").lista().iter().find(|w| w.get("exe").texto().eq_ignore_ascii_case(exe)).map_or_else(|| vec![exe.to_string()], rutas_de);
+                        let ico = self.icono(&rutas);
                         des.push((rb, rs, q.get("volume").num().unwrap_or(0.0) as f32, mu, q.get("name").texto().to_string(), ico));
                         y += 34.0;
                     }
