@@ -1048,7 +1048,7 @@ class Server:
                                   "obs": self.state.get("obs", {}),
                                   "callTimer": bool(cfg.get("call_timer", True)),
                                                                      "dockTrayAll": bool(cfg.get("dock_tray_all", False)),
-                                   "bandejaRust": bool(cfg.get("bandeja_rust", False)),
+                                   "bandejaRust": bool(cfg.get("bandeja_rust", True)),
                                    "menuRust": bool(cfg.get("menu_rust", True)),
                                   "dockOrder": cfg_orden(cfg),
                                   "dockBelow": bool(cfg.get("dock_below")),
@@ -1314,7 +1314,7 @@ class Server:
         env = dict(os.environ, NEGA_TAP_TOKEN=self._traytap_token)
         raiz = str(Path(__file__).resolve().parent.parent)
         creado = False
-        if cfg.get("bandeja_rust"):
+        if cfg.get("bandeja_rust", True):
             # Receptor nuevo, en Rust: manda el mismo retrato y con el mismo formato que el de
             # Python, así el Dock no nota la diferencia salvo que va más fino.
             try:
@@ -2178,7 +2178,7 @@ class Server:
             "hasObsPw": bool(cfg.get("obs_pw", "")),
             "obs": self.state.get("obs", {}),
             "dockTrayAll": bool(cfg.get("dock_tray_all", False)),
-            "bandejaRust": bool(cfg.get("bandeja_rust", False)),
+            "bandejaRust": bool(cfg.get("bandeja_rust", True)),
             "menuRust": bool(cfg.get("menu_rust", True)),
             "dockRust": bool(cfg.get("dock_rust", True)), "islandRust": bool(cfg.get("island_rust", True)),
             "trayHidden": cfg.get("tray_hidden", []),
