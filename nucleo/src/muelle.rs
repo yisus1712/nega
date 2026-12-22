@@ -74,6 +74,18 @@ impl Muelle {
         self.desde = ahora;
     }
 
+    /// Cambia la rapidez y el rebote sin que se note un salto en lo que ya se está moviendo.
+    pub fn ritmo(&mut self, rigidez: f32, amortiguacion: f32) {
+        if self.rigidez == rigidez && self.amortiguacion == amortiguacion { return; }
+        let ahora = Instant::now();
+        let (x, v) = self.estado_en(ahora.saturating_duration_since(self.desde).as_secs_f32());
+        self.origen = x;
+        self.vel0 = v;
+        self.desde = ahora;
+        self.rigidez = rigidez;
+        self.amortiguacion = amortiguacion;
+    }
+
     /// Salta al valor sin animar.
     pub fn fijar(&mut self, valor: f32) {
         self.origen = valor;
@@ -104,6 +116,19 @@ mod pruebas {
         let fin = m.valor_en(t0 + Duration::from_millis(1500));
         assert!((fin - 100.0).abs() < 0.5, "{fin}");
         assert!(m.quieto_en(t0 + Duration::from_millis(1500)));
+    }
+
+    #[test]
+    fn cambiar_el_ritmo_no_da_saltos() {
+        let mut m = Muelle::suave(0.0);
+        m.ir_a(100.0);
+        std::thread::sleep(Duration::from_millis(40));
+        let antes = m.valor();
+        m.ritmo(6000.0, 1.0);
+        assert!((m.valor() - antes).abs() < 12.0);
+        assert_eq!(m.objetivo(), 100.0);
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(m.quieto());
     }
 
     #[test]

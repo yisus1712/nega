@@ -1184,4 +1184,4 @@ body.dragging #island.ghost:not(.open):not(.toast) .ear { opacity: 0 !important;
 /* isla compacta en Rust: la de aquí solo aparece abierta */
 html.rust-compact #island { opacity: 0 !important; transition: none !important; }
 /* cambio de pestaña entre la isla de Rust y esta: aparece ya con su tamaño, encima de la otra */
-html.relevo #island, html.relevo #island *, html.relevo #island::before, html.relevo #island::after { transition: none !important; animation: none !important; }
+html.relevo #island, html.relevo #island *, html.relevo #island::before, html.relevo #island::after { transition: none !important; animation-duration: 0s !important; animation-delay: 0s !important; }

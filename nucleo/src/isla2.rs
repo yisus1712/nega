@@ -194,6 +194,10 @@ struct Datos {
     no_molestar: bool,
     avisos_isla: bool,   // notifIsland: los avisos saltan en la isla
     aviso_seg: f64,      // notifDuration
+    ritmo: f32,          // animSpeed y reduceMotion: cuánto se multiplica la rapidez (0 = al instante)
+    esconder: bool,      // hideUntilHover: no se ve hasta llevar el ratón arriba
+    texto_grande: f32,   // textSize
+    reposo_izq: bool,    // idleAlign
     gota: bool,          // notifStyle: una sola línea que crece al pasar el ratón
     callados: Vec<(String, f64)>, // notifMuted: app y hasta cuándo
     hora_exacta: bool,
@@ -328,7 +332,7 @@ fn tema_de(nombre: &str) -> Tema {
 
 /// Monitor donde va la isla y cuándo cambió (para no recolocar en cada sondeo).
 #[derive(Clone, Default, PartialEq)]
-struct MonitorDestino { clave: String, x: i32, y: i32, w: i32, h: i32 }
+struct MonitorDestino { clave: String, x: i32, y: i32, w: i32, h: i32, /* centro de la isla, de 0 a 1 */ sitio: f32 }
 
 /// El monitor elegido por `island_monitor` dentro de la lista `displays` del estado.
 /// «all» deja la isla compacta de Rust en el principal (las demás pantallas siguen en HTML).
@@ -346,7 +350,9 @@ fn monitor_de(v: &Valor) -> Option<MonitorDestino> {
     let y = d.get("y").num().unwrap_or(0.0).clamp(-1e5, 1e5) as i32;
     let w = d.get("width").num().unwrap_or(0.0).clamp(-1e5, 1e5) as i32;
     let h = d.get("height").num().unwrap_or(0.0).clamp(-1e5, 1e5) as i32;
-    Some(MonitorDestino { clave: format!("{mon}:{x}:{y}:{w}:{h}"), x, y, w, h })
+    // islandPos: a la izquierda, a la derecha y en los bordes la dibuja la isla de Electron
+    let sitio = match v.get("islandPos").texto() { "centro-izq" => 0.25, "centro-der" => 0.75, _ => 0.5 };
+    Some(MonitorDestino { clave: format!("{mon}:{x}:{y}:{w}:{h}:{sitio}"), x, y, w, h, sitio })
 }
 
 fn ciudad_clima(v: &Valor) -> Option<(String, f64, f64)> {
@@ -508,9 +514,9 @@ fn leer_datos(v: &Valor) -> Datos {
         color_cristal: hex(v.get("glassColor").texto()).unwrap_or(Color::rgb(255, 255, 255)),
         tema: tema.fondo,
         texto: tema.texto,
-        suave: tema.suave,
-        apagado: tema.apagado,
-        borde: tema.borde,
+        suave: if v.get("highContrast").bool_o(false) { tema.suave.mezcla(tema.texto, 0.55) } else { tema.suave },
+        apagado: if v.get("highContrast").bool_o(false) { tema.apagado.mezcla(tema.texto, 0.45) } else { tema.apagado },
+        borde: if v.get("highContrast").bool_o(false) { tema.borde.mezcla(tema.texto, 0.35) } else { tema.borde },
         idle: { let s = v.get("idleShow").texto(); if s.is_empty() { "time_only".into() } else { s.to_string() } },
         hud_cpu: v.get("hudCpu").bool_o(false),
         cpu: stats.get("cpu").num().unwrap_or(0.0) as f32,
@@ -548,6 +554,10 @@ fn leer_datos(v: &Valor) -> Datos {
         controles: None,
         no_molestar: v.get("notifDnd").bool_o(false),
         avisos_isla: v.get("notifIsland").bool_o(true),
+        ritmo: if v.get("reduceMotion").bool_o(false) { 0.0 } else { match v.get("animSpeed").texto() { "relaxed" => 0.55, "fast" => 1.9, _ => 1.0 } },
+        esconder: v.get("hideUntilHover").bool_o(false),
+        texto_grande: match v.get("textSize").texto() { "large" => 1.08, "xlarge" => 1.13, _ => 1.0 },
+        reposo_izq: v.get("idleAlign").texto() == "izquierda",
         gota: v.get("notifStyle").texto() == "gota",
         callados: v.get("notifMuted").pares().iter().filter_map(|(k, t)| Some((k.to_string(), t.num()?))).collect(),
         aviso_seg: v.get("notifDuration").num().unwrap_or(6.0).clamp(2.0, 15.0),
@@ -1298,6 +1308,7 @@ struct Isla {
     ultimos: HashMap<String, Vec<Instant>>, // cuándo llegaron los últimos avisos de cada app
     rafaga: usize, // avisos seguidos de la app que se enseña (0 = lo normal)
     en_gota: bool,
+    velo: Muelle, // 0 = escondida (hideUntilHover)
     bot_fade: Muelle,
     vistos: HashSet<String>,
     evento_visto: Option<f64>,
@@ -1839,6 +1850,9 @@ impl Isla {
         };
         let s = if self.abierto { self.datos.escala_abierta } else { self.datos.escala };
         self.forma = forma;
+        self.poner_ritmo();
+        if let Some(l) = &self.lienzo { l.aumento.set(self.datos.texto_grande); }
+        self.velo.ir_a(if self.datos.esconder && !self.raton && !self.abierto && self.aviso.is_none() { 0.0 } else { 1.0 });
         self.apertura.ir_a(if self.abierto { 1.0 } else { 0.0 });
         self.arriba.ir_a(if forma == Forma::Flotante { self.datos.hueco } else { 0.0 });
         self.orejas.ir_a(if forma == Forma::Muesca { 1.0 } else { 0.0 });
@@ -1872,6 +1886,15 @@ impl Isla {
         despertar(h);
     }
 
+    /// Velocidad de animación y «reducir movimiento» de Ajustes, para todos los muelles.
+    fn poner_ritmo(&mut self) {
+        let k = self.datos.ritmo;
+        let base: [(&mut Muelle, f32, f32); 11] = [(&mut self.ancho, 170.0, 0.78), (&mut self.alto, 170.0, 0.78), (&mut self.radio, 170.0, 0.78), (&mut self.arriba, 170.0, 0.78),
+            (&mut self.orejas, 220.0, 1.0), (&mut self.apertura, 260.0, 1.0), (&mut self.fundido, 260.0, 1.0), (&mut self.velo, 260.0, 1.0),
+            (&mut self.letra_y, 260.0, 1.0), (&mut self.letra_fade, 220.0, 1.0), (&mut self.bot_fade, 160.0, 1.0)];
+        for (m, r, a) in base { if k <= 0.0 { m.ritmo(9000.0, 1.0); } else { m.ritmo(r * k, a); } }
+    }
+
     fn mostrar_u_ocultar(&self, h: HWND) {
         unsafe {
             let visible = IsWindowVisible(h).as_bool();
@@ -1884,7 +1907,7 @@ impl Isla {
     fn animando(&self) -> bool {
         let ahora = Instant::now();
         !(self.ancho.quieto_en(ahora) && self.alto.quieto_en(ahora) && self.radio.quieto_en(ahora) && self.fundido.quieto_en(ahora)
-            && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora) && self.solido.quieto_en(ahora)
+            && self.arriba.quieto_en(ahora) && self.orejas.quieto_en(ahora) && self.brillo.quieto_en(ahora) && self.solido.quieto_en(ahora) && self.velo.quieto_en(ahora)
             && self.apertura.quieto_en(ahora) && self.pest_fade.quieto_en(ahora) && self.desp.quieto_en(ahora)
             && self.copiado.map_or(true, |c| c.1.elapsed() > Duration::from_millis(1100))
             && self.niveles.iter().all(|m| m.quieto_en(ahora))
@@ -2297,6 +2320,7 @@ fn pintar(i: &mut Isla) {
     let raton = i.raton_en;
     let (botones, bot) = (i.con_botones(), i.bot_fade.valor_en(ahora).clamp(0.0, 1.0));
     let (gota, rafaga) = (i.en_gota, i.rafaga);
+    let velo = i.velo.valor_en(ahora).clamp(0.0, 1.0);
     let ap = i.apertura.valor_en(ahora).clamp(0.0, 1.0);
     let tinte = i.tinte;
     let extra = (&i.campo, i.minutos, i.clips.as_slice(), i.filtro_clip, i.copiado.filter(|c| c.1.elapsed() < Duration::from_millis(1000)).map(|c| c.0));
@@ -2308,7 +2332,9 @@ fn pintar(i: &mut Isla) {
     // la rayita fina no lleva contenido
     let op = if i.forma == Forma::Fina { 0.0 } else { op };
     l.fotograma(|l| {
+        if velo < 0.01 { return; } // escondida: la ventana sigue ahí para notar el ratón
         let Some(g) = silueta(l, cx, y0, w, h, r, orejas) else { return };
+        if velo < 0.999 { l.capa(velo); }
         let (izq0, der0) = (cx - w / 2.0, cx + w / 2.0);
         // cuerpo: cristal líquido (el color del tema con la opacidad de Ajustes, un poco más
         // transparente abajo a la derecha) o el color del tema sin más
@@ -2341,7 +2367,9 @@ fn pintar(i: &mut Isla) {
         l.capa((1.0 - ap).clamp(0.0, 1.0));
         match &modo {
             Modo::Reposo(txt) => {
-                l.texto_con(&fuente, txt, rect(izq, 0.0, w, h), 12.0 * s, 600, texto.alfa(op * 0.95), Alinear::Centro);
+                let cuerpo_txt = 12.0 * s;
+                if d.reposo_izq { l.texto_con(&fuente, txt, rect(izq + 16.0 * s, 0.0, w - 32.0 * s, h), cuerpo_txt, 600, texto.alfa(op * 0.95), Alinear::Izq); }
+                else { l.texto_con(&fuente, txt, rect(izq, 0.0, w, h), cuerpo_txt, 600, texto.alfa(op * 0.95), Alinear::Centro); }
             }
             Modo::Linea(li) => {
                 let pad = 14.0 * s;
@@ -2539,6 +2567,7 @@ fn pintar(i: &mut Isla) {
         }
         l.desplazar(0.0, 0.0);
         l.fin_capa();
+        if velo < 0.999 { l.fin_capa(); }
     });
     i.desliz = desliz_m;
 }
@@ -2557,7 +2586,7 @@ fn colocar_ventana(h: HWND, i: &mut Isla, md: &MonitorDestino) {
     let sp = escala_en(md.x + 1, md.y + 1);
     let (vw, vh) = ((VENT_W * sp).round() as i32, (VENT_H * sp).round() as i32);
     let dy: i32 = std::env::var("NEGA_ISLA_Y").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let x = md.x + (md.w - vw) / 2;
+    let x = md.x + (md.w as f32 * md.sitio - vw as f32 / 2.0).round() as i32;
     let y = md.y + dy;
     unsafe { let _ = SetWindowPos(h, None, x, y, vw, vh, SWP_NOZORDER | SWP_NOACTIVATE); }
     if (sp - i.escala_pantalla).abs() > 0.001 {
@@ -3083,7 +3112,7 @@ pub fn crear(puerto: u16) {
             cm: RelojCancion::default(), letra_fade: Muelle::new(1.0, 220.0, 1.0), letra_y: Muelle::new(0.0, 260.0, 1.0), desliz: Muelle::new(0.0, 160.0, 1.0), monitor: MonitorDestino::default(), prueba_cancion: None,
             abierto: false, apertura: Muelle::new(0.0, 260.0, 1.0), arrastre: None, seek_vista: None, vol_vista: None, tinte: None, tinte_clave: String::new(),
             tonos: HashMap::new(), raton_en: None, brillo: Muelle::new(0.0, 120.0, 1.0), pestana: "music", ctl: Controles::default(), campo: Campo::default(), foco_antes: 0, minutos: 20.0, clips: Vec::new(), filtro_clip: "all", copiado: None, niveles: [Muelle::new(0.0, 420.0, 1.0), Muelle::new(0.0, 420.0, 1.0)], nivel_mio: Instant::now(), nivel_envio: Instant::now(), pest_fade: Muelle::new(1.0, 120.0, 1.0), desp: Muelle::new(0.0, 260.0, 1.0), solido: Muelle::new(0.0, 120.0, 1.0),
-            aviso: None, aviso_de: None, silenciadas: HashMap::new(), ultimos: HashMap::new(), rafaga: 0, en_gota: false, bot_fade: Muelle::new(0.0, 160.0, 1.0), vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
+            aviso: None, aviso_de: None, silenciadas: HashMap::new(), ultimos: HashMap::new(), rafaga: 0, en_gota: false, velo: Muelle::new(1.0, 260.0, 1.0), bot_fade: Muelle::new(0.0, 160.0, 1.0), vistos: HashSet::new(), evento_visto: None, primera: true, region: (0, 0), inicio: Instant::now(), raton: false,
         }));
         let hh = h.0 as isize;
         let (mx, my) = ((mr.left + mr.right) / 2, mr.top + 10);

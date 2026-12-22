@@ -59,10 +59,12 @@ if (RUST_ISLA) {
     if (tt) {
       clearTimeout(rustRelevoT);
       drawNotchSvg();
-      requestAnimationFrame(() => requestAnimationFrame(() => {
+      // dos fotogramas y un margen: la de Rust no se quita hasta que esta ya está en pantalla
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => {
         if (open && host.rustIsla) host.rustIsla("ocultar");
-        setTimeout(() => raiz.classList.remove("relevo"), 60);
-      }));
+        // se quita cuando las animaciones de entrada ya habrían acabado: antes volvían a empezar
+        setTimeout(() => raiz.classList.remove("relevo"), 700);
+      }, 34)));
     }
     // si el ratón no llega a entrar en esta ventana, no se queda abierta para siempre
     clearTimeout(leaveTimer);
@@ -79,7 +81,6 @@ function cederARust(t) {
     document.documentElement.classList.add("rust-compact");
     setOpen(false);
     clearTimeout(rustRelevoT); // la de Rust ya está abierta: no hay que devolverle el relevo
-    setIslandWinVisible(false, false);
     shape(false);
   }, 50);
 }
@@ -427,8 +428,6 @@ function setOpen(v, forcedTab) {
         if (open) return;
         document.documentElement.classList.add("rust-compact");
         if (host.rustIsla) host.rustIsla("mostrar");
-        // esta ventana solo se ve abierta: en compacta la dibuja Rust y aquí no queda nada que enseñar
-        setIslandWinVisible(false, false);
         shape(false);
       }, S.animSpeed === "relaxed" ? 760 : 600);
     }
@@ -939,8 +938,9 @@ function apply() {
   if (hideFs && !toastOk && open) setOpen(false);
   const videoFs = !!(S.fgFull && /^(brave|chrome|msedge|firefox|opera|vivaldi|iexplore|vlc|mpc-hc|mpv|wmplayer|spotify)(\.exe)?$/i.test(String(S.fgExe || "")));
   const softHide = !!((S.fgBig && !S.fgFull) || videoFs);
-  // con la compacta en Rust, esta ventana solo existe a la vista mientras está abierta
-  if (RUST_ISLA && !open && document.documentElement.classList.contains("rust-compact")) setIslandWinVisible(false, true);
+  // con la compacta en Rust esta ventana espera transparente y sin recibir el ratón: si se
+  // escondiera, Windows la fundiría al enseñarla y habría un hueco sin ninguna isla
+  if (RUST_ISLA && !open && document.documentElement.classList.contains("rust-compact")) setIslandWinVisible(S.island !== false && !hideFs, softHide);
   else setIslandWinVisible(S.island !== false && (!hideFs || toastOk) && (!sh.hideMax || toastOk || open), softHide);
   island.classList.toggle("hud-acc-dark", S.hudBgStyle === "acento" && isBrightRgb(hexToRgb(S.accent || "#eef3f8")));
   const hid = new Set(S.tabsHidden || []);

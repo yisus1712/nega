@@ -142,6 +142,8 @@ pub struct Lienzo {
     /// Escala de la pantalla (1.0 = 96 ppp, 1.25 = 125 %). Se pinta en píxeles lógicos y Direct2D
     /// lo lleva a píxeles reales, así el texto sale nítido en cualquier monitor.
     pub escala: std::cell::Cell<f32>,
+    /// «Tamaño del texto» de Ajustes: se aplica a las letras, no a los iconos.
+    pub aumento: std::cell::Cell<f32>,
     #[allow(dead_code)]
     pub ancho: u32,
     #[allow(dead_code)]
@@ -169,7 +171,7 @@ impl Lienzo {
             visual.SetContent(&cadena)?;
             destino.SetRoot(&visual)?;
             m.dcomp.Commit()?;
-            let l = Lienzo { m, cadena, _destino: destino, _visual: visual, objetivo: RefCell::new(None), escala: std::cell::Cell::new(1.0), ancho, alto };
+            let l = Lienzo { m, cadena, _destino: destino, _visual: visual, objetivo: RefCell::new(None), escala: std::cell::Cell::new(1.0), aumento: std::cell::Cell::new(1.0), ancho, alto };
             l.atar()?;
             Ok(l)
         }
@@ -476,11 +478,12 @@ impl Lienzo {
 
     /// Texto con otra fuente (la isla usa la que el usuario elige).
     pub fn texto_con(&self, fuente: &str, s: &str, r: D2D_RECT_F, tam: f32, peso: u32, color: Color, alinear: Alinear) {
-        self.texto_fuente(fuente, s, r, tam, peso, color, alinear);
+        self.texto_fuente(fuente, s, r, self.tam(fuente, tam), peso, color, alinear);
     }
+    fn tam(&self, fuente: &str, tam: f32) -> f32 { if fuente.starts_with("Segoe Fluent") { tam } else { tam * self.aumento.get() } }
 
     pub fn medir_con(&self, fuente: &str, s: &str, tam: f32, peso: u32) -> f32 {
-        let Some(f) = self.formato(fuente, tam, peso, Alinear::Izq) else { return 0.0 };
+        let Some(f) = self.formato(fuente, self.tam(fuente, tam), peso, Alinear::Izq) else { return 0.0 };
         let u: Vec<u16> = s.encode_utf16().collect();
         unsafe {
             let Ok(lay) = self.m.dwrite.CreateTextLayout(&u, &f, 4000.0, 100.0) else { return 0.0 };
