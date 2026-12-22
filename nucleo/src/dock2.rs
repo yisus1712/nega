@@ -79,7 +79,28 @@ impl R {
 
 struct Arrastre { clave: String, desvio: f32, movido: bool }
 
+/// Hay versión nueva: la campanita tintinea y su halo late, como en la barra de antes. Da (grados, latido 0..1).
+/// Pasados los dos primeros minutos lo hace una vez cada 13 s, para no tener la barra pintando todo el día.
+fn tintineo(t: f32) -> Option<(f32, f32)> {
+    const CICLO: f32 = 2.6;
+    const SEGUIDO: f32 = 119.6; // 46 tintineos
+    let (k, latido) = if t < SEGUIDO { (t % CICLO, t % 1.9 / 1.9) } else {
+        let k = (t - SEGUIDO) % (CICLO * 5.0);
+        if k >= CICLO { return None; }
+        (k, k % 1.3 / 1.3)
+    };
+    let p = k / CICLO;
+    let pasos = [(0.62, 0.0), (0.68, -14.0), (0.74, 11.0), (0.80, -7.0), (0.86, 4.0), (0.94, 0.0)];
+    let g = pasos.windows(2).find(|w| p >= w[0].0 && p < w[1].0).map_or(0.0, |w| {
+        let u = (p - w[0].0) / (w[1].0 - w[0].0);
+        w[0].1 + (w[1].1 - w[0].1) * u * u * (3.0 - 2.0 * u)
+    });
+    Some((g, 0.5 - 0.5 * (latido * std::f32::consts::TAU).cos()))
+}
+
 struct Barra {
+    solo_campana: bool, pintado: Instant,
+    nueva_desde: Option<Instant>, // desde cuándo avisa la campanita de una versión nueva
     h: HWND, l: Lienzo, esc: f32, mon: RECT, tx: mpsc::Sender<Pide>,
     d: Valor, apps: Vec<App>, orden: Vec<String>, bandeja: Vec<Valor>,
     pedidas: HashSet<String>, reintento: HashMap<String, (u32, Option<Instant>)>,
@@ -202,6 +223,17 @@ impl Barra {
     fn s(&self) -> f32 { if self.integrada() { 1.0 } else { (self.d.get("dockSize").num().unwrap_or(100.0) / 100.0).clamp(0.5, 2.0) as f32 } }
     fn pide(&self, p: Pide) { let _ = self.tx.send(p); }
     fn acc(&self, pares: &str) { self.pide(Pide::Accion(accion(pares))); }
+    /// Cómo va la campanita ahora mismo; nada si no hay versión nueva o le toca estar quieta.
+    fn campana(&self) -> Option<(f32, f32)> {
+        if self.d.get("reduceMotion").verdad() || self.oculta.valor() >= 0.9 { return None; }
+        self.nueva_desde.and_then(|t| tintineo(t.elapsed().as_secs_f32()))
+    }
+    /// Si solo se mueve la campanita, con unos 70 fotogramas por segundo sobra (a 144 Hz, uno sí y uno no).
+    fn salta_fotograma(&mut self) -> bool {
+        if self.solo_campana && self.pintado.elapsed() < Duration::from_millis(11) { return true; }
+        self.pintado = Instant::now();
+        false
+    }
     fn despierta(&self) { crate::reloj::pedir(self.h); }
 
     fn imagen(&mut self, clave: &str, ruta: impl FnOnce() -> String) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1> {
@@ -365,11 +397,15 @@ impl Barra {
         self.salto.ir_a(if encima && !abierta { 1.0 } else { 0.0 });
         if self.d.get("reduceMotion").verdad() { self.giro.fijar(self.giro.objetivo()); self.salto.fijar(0.0); }
         let fino = [&mut self.oculta, &mut self.fundido, &mut self.globo, &mut self.giro, &mut self.salto].into_iter().fold(false, |v, m| !llega_fino(m) || v);
-        vivo || fino || self.posic.values().any(|m| !m.quieto())
-            || (self.oculta.valor() < 0.9 && self.d.get("media").get("playing").verdad() && self.d.get("dockMedia").bool_o(true) && self.d.get("dockMediaStyle").texto() != "portada" && !self.d.get("reduceMotion").verdad())
+        let campana = self.campana().is_some();
+        let resto = vivo || fino || self.posic.values().any(|m| !m.quieto())
+            || (self.oculta.valor() < 0.9 && self.d.get("media").get("playing").verdad() && self.d.get("dockMedia").bool_o(true) && self.d.get("dockMediaStyle").texto() != "portada" && !self.d.get("reduceMotion").verdad());
+        self.solo_campana = campana && !resto;
+        campana || resto
     }
 
     fn pinta(&mut self) {
+        let campana = self.campana();
         let (izq, der) = self.maqueta();
         let s = self.s();
         let (w_tot, integ) = (self.ancho(), self.integrada());
@@ -529,8 +565,11 @@ impl Barra {
                         }
                         Z::Campana => {
                             let nueva = d.get("update").get("available").verdad();
-                            if nueva { l.circulo(r.cx(), r.y + r.h / 2.0, 15.0 * s, Color::rgba(79, 134, 255, 0.28)); }
-                            simb('\u{EA8F}', r, 17.0, tx.alfa(0.88));
+                            let (grados, latido) = campana.unwrap_or((0.0, 0.0));
+                            let cy = r.y + r.h / 2.0;
+                            if nueva { l.halo(r.cx(), cy, 18.0 * s * (0.80 + 0.35 * latido), Color::rgba(110, 155, 255, 0.60 * (0.45 + 0.50 * latido))); }
+                            // cuelga de arriba, como una de verdad
+                            l.girado(r.cx(), cy - 6.0 * s, grados, || simb('\u{EA8F}', r, 17.0, tx.alfa(if nueva { 1.0 } else { 0.88 })));
                             let n = d.get("notifs").num().unwrap_or(0.0) as i32;
                             if n > 0 || nueva {
                                 let q = if n > 0 { n.to_string() } else { "↑".into() };
@@ -1036,6 +1075,7 @@ impl Barra {
                 if self.arrastre.is_none() { self.orden = o; self.apps = lista_apps(&v, &self.orden); }
                 let bajo = self.d.get("dockBelow").verdad();
                 self.d = *v;
+                if !self.d.get("update").get("available").verdad() { self.nueva_desde = None; } else if self.nueva_desde.is_none() { self.nueva_desde = Some(Instant::now()); }
                 if !bajo && self.d.get("dockBelow").verdad() { unsafe { let _ = SetWindowPos(self.h, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
                 if !self.lista { self.lista = true; self.acc("\"a\":\"diag\",\"msg\":\"barra Rust lista\""); println!("barra lista"); }
                 self.pulso();
@@ -1070,6 +1110,7 @@ impl Barra {
     /// Lo que se mira cada 50 ms: borde de la pantalla, clics fuera, ocultarse, reloj.
     fn pulso(&mut self) {
         let ya = Instant::now();
+        if self.visible && self.campana().is_some() { self.despierta(); }
         let mut p = POINT::default();
         unsafe { let _ = GetCursorPos(&mut p); }
         let m = self.mon;
@@ -1179,7 +1220,7 @@ unsafe extern "system" fn proc_ventana(h: HWND, m: u32, w: WPARAM, l: LPARAM) ->
         let b = mapa.get_mut(&(h.0 as isize))?;
         let (x, y) = (((l.0 & 0xffff) as i16) as f32 / b.esc, (((l.0 >> 16) & 0xffff) as i16) as f32 / b.esc);
         match m {
-            WM_FOTOGRAMA => { let vivo = b.avanza(); if b.visible { b.pinta(); } if !(vivo && b.visible) { crate::reloj::parar(h); } }
+            WM_FOTOGRAMA => { let vivo = b.avanza(); if b.visible && !b.salta_fotograma() { b.pinta(); } if !(vivo && b.visible) { crate::reloj::parar(h); } }
             WM_TIMER if w.0 == T_PULSO => b.pulso(),
             WM_TIMER if w.0 == T_LARGA => {
                 let _ = KillTimer(Some(h), T_LARGA);
@@ -1369,6 +1410,7 @@ fn rehacer(poner: bool) {
             let hh = h.0 as isize;
             let b = Barra { h, l, esc, mon: RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h - sube }, tx, d: Valor::Nulo, apps: vec![], orden: vec![], bandeja: vec![], pedidas: HashSet::new(), reintento: HashMap::new(),
                 zonas: vec![], caja: R { x: 0.0, y: VENT_H, w: 0.0, h: 0.0 }, filas: vec![], panel: None, caja_panel: None, encima: None, fila_encima: None, raton: None, dentro: false, fuera_desde: ya,
+                nueva_desde: None, solo_campana: false, pintado: ya,
                 pesos: HashMap::new(), posic: HashMap::new(), mezcla: 0.0, mx: -1.0, ultimo: ya, oculta: Muelle::new(1.0, 300.0, 1.0), fundido: Muelle::new(0.0, 420.0, 1.0), globo: Muelle::new(0.0, 420.0, 1.0), giro: Muelle::new(0.0, 230.0, 0.62), salto: Muelle::new(0.0, 420.0, 0.5), texto_globo: (String::new(), 0.0), previa_en: None,
                 gracia: ya, borde_pedido: ya, visible: false, region: vec![], pulsada: None, activa_al_pulsar: false, cancelado: false, arrastre: None, deslizando: None, vol_enviado: ya, boton_antes: false, minuto: String::new(), arriba_en: ya, mini_en: ya, botones: HashMap::new(), botones_en: ya - Duration::from_secs(9), pulsado: None, lista: false, soltar: None };
             B.with(|c| c.borrow_mut().insert(hh, b));
@@ -1386,6 +1428,16 @@ mod pruebas {
     use super::*;
     const D: &str = r#"{"pins":[{"name":"Discord","path":"C:\\d\\Discord.lnk","exe":"C:\\d\\app-2\\Discord.exe","was":"C:\\d\\app-1\\Discord.exe"},{"name":"Brave","path":"C:\\b.lnk","exe":"C:\\b\\brave.exe"}],
       "windows":[{"hwnd":1,"title":"Alex - Discord","exe":"C:\\d\\app-3\\Discord.exe","active":true},{"hwnd":2,"title":"Uno","exe":"C:\\n\\notas.exe"},{"hwnd":3,"title":"Dos","exe":"C:\\n\\notas.exe"}],"appCounts":{"Discord":3}}"#;
+    #[test]
+    fn la_campanita_tintinea_y_luego_descansa() {
+        assert_eq!(tintineo(0.5).unwrap().0, 0.0);
+        assert!((tintineo(2.6 * 0.68).unwrap().0 + 14.0).abs() < 0.1 && (tintineo(2.6 * 0.74).unwrap().0 - 11.0).abs() < 0.1);
+        assert!(tintineo(119.6 + 2.6 * 0.68).unwrap().0 < -13.0 && tintineo(119.6 + 5.0).is_none() && tintineo(119.6 + 13.1).is_some());
+        // sin saltos de un fotograma al siguiente, tampoco al cambiar de ritmo
+        let v: Vec<(f32, f32)> = (0..18000).filter_map(|k| tintineo(k as f32 / 144.0)).collect();
+        assert!(v.windows(2).all(|w| (w[0].0 - w[1].0).abs() < 3.0 && (w[0].1 - w[1].1).abs() < 0.15));
+    }
+
     #[test]
     fn junta_ventanas_con_su_anclado() {
         let a = lista_apps(&json::leer(D), &[]);

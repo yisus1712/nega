@@ -66,6 +66,10 @@ static ACCIONES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static DESPIERTA: (Mutex<bool>, std::sync::Condvar) = (Mutex::new(false), std::sync::Condvar::new());
 
 /// Encola una acción completa (cuerpo JSON) para el servidor y despierta el sondeo.
+/// Cómo empieza el aviso del servidor cuando hay versión nueva, y su color: el de la campanita.
+const NUEVA_VERSION: &str = "Hay una nueva versión de Nega";
+const AZUL_VERSION: Color = Color(110.0 / 255.0, 155.0 / 255.0, 1.0, 1.0);
+
 fn accion(cuerpo: &str) {
     let mut cola = ACCIONES.lock().unwrap();
     // arrastrando una barra solo cuenta el último valor
@@ -2010,11 +2014,15 @@ impl Isla {
         }
         let top = self.datos.eventos_top;
         match self.evento_visto {
-            None => self.evento_visto = Some(top),
-            Some(v) if top > v => {
+            // la versión nueva se busca al encender, antes de que la isla esté lista: ese aviso no se pierde
+            None if !(self.datos.evento_texto.starts_with(NUEVA_VERSION) && self.datos.server_time - top < 60.0) => self.evento_visto = Some(top),
+            v if v.map_or(true, |v| top > v) => {
                 self.evento_visto = Some(top);
                 let t = self.datos.evento_texto.clone();
-                if nuevo.is_none() && !t.starts_with("Conectado") {
+                if nuevo.is_none() && t.starts_with(NUEVA_VERSION) {
+                    let cual = t.split_once(": ").map(|x| format!("{} · ", x.1)).unwrap_or_default();
+                    nuevo = Some(Modo::Aviso { app: "Nega".into(), icono: "version".into(), titulo: "Hay una versión nueva".into(), cuerpo: format!("{cual}las novedades, en Ajustes") });
+                } else if nuevo.is_none() && !t.starts_with("Conectado") {
                     let (a, b) = t.split_once(" · ").map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or(("Nega".into(), t));
                     PEDIR_ICONOS.lock().unwrap().push(a.clone());
                     nuevo = Some(Modo::Aviso { app: a.clone(), icono: clave_app(&a), titulo: a, cuerpo: b });
@@ -2681,7 +2689,7 @@ fn pintar(i: &mut Isla) {
             }
             Modo::Aviso { titulo, cuerpo, icono, app } if gota => {
                 // «gota»: icono y una sola línea; al pasar el ratón crece al aviso completo
-                let c1 = marca(app).map(|c| c.0).or_else(|| tonos.get(icono).map(|c| c.0)).unwrap_or(acento);
+                let c1 = (icono == "version").then_some(AZUL_VERSION).or_else(|| marca(app).map(|c| c.0)).or_else(|| tonos.get(icono).map(|c| c.0)).unwrap_or(acento);
                 let lado = 26.0 * s * (0.6 + 0.4 * op);
                 let (icx, icy) = (izq + 25.0 * s, h / 2.0);
                 l.agrandar(1.0, 0.0, 0.0);
@@ -2697,7 +2705,8 @@ fn pintar(i: &mut Isla) {
                 } else {
                     l.caja(caja, 8.0 * s, c1.alfa(0.22 * op));
                     let ini: String = app.chars().filter(|c| c.is_alphanumeric()).take(1).collect::<String>().to_uppercase();
-                    l.texto_con(&fuente, &ini, caja, 13.0 * s, 800, c1.alfa(op), Alinear::Centro);
+                    if icono == "version" { l.simbolo('\u{E74A}', caja, 13.0 * s, c1.alfa(op)); }
+                    else { l.texto_con(&fuente, &ini, caja, 13.0 * s, 800, c1.alfa(op), Alinear::Centro); }
                 }
                 let x = izq + 48.0 * s;
                 let fin = izq + w - 18.0 * s;
@@ -2711,7 +2720,7 @@ fn pintar(i: &mut Isla) {
             }
             Modo::Aviso { titulo, cuerpo, icono, app } => {
                 // color de la app (catálogo de marcas o el propio icono): solo asoma detrás del icono
-                let c1 = marca(app).map(|c| c.0).or_else(|| tonos.get(icono).map(|c| c.0)).unwrap_or(acento);
+                let c1 = (icono == "version").then_some(AZUL_VERSION).or_else(|| marca(app).map(|c| c.0)).or_else(|| tonos.get(icono).map(|c| c.0)).unwrap_or(acento);
                 let lado = 42.0 * s;
                 // con los botones a la vista el contenido se queda en su sitio y la isla crece por abajo
                 let alto_total = h;
@@ -2734,7 +2743,8 @@ fn pintar(i: &mut Isla) {
                     // sin icono: insignia con el color de la app y sus iniciales
                     l.caja(caja, 12.0 * s, c1.alfa(0.22 * op));
                     let ini: String = app.chars().filter(|c| c.is_alphanumeric()).take(2).collect::<String>().to_uppercase();
-                    l.texto_con(&fuente, &ini, caja, 15.0 * s, 800, c1.alfa(op), Alinear::Centro);
+                    if icono == "version" { l.simbolo('\u{E74A}', caja, 19.0 * s, c1.alfa(op)); }
+                    else { l.texto_con(&fuente, &ini, caja, 15.0 * s, 800, c1.alfa(op), Alinear::Centro); }
                 }
                 let ot = ((op - 0.25) / 0.75).clamp(0.0, 1.0);
                 let x = izq + (15.0 + 42.0 + 13.0) * s;

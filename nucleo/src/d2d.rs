@@ -705,6 +705,16 @@ impl Lienzo {
         }
     }
 
+    /// Un resplandor redondo: `color` en el centro y nada en el borde.
+    pub fn halo(&self, cx: f32, cy: f32, radio: f32, color: Color) {
+        if radio <= 0.0 || color.3 <= 0.003 { return; }
+        unsafe {
+            let Some(col) = self.paradas(&[(0.0, color), (1.0, Color(color.0, color.1, color.2, 0.0))]) else { return };
+            let p = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: Vector2 { X: cx, Y: cy }, gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 }, radiusX: radio, radiusY: radio };
+            if let Ok(b) = self.m.ctx.CreateRadialGradientBrush(&p, None, &col) { self.m.ctx.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: radio, radiusY: radio }, &b); }
+        }
+    }
+
     /// Rellena la forma con un degradado radial (un «resplandor» de color centrado en cx,cy).
     pub fn rellenar_radial(&self, g: &ID2D1PathGeometry, cx: f32, cy: f32, rx: f32, ry: f32, paradas: &[(f32, Color)]) {
         unsafe {
