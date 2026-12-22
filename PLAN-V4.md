@@ -144,3 +144,10 @@ Es una WebView que muestra `web/phone` servida por el PC.
 - Sigue en HTML: la imagen de la cámara en Llamadas («Revisar cámara» abre la isla HTML), la isla en los lados o bordes, la barra en los lados, Ajustes y el agente.
 - Sin probar: la cámara, arrastrar archivos con el ratón de verdad, un móvil real, letras con una canción real, Discord en el PC de un amigo, un reinicio real y actualizar desde la 1.3.18 con el instalador.
 - Publicar la 4.0.0: solo cuando Don la pruebe y lo diga.
+
+## Estado, 22-12, última tanda de la noche
+
+- Arreglado: la isla HTML fallaba en cada sondeo (`sc` sin definir en `shapeSig`; también en la 1.3.18 publicada), cuadro translúcido del menú oculto al arrancar, textos medidos al justo que salían con «…», e isla en los bordes demasiado ancha y descolocada al abrirse.
+- Instalador 4.0.0 rehecho después de estos arreglos.
+- A medias: revisar los fallos que el código se traga en las páginas web (isla, barra, Ajustes, inicio, panel, agente, móvil). El detector aún no da resultados válidos.
+- Sin probar: cámara, móvil real, letras con una canción real, instalar con el instalador, Discord en el PC de un amigo, reinicio de Windows.
