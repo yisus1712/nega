@@ -909,9 +909,9 @@ pub fn miniatura_de(datos: &[u8], lado: u32, giro: impl Fn(&[u8]) -> u16) -> Opt
 /// Lado de la imagen de fondo que saca `fondo_arte`.
 pub const LADO_FONDO: u32 = 320;
 
-/// El fondo de la isla con la paleta puesta: la carátula desenfocada, muy saturada y oscurecida, como en la
-/// 1.3.18. Se prepara una vez por canción, fuera del hilo que pinta. Las muy claras se oscurecen más, para
-/// que la letra blanca se lea siempre.
+/// El fondo de la isla con la paleta puesta: manchas suaves con los colores de la carátula sobre negro, sin
+/// que se reconozca la imagen. Manda el color principal y los demás se quedan como matices. Se prepara una
+/// vez por canción, fuera del hilo que pinta.
 pub fn fondo_arte(datos: &[u8]) -> Option<Vec<u8>> {
     const N: usize = LADO_FONDO as usize;
     let mut px = vec![0u8; N * N * 4];
@@ -938,8 +938,11 @@ pub fn fondo_arte(datos: &[u8]) -> Option<Vec<u8>> {
 
 fn fondo_de_pixeles(px: Vec<u8>, n: usize) -> Vec<u8> {
     let mut a: Vec<[f32; 3]> = px.chunks_exact(4).map(|p| [p[2] as f32 / 255.0, p[1] as f32 / 255.0, p[0] as f32 / 255.0]).collect();
+    let luz = |p: &[f32; 3]| p[0] * 0.213 + p[1] * 0.715 + p[2] * 0.072;
+    let principal = color_principal(&a);
+    let luz_pr = luz(&principal).max(0.02);
     // tres pasadas de media en cada sentido: casi idéntico a un desenfoque gaussiano
-    let radio = (n / 30).max(1) as isize;
+    let radio = (n / 8).max(1) as isize;
     let mut b = a.clone();
     for _ in 0..3 {
         for (paso, linea) in [(1usize, n), (n, 1usize)] {
@@ -954,22 +957,47 @@ fn fondo_de_pixeles(px: Vec<u8>, n: usize) -> Vec<u8> {
             std::mem::swap(&mut a, &mut b);
         }
     }
-    let luz = |p: &[f32; 3]| p[0] * 0.213 + p[1] * 0.715 + p[2] * 0.072;
-    for p in &mut a {
-        let g = luz(p);
-        for c in p.iter_mut() { *c = (g + (*c - g) * 2.3).clamp(0.0, 1.0); }
-    }
     let mut luces: Vec<f32> = a.iter().step_by(17).map(luz).collect();
     luces.sort_by(|x, y| x.total_cmp(y));
-    let brillo = 0.5f32.min(0.34 / luces[luces.len() * 9 / 10].max(0.01));
+    let (bajo, alto) = (luces[luces.len() / 10], luces[luces.len() * 19 / 20]);
+    // lo más claro de la carátula se queda en un brillo bajo y lo demás cae a negro; las oscuras, aún menos
+    let techo = 0.21 * (alto / 0.5).sqrt().clamp(0.0, 1.0);
+    for p in &mut a {
+        let l = luz(p);
+        let k = (l / luz_pr).min(1.5) * 0.55;
+        for c in 0..3 { p[c] = p[c] * 0.45 + principal[c] * k; }
+        let g = luz(p);
+        for c in p.iter_mut() { *c = (g + (*c - g) * 1.6).clamp(0.0, 1.0); }
+        let t = (1.0 - (alto - l) / (alto - bajo).max(0.22)).clamp(0.0, 1.0).powf(1.4);
+        let brillo = techo * (0.12 + 0.88 * t) / luz(p).max(0.03);
+        // un rojo o un azul puros tienen poca luz: sin este tope saldrían encendidos
+        let brillo = brillo.min(0.36 / p[0].max(p[1]).max(p[2]).max(0.01));
+        for c in p.iter_mut() { *c *= brillo; }
+    }
     let mut azar = 0x9E37_79B9u32;
     a.iter().flat_map(|p| {
         // un grano invisible para que el degradado no haga escalones
         azar ^= azar << 13; azar ^= azar >> 17; azar ^= azar << 5;
         let grano = (azar & 0xFFFF) as f32 / 65535.0;
-        let v = |c: f32| (c * brillo * 255.0 + grano).min(255.0) as u8;
+        let v = |c: f32| (c * 255.0 + grano).min(255.0) as u8;
         [v(p[2]), v(p[1]), v(p[0]), 255]
     }).collect()
+}
+
+/// El color que más pesa en la carátula. Los vivos cuentan más, pero si casi todo es gris, gana el gris.
+fn color_principal(a: &[[f32; 3]]) -> [f32; 3] {
+    let mut cajas = vec![[0.0f32; 4]; 216];
+    for p in a.iter().step_by(7) {
+        let (mx, mn) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2]));
+        let peso = mx * (0.10 + ((mx - mn) / mx.max(1e-6)).powf(1.35));
+        let q = |c: f32| (c * 6.0).clamp(0.0, 5.0) as usize;
+        let e = &mut cajas[q(p[0]) * 36 + q(p[1]) * 6 + q(p[2])];
+        for c in 0..3 { e[c] += p[c] * peso; }
+        e[3] += peso;
+    }
+    let m = cajas.iter().max_by(|x, y| x[3].total_cmp(&y[3])).copied().unwrap_or_default();
+    let w = m[3].max(1e-6);
+    [m[0] / w, m[1] / w, m[2] / w]
 }
 
 #[cfg(test)]
@@ -980,10 +1008,22 @@ mod pruebas_fondo {
     #[test]
     fn el_fondo_guarda_el_color_y_nunca_queda_claro() {
         let blanco = de([255, 255, 255]);
-        assert!(blanco[0] < 92 && blanco[3] == 255, "{blanco:?}");
+        assert!((30..62).contains(&blanco[0]) && blanco[3] == 255, "{blanco:?}");
         let rojo = de([200, 40, 30]);
-        assert!(rojo[2] > 90 && rojo[1] < 10 && rojo[0] < 10, "{rojo:?}");
+        assert!((60..100).contains(&rojo[2]) && rojo[1] < 12 && rojo[0] < 12, "{rojo:?}");
         assert!(de([0, 0, 0])[0] <= 1);
+    }
+
+    #[test]
+    fn manda_el_color_principal_y_una_gris_se_queda_gris() {
+        // tres cuartos azul y uno naranja
+        let v: Vec<[f32; 3]> = (0..4000).map(|i| if i % 4 == 0 { [0.9, 0.5, 0.1] } else { [0.1, 0.3, 0.8] }).collect();
+        let p = color_principal(&v);
+        assert!(p[2] > 0.7 && p[0] < 0.2, "{p:?}");
+        // plateada con unas motas de color
+        let v: Vec<[f32; 3]> = (0..4000).map(|i| if i % 40 == 0 { [0.1, 0.7, 0.2] } else { [0.6, 0.6, 0.62] }).collect();
+        let p = color_principal(&v);
+        assert!((p[0] - p[1]).abs() < 0.05, "{p:?}");
     }
 }
 
