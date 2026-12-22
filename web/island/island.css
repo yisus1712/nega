@@ -1006,13 +1006,13 @@ section[data-pane="music"]:not(.has-media) .m-bottom { display: none; }
 
 /* Borde izquierdo / derecho (vertical) */
 body.pos-borde_izq #island, body.pos-borde_der #island {
-  top: 50%; transform: translateY(-50%) scale(var(--scale));
+  top: 50% !important; transform: translateY(-50%) scale(var(--scale));
 }
 body.pos-borde_izq #island { left: var(--side-gap, 14px); right: auto; transform-origin: 0 50%; }
 body.pos-borde_der #island { left: auto; right: var(--side-gap, 14px); transform-origin: 100% 50%; }
 body.pos-borde_izq #island:not(.open):not(.toast):not(.slim):not(.ghost),
 body.pos-borde_der #island:not(.open):not(.toast):not(.slim):not(.ghost) {
-  width: 40px; height: 136px; border-radius: 999px;
+  width: 40px !important; height: 136px !important; border-radius: 999px;
 }
 body.pos-borde_izq #island:not(.open):not(.toast):not(.slim):not(.ghost) #compact,
 body.pos-borde_der #island:not(.open):not(.toast):not(.slim):not(.ghost) #compact {
