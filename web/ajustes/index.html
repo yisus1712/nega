@@ -105,6 +105,7 @@
   /* fuentes redondeadas incluidas en la app (SIL Open Font License) */
   @font-face { font-family: Nunito; src: url("/static/fonts/nunito.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
   @font-face { font-family: Quicksand; src: url("/static/fonts/quicksand.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  @font-face { font-family: "Instrument Sans"; src: url("/static/fonts/instrument-sans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
   @font-face { font-family: Comfortaa; src: url("/static/fonts/comfortaa.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
   /* lista de fuentes con muestra en vivo */
   .fontpick { display: grid; gap: 6px; margin: 8px 0 4px; max-width: 560px; }
@@ -1107,6 +1108,7 @@ async function load() {
   }
   const AJ_FONTS = {
     segoe: '"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif',
+    instrument: '"Instrument Sans","Segoe UI Variable Text","Segoe UI",sans-serif',
     nunito: 'Nunito,"Segoe UI Variable Text","Segoe UI",sans-serif',
     quicksand: 'Quicksand,"Segoe UI Variable Text","Segoe UI",sans-serif',
     comfortaa: 'Comfortaa,"Segoe UI Variable Text","Segoe UI",sans-serif',
@@ -1123,7 +1125,7 @@ async function load() {
     calibri: 'Calibri,"Segoe UI",sans-serif',
   };
   const FONT_OPTIONS = [
-    ["segoe", "Segoe UI"], ["nunito", "Nunito"], ["quicksand", "Quicksand"], ["comfortaa", "Comfortaa"],
+    ["segoe", "Segoe UI"], ["instrument", "Instrument Sans"], ["nunito", "Nunito"], ["quicksand", "Quicksand"], ["comfortaa", "Comfortaa"],
     ["rounded", "Suave"], ["candara", "Candara"], ["corbel", "Corbel"], ["verdana", "Verdana"],
     ["century", "Century Gothic"], ["aptos", "Aptos"], ["calibri", "Calibri"], ["bahnschrift", "Bahnschrift"],
     ["inter", "Inter"], ["cascadia", "Cascadia"], ["georgia", "Georgia"],

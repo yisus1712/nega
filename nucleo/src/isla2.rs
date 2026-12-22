@@ -399,6 +399,7 @@ fn marca(app: &str) -> Option<(Color, Color)> {
 
 pub(crate) fn fuente_de(clave: &str) -> String {
     match clave {
+        "instrument" => "Instrument Sans",
         "nunito" => "Nunito",
         "quicksand" => "Quicksand",
         "comfortaa" => "Comfortaa",
@@ -3030,7 +3031,7 @@ fn sondear(puerto: u16, hh: isize, mut mx: i32, mut my: i32) {
                 // fuentes que la isla HTML trae en la web y Windows no tiene (Nunito, Quicksand…)
                 if !d.fuente.starts_with("Segoe") && d.fuente != fuente_pedida {
                     fuente_pedida = d.fuente.clone();
-                    let (c2, b) = s.get_bytes(&format!("/static/fonts/{}.woff2", d.fuente.to_lowercase()));
+                    let (c2, b) = s.get_bytes(&format!("/static/fonts/{}.woff2", d.fuente.to_lowercase().replace(' ', "-")));
                     if c2 == 200 { d.fuente_datos = Some(b); }
                 }
                 if PEDIR_CONTROLES.swap(false, std::sync::atomic::Ordering::Relaxed) {

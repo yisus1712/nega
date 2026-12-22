@@ -761,6 +761,7 @@ function connectWs() {
 connectWs();
 const FONTS = {
   segoe: "\"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif",
+  instrument: "\"Instrument Sans\",\"Segoe UI\",system-ui,sans-serif",
   nunito: "Nunito,\"Segoe UI\",system-ui,sans-serif",
   quicksand: "Quicksand,\"Segoe UI\",system-ui,sans-serif",
   comfortaa: "Comfortaa,\"Segoe UI\",system-ui,sans-serif",

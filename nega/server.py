@@ -2465,7 +2465,7 @@ class Server:
                     {"label": str(x.get("label") or "")[:30], "path": str(x.get("path") or "").strip()[:300]}
                     for x in (v + [{}] * 6)[:6] if isinstance(x, dict)
                 ]
-            elif k == "font" and v in ("segoe", "nunito", "quicksand", "comfortaa", "rounded", "candara",
+            elif k == "font" and v in ("segoe", "instrument", "nunito", "quicksand", "comfortaa", "rounded", "candara",
                                        "corbel", "verdana", "century", "aptos", "inter", "bahnschrift",
                                        "cascadia", "georgia", "calibri"):
                 self.store.config[k] = v
