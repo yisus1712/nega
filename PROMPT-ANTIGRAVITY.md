@@ -67,7 +67,7 @@ El plan dice en algún sitio que faltan los colores de marca en los avisos. Ya e
 
 ## Fallos conocidos
 
-1. A la barra Rust le falta soltar archivos sobre un icono (la HTML sí lo hace).
+1. Arrastrar un archivo hasta un icono de la barra Rust (trae su ventana delante) está programado, pero sin probar con un archivo de verdad.
 2. El arreglo del arranque con Windows está puesto en el registro, pero falta comprobarlo con un reinicio de verdad: `datos\arranque.log` debe tener una entrada nueva.
 3. El arreglo de Discord se reprodujo y probó en este PC. Falta que un amigo lo confirme.
 
@@ -97,7 +97,7 @@ Todo esto está programado, pero no consta que se haya probado en uso real. Lo d
 ## Qué hacer después, en este orden
 
 1. **Fase 2, el resto de pestañas de la isla en Rust**, de una en una: notificaciones; llamadas y teléfono; portapapeles y estante; controles y widgets; recordatorios, actividad, lanzador y ajustes. Mientras falte una, se abre la de Electron.
-2. **Fase 3, lo que queda de la barra:** soltar archivos y posición a los lados.
+2. **Fase 3, lo que queda de la barra:** posición a los lados.
 3. **Fase 4:** Electron solo cuando haga falta (ajustes, agente) y que se cierre al terminar. Es donde más RAM se gana.
 4. **Fase 5:** Python más ligero, con carga diferida y menos sondeos.
 5. **Fase 6:** app del móvil. Pide antes a Don capturas de lo que ve raro.

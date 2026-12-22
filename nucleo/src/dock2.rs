@@ -89,7 +89,7 @@ struct Barra {
     oculta: Muelle, fundido: Muelle, globo: Muelle, texto_globo: (String, f32), previa_en: Option<Instant>,
     gracia: Instant, borde_pedido: Instant, visible: bool, region: Vec<[i32; 4]>,
     pulsada: Option<(Z, f32, f32)>, activa_al_pulsar: bool, cancelado: bool, arrastre: Option<Arrastre>, deslizando: Option<(Desliza, R)>, vol_enviado: Instant,
-    boton_antes: bool, minuto: String, arriba_en: Instant, mini_en: Instant, lista: bool,
+    boton_antes: bool, minuto: String, arriba_en: Instant, mini_en: Instant, lista: bool, soltar: Option<(String, Instant, bool)>,
 }
 
 thread_local! { static B: std::cell::RefCell<HashMap<isize, Barra>> = std::cell::RefCell::new(HashMap::new()); }
@@ -1018,6 +1018,22 @@ impl Barra {
         let boton = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 };
         if boton && !self.boton_antes && !self.dentro { self.cerrar_panel(); }
         self.boton_antes = boton;
+        // archivo arrastrado encima de un icono: a los 300 ms trae su ventana delante para soltarlo allí.
+        // Windows crea la ventana «SysDragImage» solo mientras se arrastra algo entre programas.
+        let archivo = boton && self.pulsada.is_none() && unsafe { FindWindowW(w!("SysDragImage"), None) }.is_ok();
+        let sobre = if archivo && en_barra { match self.zona_en(lx, ly) { Some(Z::App(c)) => Some(c), _ => None } } else { None };
+        if archivo { self.arriba_en = ya; } // no taparle la miniatura del archivo
+        if self.soltar.as_ref().map(|q| &q.0) != sobre.as_ref() { self.soltar = sobre.map(|c| (c, ya, false)); }
+        if let Some((c, desde, false)) = self.soltar.clone() {
+            if desde.elapsed() > Duration::from_millis(300) {
+                self.soltar = Some((c.clone(), desde, true));
+                if let Some(v) = self.apps.iter().find(|a| a.clave == c).and_then(|a| a.vents.iter().find(|v| v.activa).or(a.vents.first())).cloned() {
+                    self.cerrar_panel();
+                    self.acc(&format!("\"a\":\"focuswin\",\"hwnd\":{},\"notoggle\":true", v.hwnd));
+                    self.acc("\"a\":\"raisedrag\"");
+                }
+            }
+        }
         let paciencia = match self.panel { Some((Panel::Previas(_), ..)) => 200, Some((Panel::Menu(_), ..)) => 1500, Some(_) => 6000, None => u128::MAX };
         if self.fuera_desde.elapsed().as_millis() > paciencia && self.deslizando.is_none() { self.cerrar_panel(); }
         if self.previa_en.map(|q| ya >= q).unwrap_or(false) {
@@ -1286,7 +1302,7 @@ fn rehacer(poner: bool) {
             let b = Barra { h, l, esc, mon: RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h - sube }, tx, d: Valor::Nulo, apps: vec![], orden: vec![], bandeja: vec![], pedidas: HashSet::new(), reintento: HashMap::new(),
                 zonas: vec![], caja: R { x: 0.0, y: VENT_H, w: 0.0, h: 0.0 }, filas: vec![], panel: None, caja_panel: None, encima: None, fila_encima: None, raton: None, dentro: false, fuera_desde: ya,
                 pesos: HashMap::new(), posic: HashMap::new(), mezcla: 0.0, mx: -1.0, ultimo: ya, oculta: Muelle::new(1.0, 300.0, 1.0), fundido: Muelle::new(0.0, 420.0, 1.0), globo: Muelle::new(0.0, 420.0, 1.0), texto_globo: (String::new(), 0.0), previa_en: None,
-                gracia: ya, borde_pedido: ya, visible: false, region: vec![], pulsada: None, activa_al_pulsar: false, cancelado: false, arrastre: None, deslizando: None, vol_enviado: ya, boton_antes: false, minuto: String::new(), arriba_en: ya, mini_en: ya, lista: false };
+                gracia: ya, borde_pedido: ya, visible: false, region: vec![], pulsada: None, activa_al_pulsar: false, cancelado: false, arrastre: None, deslizando: None, vol_enviado: ya, boton_antes: false, minuto: String::new(), arriba_en: ya, mini_en: ya, lista: false, soltar: None };
             B.with(|c| c.borrow_mut().insert(hh, b));
             VENTANAS.lock().unwrap().push(hh);
             let _ = SetWindowRgn(h, Some(CreateRectRgn(0, 0, 0, 0)), false);

@@ -73,7 +73,7 @@ Hoy son 2.939 líneas de JS y 1.181 de CSS, con 12 pestañas.
 
 - [x] (22-12, `nucleo/src/dock2.rs`) Iconos anclados y abiertos, vista previa al pasar el ratón, bandeja, reloj, volumen, red, música, menús, lupa y onda. Ajuste `dock_rust`.
 - [~] (22-12) Autoocultar, todas las pantallas y la posición abajo. A izquierda o derecha sigue la de Electron.
-- [ ] Soltar archivos sobre un icono (la HTML sí lo hace; en Rust falta `IDropTarget`).
+- [~] (22-12) Arrastrar un archivo hasta un icono trae su ventana delante, como la HTML. Compila; falta probarlo con un archivo de verdad.
 - [ ] La bandeja ya está en Rust (`--bandeja`): se integra.
 
 ## Fase 4: quitar Electron del arranque normal (1 sesión)
